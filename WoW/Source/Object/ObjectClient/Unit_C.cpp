@@ -1390,6 +1390,7 @@ void CGUnit_C::UpdateDisplayInfo(int32_t force) {
 
     if (this->m_mountModel) {
         model->AttachToParent(this->m_mountModel, 0, nullptr, 0);
+        EsteriaApplyRiderSeat(this);
     }
 
     this->CreateOrDestroyObjectEffectManager();
@@ -1544,6 +1545,11 @@ void CGUnit_C::ModelLoaded(CM2Model* model) {
         this->UpdateInteractIconAttach();
     } else if (model == this->m_mountModel && !this->m_mountModel->HasAttachment(0)) {
         SysMsgPrintf(STATUS_ERROR, 0x10, "MOUNTDISPLAYIDNOMOUNTATTACHMENT|%d", this->m_mountDisplayId);
+    }
+
+    // Not in the original: a Ride Fitter seat needs the loaded mount (its bones and attachment 0).
+    if (model == this->m_mountModel) {
+        EsteriaApplyRiderSeat(this);
     }
 
     if (this->m_modelFlags & 0x40000) {
@@ -23131,6 +23137,7 @@ void CGUnit_C::CreateUnitMount(int32_t a2, int32_t a3) {
         C44Matrix scale(1.0f / this->m_mountScale);
         this->m_worldModel->m_fFlags |= 0x8000;
         this->m_worldModel->m_worldTransform = scale;
+        EsteriaApplyRiderSeat(this);
         mount->m_diffuseTintR = this->m_worldModel->m_diffuseTintR;
         mount->m_diffuseTintG = this->m_worldModel->m_diffuseTintG;
         mount->m_diffuseTintB = this->m_worldModel->m_diffuseTintB;
@@ -25722,4 +25729,85 @@ void CGUnit_C::CleanUpVehicleBoneAnimsBeforeObjectModelChange() {
 
     vehicle->m_flags &= ~0x1;
     vehicle->m_forceFacingGuid = WOWGUID();
+}
+
+// Not in the original: rider seats per mount display (the Battlemon Ride Fitter). A seat is an offset in the mount
+// model's units from its attachment 0 and the bone that carries the rider (-1: the bone of the mesh nearest the seat,
+// so the rider moves with the body under them, not whatever the attachment hangs from). Applied as the rider's
+// attachment frame once the mount model is loaded.
+static std::unordered_map<int32_t, EsteriaRiderSeat> s_riderSeats;
+
+void EsteriaSetRiderSeat(int32_t display, const EsteriaRiderSeat* seat) {
+    if (seat) s_riderSeats[display] = *seat;
+    else s_riderSeats.erase(display);
+}
+
+bool EsteriaGetRiderSeat(int32_t display, EsteriaRiderSeat& seat) {
+    const auto found = s_riderSeats.find(display);
+    if (found == s_riderSeats.end()) return false;
+    seat = found->second;
+    return true;
+}
+
+static const M2Attachment* MountSeatAttachment(CM2Model* mount) {
+    if (!mount || !(mount->m_fFlags & 1) || !mount->m_shared || !mount->m_shared->m_data) return nullptr;
+    const M2Data* data = mount->m_shared->m_data;
+    if (!data->m_attachmentIndicesById.m_count) return nullptr;
+    const uint16_t index = data->m_attachmentIndicesById[0];
+    return index < data->m_attachments.m_count ? &data->m_attachments[index] : nullptr;
+}
+
+// The bone that carries the mesh nearest a point (bind pose): the heaviest-weighted bone of the closest vertex.
+static uint32_t NearestSeatBone(const M2Data* data, const C3Vector& point, uint32_t fallback) {
+    float best = 3.4e38f;
+    uint32_t bone = fallback;
+    for (uint32_t i = 0; i < data->m_vertices.m_count; i++) {
+        const M2Vertex& v = data->m_vertices[i];
+        const float dx = v.m_position.x - point.x, dy = v.m_position.y - point.y, dz = v.m_position.z - point.z;
+        const float d = dx * dx + dy * dy + dz * dz;
+        if (d >= best) continue;
+        uint32_t heaviest = 0;
+        for (uint32_t k = 1; k < 4; k++) if (v.m_weights.b[k] > v.m_weights.b[heaviest]) heaviest = k;
+        if (v.m_indices.b[heaviest] >= data->m_bones.m_count) continue;
+        best = d;
+        bone = v.m_indices.b[heaviest];
+    }
+    return bone;
+}
+
+bool EsteriaResolveRiderSeat(CGUnit_C* unit, uint32_t& bone, C3Vector& position) {
+    EsteriaRiderSeat seat;
+    const M2Attachment* attachment = unit ? MountSeatAttachment(unit->m_mountModel) : nullptr;
+    if (!attachment) return false;
+    const M2Data* data = unit->m_mountModel->m_shared->m_data;
+    const bool saved = EsteriaGetRiderSeat(unit->m_mountDisplayId, seat);
+    position = attachment->m_position;
+    bone = attachment->m_bone;
+    if (!saved) return true;
+    position = C3Vector(position.x + seat.offset.x, position.y + seat.offset.y, position.z + seat.offset.z);
+    bone = seat.bone >= 0 && uint32_t(seat.bone) < data->m_bones.m_count ? uint32_t(seat.bone)
+                                                                          : NearestSeatBone(data, position, bone);
+    return true;
+}
+
+void EsteriaApplyRiderSeat(CGUnit_C* unit) {
+    if (!unit || !unit->m_mountModel || !unit->m_worldModel || unit->m_mountScale <= 0.0f) return;
+    CM2Model* rider = unit->m_worldModel;
+    if (rider->m_attachParent != unit->m_mountModel) return;
+    const float scale = 1.0f / unit->m_mountScale;
+    EsteriaRiderSeat seat;
+    uint32_t bone;
+    C3Vector position;
+    if (EsteriaGetRiderSeat(unit->m_mountDisplayId, seat) && EsteriaResolveRiderSeat(unit, bone, position)) {
+        // A rider attached before the mount loaded has no attachment index yet; attach again now that it has one.
+        if (rider->m_attachmentIndex == 0xFFFF) rider->AttachToParent(unit->m_mountModel, 0, nullptr, 0);
+        if (rider->m_attachParent == unit->m_mountModel) {
+            rider->SetAttachmentFrame(bone, position, scale);
+            return;
+        }
+    }
+    // No seat (or the mount is still loading): the stock socket, as the original sets it; re-attaching drops a frame.
+    if (rider->HasAttachmentFrame()) rider->AttachToParent(unit->m_mountModel, 0, nullptr, 0);
+    rider->m_fFlags |= 0x8000;
+    rider->m_worldTransform = C44Matrix(scale);
 }

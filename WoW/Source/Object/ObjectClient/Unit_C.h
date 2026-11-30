@@ -1219,4 +1219,15 @@ float CreatureSoundDataGetFidgetDelayMax(const CreatureSoundDataRec* rec);
 
 int32_t MissileTrajectoryObjectCallback(void* param, uint32_t flags, uint64_t param64, uintptr_t param32);
 
+// Not in the original: rider seats per mount display (nullptr clears), applied to a mounted unit. bone -1: the bone
+// under the seat. Resolve gives the bone and bind-pose position the rider hangs from (false: mount not loaded).
+struct EsteriaRiderSeat {
+    C3Vector offset;
+    int32_t bone;
+};
+void EsteriaSetRiderSeat(int32_t display, const EsteriaRiderSeat* seat);
+bool EsteriaGetRiderSeat(int32_t display, EsteriaRiderSeat& seat);
+bool EsteriaResolveRiderSeat(CGUnit_C* unit, uint32_t& bone, C3Vector& position);
+void EsteriaApplyRiderSeat(CGUnit_C* unit);
+
 #endif

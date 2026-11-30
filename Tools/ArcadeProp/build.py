@@ -78,11 +78,14 @@ PROPS = {
                              script="go_esteria_casino_slots"),
     "LionheartStool": dict(display=3610013, name="Lionheart Stool", height=0.6, entry=9610506, decor=3620006, model_id=7,
                            chair=1, collide=False),  # chair: GO data1, 0 low / 1 medium / 2 high seat
+    # Battlemon (EsteriaWoW mod-battlemon src/BattlemonHousing.cpp): heals the party; category 8 = Collections tab.
+    "BattlemonHealingMachine": dict(display=3610020, name="Healing Machine", height=1.4, entry=9506303, decor=40403,
+                                    model_id=14, script="go_battlemon_healing_machine", category=8, folder="Battlemon"),
 }
 
 
 def paths(slug):
-    folder = "Arcade" if slug.endswith("Arcade") else "Casino"
+    folder = PROPS[slug].get("folder") or ("Arcade" if slug.endswith("Arcade") else "Casino")
     return f"World\\Esteria\\{folder}\\{slug}.m2", f"World\\Esteria\\{folder}\\{slug}.blp"
 
 
@@ -201,7 +204,7 @@ def sql(slug, low, high):
                 f"DELETE FROM `housing_decor_catalog` WHERE `decor_id` = {p['decor']};",
                 f"INSERT INTO `housing_decor_catalog` (`decor_id`, `model_fdid`, `display_id`, `gameobject_entry`, `name`, `category`, "
                 f"`surface`, `budget_cost`, `min_scale`, `max_scale`, `origin`, `enabled`) VALUES ({p['decor']}, "
-                f"{0x40000000 | p['model_id']}, {p['display']}, {p['entry']}, {q(p['name'])}, 10, 0, 1, 0.5, 1.5, 'custom', 1);"]
+                f"{0x40000000 | p['model_id']}, {p['display']}, {p['entry']}, {q(p['name'])}, {p.get('category', 10)}, 0, 1, 0.5, 1.5, 'custom', 1);"]
     return "\n".join(out) + "\n"
 
 

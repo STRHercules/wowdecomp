@@ -22,6 +22,8 @@ function methods:GetCenter() return 50, 50 end
 function methods:GetTop() return 600 end
 function methods:GetPoint() return "CENTER", nil, "CENTER", 0, 0 end
 function methods:GetFrameLevel() return 1 end
+function methods:SetID(id) self.id = id end
+function methods:GetID() return rawget(self, "id") or 0 end
 function methods:GetValue() return rawget(self, "value") or 0 end
 function methods:Show() local was = rawget(self, "shown"); self.shown = true
   local s = rawget(self, "scripts"); if not was and s and s.OnShow then s.OnShow(self) end end
@@ -163,6 +165,35 @@ inv:Scroll(400)
 assert(#requests == 1 and requests[1].count == 255, "leaving the block should ask once for a full block")
 assert(requests[1].offset > 0 and requests[1].offset <= inv.viewOffset, "block should start at or before the view")
 EsteriaInventory_Request = function() return nil end
+-- Physical tiles: plain right-click runs the bag template's own (secure) OnClick on the real slot; anything the
+-- addon handles parks the template on an empty bag, then PostClick restores the IDs and runs the addon click.
+function GetContainerItemInfo() return nil end
+function ContainerFrame_UpdateCooldown() end
+function UIDropDownMenu_Initialize() end
+function ToggleDropDownMenu() end
+function DressUpItemLink() end
+function IsModifierKeyDown() return IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown() end
+local used, handled = {}, {}
+function ContainerFrameItemButton_OnClick(b, mouse) handled[#handled + 1] = b:GetParent():GetID() end
+EsteriaInventoryDB.scrollMode, EsteriaInventoryDB.contextMenu = false, false
+inv.view = 0
+inv.snaps[0] = { rows = { { guid = 7, entry = 965001, count = 3, digital = false, bag = 2, slot = 5, quality = 1,
+  favorite = false, tag = "", split = false, name = "Poke Ball", icon = "x", inventoryType = 0, link = "item:965001",
+  durability = 0, maxDurability = 0 } }, revision = 2, offset = 0, total = 1, used = 1, capacity = 1024, active = true }
+inv.snapshot = inv.snaps[0]; inv:Render()
+local tile = inv.buttons[1]
+assert(tile:GetParent():GetID() == 2 and tile:GetID() == 5, "tile not pointed at bag 2 slot 5")
+assert(tile:GetScript("OnClick") == nil, "tiles must keep the template's OnClick")
+local function press(mouse)
+  local s = tile.scripts
+  s.PreClick(tile, mouse); used[#used + 1] = tile:GetParent():GetID(); s.PostClick(tile, mouse)
+end
+press("RightButton")
+assert(used[1] == 2 and #handled == 0, "plain right-click should be left to the secure template")
+EsteriaInventoryDB.contextMenu = true; press("RightButton"); EsteriaInventoryDB.contextMenu = false
+assert(used[2] == 99 and tile:GetParent():GetID() == 2 and tile.count == 3, "context-menu click should park and restore")
+IsControlKeyDown = function() return true end; press("RightButton"); IsControlKeyDown = function() return false end
+assert(used[3] == 99 and #handled == 0, "ctrl-click should stay with the addon (dress up)")
 SlashCmdList.ESTERIAINVENTORY("debug")
 SlashCmdList.ESTERIAINVENTORY("reset")
 return clicked

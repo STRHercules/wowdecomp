@@ -286,6 +286,7 @@ int32_t MountPreview(const char*, const char* arguments) {
 #include "JourneyShieldTrial.inl"
 #include "CosmeticPreview.inl"
 #include "PickaxeFit.inl"
+#include "RiderSeat.inl"
 
 int CosmeticsPreview(lua_State* L) {
     auto* frame = static_cast<CSimpleModel*>(FrameScript_GetObjectThis(L, CSimpleModel::GetObjectType()));
@@ -350,6 +351,8 @@ class RetailPreview : public ClientScript {
 public:
     RetailPreview() : ClientScript("RetailPreview") {}
     void OnStartup() override {
+        sExtensionMgr->RegisterLuaFunction("EsteriaRideSeatInfo", RideSeatInfo, FRAMESCRIPT_CONTEXTS_ALL);
+        sExtensionMgr->RegisterLuaFunction("EsteriaRideSetSeat", RideSetSeat, FRAMESCRIPT_CONTEXTS_ALL);
         sExtensionMgr->RegisterLuaFunction("EsteriaPickaxeDefaultFit", PickaxeDefaultFit, FRAMESCRIPT_CONTEXTS_ALL);
         sExtensionMgr->RegisterLuaFunction("EsteriaPickaxeExportFits", PickaxeExportFits, FRAMESCRIPT_CONTEXTS_ALL);
         sExtensionMgr->RegisterLuaFunction("EsteriaPickaxeFitInfo", PickaxeFitInfo, FRAMESCRIPT_CONTEXTS_ALL);

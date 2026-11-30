@@ -207,6 +207,7 @@ std::string DecorModelPath(uint32_t fdid) {
             case 11: return "World\\Esteria\\Arcade\\VikingArcade.m2";         // The Lost Vikings
             case 12: return "World\\Esteria\\Arcade\\NitroSkullArcade.m2";     // Rock n' Roll Racing
             case 13: return "World\\Esteria\\Arcade\\WarcraftClanArcade.m2";   // Lord of the Clans
+            case 14: return "World\\Esteria\\Battlemon\\BattlemonHealingMachine.m2";
             default: return "";
         }
     }

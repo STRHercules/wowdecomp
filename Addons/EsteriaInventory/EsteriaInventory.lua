@@ -674,6 +674,36 @@ local function click(self, mouse)
     end
 end
 
+-- Tiles keep the bag template's own OnClick: run from Blizzard code it stays untainted, so items that cast
+-- spells can be used in combat. stockClick says when click() would end in ContainerFrameItemButton_OnClick
+-- anyway; every other click parks the template on a bag ID no container uses and runs click() in PostClick.
+local PARKED_BAG = 99
+
+local function stockClick(self, mouse)
+    local I, row = self.window, self.row
+    if I.scope == 2 or not row or row.digital or I.view == 1 or IsModifierKeyDown() then return false end
+    if CursorHasItem() and I.dragFrom then return false end
+    if mouse ~= "RightButton" then return true end
+    return not (db().contextMenu or (State.atGuildBank and Windows[2].frame:IsShown())
+        or (State.atBanker and Windows[1].frame:IsShown()))
+end
+
+local function preClick(self, mouse)
+    self.stock = stockClick(self, mouse)
+    if self.stock then return end
+    -- The stock modified click opens a split from self.count and replaces SplitStack; blank and restore both.
+    self.parked = { self:GetParent():GetID(), self.count, self.SplitStack }
+    self.count = nil
+    self:GetParent():SetID(PARKED_BAG)
+end
+
+local function postClick(self, mouse)
+    if self.stock then self.window.refreshAt = GetTime() + 0.25; return end
+    local parked = self.parked
+    self:GetParent():SetID(parked[1]); self.count, self.SplitStack = parked[2], parked[3]
+    click(self, mouse)
+end
+
 function Inv:Render()
     local snapshot, frame, settings = self.snapshot, self.frame, db()
     local page = self.page or DEFAULT_PAGE
@@ -954,7 +984,7 @@ function Inv:MakeTile(index)
     end
     b:SetScript("OnEnter", tooltip)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    b:SetScript("OnClick", click)
+    b:SetScript("PreClick", preClick); b:SetScript("PostClick", postClick)
     b:SetScript("OnDragStart", function(tile)
         if not tile.row then return end
         if tile.row.guild then PickupGuildBankItem(tile.row.guild.tab, tile.row.guild.slot); return end

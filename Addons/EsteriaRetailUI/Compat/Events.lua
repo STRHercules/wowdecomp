@@ -2,25 +2,24 @@
 -- remembered here, and the providers deliver them with EsteriaRetailUI.Fire(event, ...).
 local registered = {} -- event -> { [frame] = true } (weak keys: frames are never released, but stay tidy)
 
+-- Post-hooks, never replacements: a method this add-on wrote is tainted, so every Blizzard or built-in caller of
+-- RegisterEvent/UnregisterEvent ran as EsteriaRetailUI from then on, and the Esteria Inventory's bag item use was
+-- forbidden. hooksecurefunc keeps the stock method secure (unknown events are ignored by the engine, not errors).
 local function track(methods)
-	local register, unregister, unregisterAll = methods.RegisterEvent, methods.UnregisterEvent, methods.UnregisterAllEvents
-	if not register or methods.retailEventsTracked then return end
+	if not methods.RegisterEvent or methods.retailEventsTracked then return end
 	methods.retailEventsTracked = true
-	methods.RegisterEvent = function(self, event, ...)
+	hooksecurefunc(methods, "RegisterEvent", function(self, event)
 		if type(event) == "string" then
 			registered[event] = registered[event] or setmetatable({}, { __mode = "k" })
 			registered[event][self] = true
 		end
-		return register(self, event, ...)
-	end
-	methods.UnregisterEvent = function(self, event, ...)
+	end)
+	hooksecurefunc(methods, "UnregisterEvent", function(self, event)
 		if registered[event] then registered[event][self] = nil end
-		return unregister(self, event, ...)
-	end
-	methods.UnregisterAllEvents = function(self, ...)
+	end)
+	hooksecurefunc(methods, "UnregisterAllEvents", function(self)
 		for _, frames in pairs(registered) do frames[self] = nil end
-		return unregisterAll(self, ...)
-	end
+	end)
 end
 for _, methods in pairs(EsteriaRetailUI.widgetTypes) do track(methods) end
 
