@@ -41,16 +41,16 @@ PATCHES = {
         # the strip: Esteria's five buttons sit after Collections (Transmog lives in the Collections window, the
         # Manastorm in the Adventure Finder behind the Dungeon Finder button)
         ('MicroButtonFor("MainMenu"), (MicroButtonFor("Help")),',
-         'MicroButtonFor("Cosmetics"), MicroButtonFor("Flight"), MicroButtonFor("Fate"), MicroButtonFor("Radio"), MicroButtonFor("Neighborhood"),\n    MicroButtonFor("MainMenu"), (MicroButtonFor("Help")),', 1),
+         'MicroButtonFor("Cosmetics"), MicroButtonFor("Flight"), MicroButtonFor("Fate"), MicroButtonFor("Radio"), MicroButtonFor("Neighborhood"),\n    MicroButtonFor("Battlemon"),\n    MicroButtonFor("MainMenu"), (MicroButtonFor("Help")),', 1),
         ('-- The strip\'s default anchor allows for an eleventh button, which Pets & Mounts now supplies.',
          'for i = #MICRO_BUTTONS, 1, -1 do\n'
          '    if MICRO_BUTTONS[i] == _G.CollectionsMicroButton then table.remove(MICRO_BUTTONS, i) end\n'
          'end\n\n'
          '-- The strip\'s default anchor allows for an eleventh button, which Pets & Mounts now supplies.', 1),
-        # five more buttons of 26 px each: the strip starts further left
-        ("-180", "-336", 3),
+        # six more buttons of 26 px each: the strip starts further left
+        ("-180", "-362", 3),
         # one row, however many buttons the profile's saved column count allows
-        ("local columns = math.floor(tonumber(config.columns) or 12)", "local columns = math.floor(math.max(tonumber(config.columns) or 12, 16))", 1),
+        ("local columns = math.floor(tonumber(config.columns) or 12)", "local columns = math.floor(math.max(tonumber(config.columns) or 12, 17))", 1),
         # atlas rows for the new sheets
         ("-- The fifth field names the file: DragonUI's colour sheet predates the professions icon.",
          '''for _, spec in pairs(addon.EsteriaMicro or {}) do
@@ -192,6 +192,18 @@ def house(d, S, c):
     house_at(d, 32 * S, 41 * S, S, c)
 
 
+def pokeball(d, S, c):
+    # a Poke Ball: the Battlemon mark (top half in the state tint, a dark band, a white button)
+    edge = (60, 40, 10, 255)
+    cx, cy, r = 32 * S, 41 * S, 21 * S
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(245, 242, 232, 255), outline=edge, width=2 * S)
+    d.pieslice([cx - r, cy - r, cx + r, cy + r], 180, 360, fill=c + (255,), outline=edge, width=2 * S)
+    d.rectangle([cx - r, cy - 2.5 * S, cx + r, cy + 2.5 * S], fill=edge)
+    d.ellipse([cx - 8 * S, cy - 8 * S, cx + 8 * S, cy + 8 * S], fill=edge)
+    d.ellipse([cx - 5 * S, cy - 5 * S, cx + 5 * S, cy + 5 * S], fill=(255, 255, 255, 255))
+    d.ellipse([cx - 13 * S, cy - 15 * S, cx - 7 * S, cy - 9 * S], fill=(255, 255, 255, 170))
+
+
 def stock_micro(tint, dx=0, mark=None):
     """One state of the stock micro bar's button: a 32x64 texture with the frame in its lower part, as Blizzard's are."""
     S = 4
@@ -267,6 +279,7 @@ def main():
     entries[DUI + "Textures" + B + "Micromenu" + B + "esteria-neighborhood.tga"] = tga(sheet(house))
     entries[DUI + "Textures" + B + "Micromenu" + B + "esteria-incarnation.tga"] = tga(sheet(paw))
     entries[DUI + "Textures" + B + "Micromenu" + B + "esteria-manastorm.tga"] = tga(sheet(crystal))
+    entries[DUI + "Textures" + B + "Micromenu" + B + "esteria-battlemon.tga"] = tga(sheet(pokeball))
     # the stock micro bar's Incarnations button (Addons/EsteriaIncarnations), for when DragonUI is off
     for state, tint, dx in (("Up", (235, 200, 110), 0), ("Down", (190, 150, 70), 1), ("Disabled", (120, 120, 120), 0)):
         entries["Interface" + B + "Esteria" + B + "IncarnationMicro-" + state + ".tga"] = tga(stock_micro(tint, dx, paw_at))
