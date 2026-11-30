@@ -1,0 +1,27 @@
+{
+  "archive": "R:\\Users\\Zach\\Documents\\GitHub\\wowdecomp\\state\\battlemon-micro-20261130-104534\\Patch-ZzzzzzzzzzzzzzBattlemonMicro.MPQ",
+  "archive_sha256": "e8b51152f49bc132e0b494d82f6435701d3e402231315cacd583d7acdb8fcbed",
+  "before": {
+    "Interface\\AddOns\\DragonUI\\modules\\micromenu.lua": {
+      "archive": "G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzUnifiedCollections.MPQ",
+      "sha256": "1cec7d6d6e8c4ad1742ad692a9f776cfefb4f3f4939697cfc6889451204c93cb"
+    },
+    "Interface\\AddOns\\DragonUI\\modules\\esteria_microbuttons.lua": {
+      "archive": "G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzUnifiedCollections.MPQ",
+      "sha256": "226bcffd75fcb0673956256c0ee6b6d9bce1e55ac02960c6e1129cadc90346b4"
+    }
+  },
+  "entries": {
+    "Interface\\AddOns\\DragonUI\\modules\\micromenu.lua": "26f3a010b6c9e1b548f126756ca19cf3a94a93c8fb3699dad7301e565cb5d715",
+    "Interface\\AddOns\\DragonUI\\modules\\esteria_microbuttons.lua": "066e126862228b87d3e1b8126c287d70f0c728310342ef61cb729541516cf5bd",
+    "Interface\\AddOns\\DragonUI\\Textures\\Micromenu\\esteria-battlemon.tga": "dc6d1e3be4b5f061ae2423b84719c965e70ff0a7c8a6875bde16fde4da7a1510"
+  },
+  "scope": "Battlemon button on the DragonUI micro strip",
+  "validation": [
+    "Lua 5.1 compilation of the packaged Lua",
+    "MPQ entry readback"
+  ],
+  "live_acceptance": false,
+  "installed_archive": "G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzzBattlemonMicro.MPQ",
+  "rollback": "With the client closed, delete G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzzBattlemonMicro.MPQ (or copy previous_overlay back over it)."
+}
