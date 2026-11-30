@@ -20,6 +20,7 @@ if (WOWCLIENT_CRASH_LOG)
 endif ()
 
 add_executable(WowClient WIN32 ${CLIENT_SOURCES} ${CLIENT_PLATFORM_SOURCES} ${CLIENT_TOOL_SOURCES})
+stage_azeroth_plex(WowClient)
 
 set_target_properties(WowClient PROPERTIES
     OUTPUT_NAME ${WOWCLIENT_OUTPUT_NAME}

@@ -98,6 +98,7 @@ class ExtensionMgr {
     public: /* RenderScript */
     void OnFrameBegin(float elapsedSec);
     void OnWorldRendered();
+    void OnWorldComposite();
     void OnFrameEnd();
     void OnVulkanDeviceDestroy();
 

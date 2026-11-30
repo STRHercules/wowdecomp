@@ -7,6 +7,7 @@ else ()
 endif ()
 
 add_executable(Wow WIN32 ${PRIVATE_SOURCES} ${PLATFORM_SOURCES})
+stage_azeroth_plex(Wow)
 
 if (WOWDECOMP_ARCH_64)
     set(WOW_OUTPUT_NAME Wow64)

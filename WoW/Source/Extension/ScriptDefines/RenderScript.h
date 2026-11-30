@@ -25,6 +25,13 @@ class RenderScript : public ScriptObject {
     // after this hook). Draw world-space geometry here. Fires only while the world frame renders.
     virtual void OnWorldRendered() {}
 
+    // Inside CGWorldFrame::OnWorldRender, after the loot beam and before the unit outline: the 3D view is
+    // finished (post effects included) and its own render target, depth and projection are still the
+    // bound ones, so depth-tested world geometry is occluded by the scene. Every render state is
+    // whatever the world left; set all you rely on (see WoW/Source/Ui/LootBeam.cpp). The scene's
+    // view carries no translation: offset world positions by CWorldScene::s_activeWorldView.
+    virtual void OnWorldComposite() {}
+
     // End of the paint handler: every layer has painted, the full-screen viewport is restored and
     // the font system flushed, the scene has not been presented yet. Draw screen-space overlays on
     // top of the UI here. Fires once per painted frame, whether or not the frame is presented

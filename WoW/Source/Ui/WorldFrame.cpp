@@ -1838,6 +1838,8 @@ void CGWorldFrame::OnWorldRender() {
     // Not in the original binary: the loot beam and the unit outline draw onto the finished 3D view, under the
     // interface, while the world's own projection, render target and depth are still the ones bound.
     LootBeam::Update(this->m_elapsedSec);
+    // Before the outline: its full-screen composite rebinds the targets, after which depth no longer matches.
+    sExtensionMgr->OnWorldComposite();
     CUnitOutline::Composite();
 
     g_theGxDevicePtr->RsPop();

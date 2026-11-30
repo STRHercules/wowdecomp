@@ -10,6 +10,10 @@ void ExtensionMgr::OnWorldRendered() {
     CALL_HOOKS(RenderScript, script->OnWorldRendered());
 }
 
+void ExtensionMgr::OnWorldComposite() {
+    CALL_HOOKS(RenderScript, script->OnWorldComposite());
+}
+
 void ExtensionMgr::OnFrameEnd() {
     CALL_HOOKS(RenderScript, script->OnFrameEnd());
 }

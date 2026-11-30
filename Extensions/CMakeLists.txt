@@ -87,6 +87,10 @@ target_link_libraries(WowExtensions
         ASECM3Host
 )
 
+if (WOWDECOMP_EXTENSION_AZEROTHPLEX)
+    target_include_directories(WowExtensions PRIVATE "${AZEROTHPLEX_SOURCE_DIR}/host")
+endif ()
+
 if (WOWDECOMP_RETAIL_ASSETS)
     target_link_libraries(WowExtensions PRIVATE RetailAssets)
 endif ()

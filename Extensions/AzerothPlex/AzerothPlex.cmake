@@ -1,0 +1,8 @@
+if (NOT EXISTS "${AZEROTHPLEX_SOURCE_DIR}/host/VideoShared.hpp")
+    message(FATAL_ERROR "Set AZEROTHPLEX_SOURCE_DIR to the AzerothPlex checkout.")
+endif ()
+foreach (file wxl-video-host.exe libmpv-2.dll)
+    if (NOT EXISTS "${AZEROTHPLEX_RUNTIME_DIR}/${file}")
+        message(FATAL_ERROR "AzerothPlex runtime is missing ${file}. See Extensions/AzerothPlex/README.md for build and staging instructions.")
+    endif ()
+endforeach ()

@@ -14,6 +14,7 @@ static const struct {
 } s_builtinAddOns[] = {
     { "WowDecompBodyShape", "WowDecompBodyShapeDB" },
     { "EsteriaInventory", "EsteriaInventoryDB" },
+    { "AzerothPlex", "AzerothPlexDB" },
 };
 
 static const EmbeddedBlob* FindLua(const char* name) {
@@ -56,6 +57,7 @@ void LoadBuiltinAddOns(CStatus* status) {
 
 void SaveBuiltinAddOns() {
     for (const auto& addon : s_builtinAddOns) {
+        if (!FindLua(addon.name)) continue;
         char path[260];
         SStrPrintf(path, sizeof(path), "WTF\\Account\\%s\\SavedVariables\\%s.lua", GetAddOnAccountName(), addon.name);
 

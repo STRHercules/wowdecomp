@@ -13,6 +13,30 @@ project(wowdecomp CXX C)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+get_filename_component(AZEROTHPLEX_DEFAULT_SOURCE "${CMAKE_SOURCE_DIR}/../AzerothPlex" ABSOLUTE)
+set(AZEROTHPLEX_SOURCE_DIR "${AZEROTHPLEX_DEFAULT_SOURCE}" CACHE PATH "AzerothPlex source checkout")
+set(AZEROTHPLEX_RUNTIME_DIR "${AZEROTHPLEX_SOURCE_DIR}/build/native-host/Release"
+    CACHE PATH "Directory containing the native AzerothPlex worker and libmpv")
+set(plex_default OFF)
+if (EXISTS "${AZEROTHPLEX_SOURCE_DIR}/host/VideoShared.hpp"
+    AND EXISTS "${AZEROTHPLEX_RUNTIME_DIR}/wxl-video-host.exe"
+    AND EXISTS "${AZEROTHPLEX_RUNTIME_DIR}/libmpv-2.dll")
+    set(plex_default ON)
+endif ()
+option(WOWDECOMP_EXTENSION_AZEROTHPLEX "Build the native AzerothPlex player" ${plex_default})
+
+function(stage_azeroth_plex target)
+    if (WOWDECOMP_EXTENSION_AZEROTHPLEX)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${target}>/Plex"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${AZEROTHPLEX_RUNTIME_DIR}/wxl-video-host.exe"
+                "${AZEROTHPLEX_RUNTIME_DIR}/libmpv-2.dll"
+                "$<TARGET_FILE_DIR:${target}>/Plex"
+            VERBATIM)
+    endif ()
+endfunction()
+
 include(cmake/ExtendedLimits.cmake)
 
 option(WOWDECOMP_RETAIL_ASSETS "Read Retail assets from local CASC or Blizzard's CDN" OFF)

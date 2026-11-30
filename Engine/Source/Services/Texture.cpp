@@ -1376,7 +1376,7 @@ CGxTex* TextureGetGxTex(CTexture* texture, int32_t wait, CStatus* status) {
     }
 
     if (!texture->m_gxTex) {
-        if (wait != 1 && (wait != 2 || texture->m_asyncObject->m_char24)) {
+        if (!texture->m_asyncObject || (wait != 1 && (wait != 2 || texture->m_asyncObject->m_char24))) {
             return nullptr;
         }
 
