@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 #include "Client.h"
 #include "Engine/Source/Base/Base.h"
 #include "Engine/Source/Base/CmdLine.h"
@@ -1170,12 +1171,20 @@ constexpr uint32_t SMSG_ESTERIA_SEAMLESS_TRANSFER = 0x54F;
 constexpr uint32_t SEAMLESS_NONE = 0xFFFFFFFF;
 static uint32_t s_seamlessMap = SEAMLESS_NONE;
 static uint8_t s_seamlessMode;
+static std::vector<uint64_t> s_seamlessKeep; // objects the server sends again on the new map under the same GUIDs
 
 static int32_t Packet_SMSG_ESTERIA_SEAMLESS_TRANSFER(void* param, NETMESSAGE msgId, uint32_t time, CDataStore* msg) {
     uint32_t mapId;
     uint8_t mode;
+    uint8_t keepCount;
     msg->Get(mapId);
     msg->Get(mode);
+    msg->Get(keepCount);
+    s_seamlessKeep.resize(keepCount);
+
+    for (uint64_t& guid : s_seamlessKeep) {
+        msg->Get(guid);
+    }
 
     if (!msg->IsRead() || !g_mapDB.GetRecord(mapId) || mode > 1) {
         ConsoleWrite("Bad SMSG_ESTERIA_SEAMLESS_TRANSFER\n", DEFAULT_COLOR);
@@ -1187,7 +1196,16 @@ static int32_t Packet_SMSG_ESTERIA_SEAMLESS_TRANSFER(void* param, NETMESSAGE msg
     s_seamlessMode = mode;
 
     char line[96];
-    SStrPrintf(line, sizeof(line), "seamless: armed map %u mode %u (current map %u)", mapId, mode, ClntObjMgrGetMapID());
+    SStrPrintf(line, sizeof(line), "seamless: armed map %u mode %u, keeping %u objects (current map %u)", mapId,
+        mode, keepCount, ClntObjMgrGetMapID());
+    SoftSwapLog(line);
+    return 1;
+}
+
+static int32_t SeamlessDropStaleKept(const void* data, void* param) {
+    char line[96];
+    SStrPrintf(line, sizeof(line), "seamless: %u kept objects never re-sent, taken out of range",
+        ClntObjMgrSeamlessDropStaleKept());
     SoftSwapLog(line);
     return 1;
 }
@@ -1197,7 +1215,11 @@ static int32_t SeamlessNewWorld(const void* data, void* param) {
     const bool adopt = s_seamlessMode == 1;
     s_seamlessMap = SEAMLESS_NONE;
 
-    uint32_t removed = ClntObjMgrSeamlessRemoveObjects();
+    uint32_t removed = ClntObjMgrSeamlessRemoveObjects(s_seamlessKeep);
+
+    if (!s_seamlessKeep.empty()) {
+        EventSetTimer(5000, SeamlessDropStaleKept, nullptr);
+    }
 
     if (!map || !SoftSwapRun(map, s_spawnPosition, false, !adopt, adopt, "seamless")) {
         // Destination cannot be swapped in place: fall back to the stock reload (the player object is rebuilt).
