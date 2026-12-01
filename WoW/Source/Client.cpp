@@ -1125,6 +1125,10 @@ static int32_t Packet_SMSG_ESTERIA_SEAMLESS_TRANSFER(void* param, NETMESSAGE msg
 
     s_seamlessMap = mapId;
     s_seamlessMode = mode;
+
+    char line[96];
+    SStrPrintf(line, sizeof(line), "seamless: armed map %u mode %u (current map %u)", mapId, mode, ClntObjMgrGetMapID());
+    SoftSwapLog(line);
     return 1;
 }
 
@@ -1156,6 +1160,7 @@ static int32_t SeamlessNewWorld(const void* data, void* param) {
     ack.Put(static_cast<uint32_t>(MSG_MOVE_WORLDPORT_ACK));
     ack.Finalize();
     ClientServices::Send2(&ack);
+    SoftSwapLog("  seamless: MSG_MOVE_WORLDPORT_ACK sent");
     return 1;
 }
 
@@ -1182,6 +1187,12 @@ static int32_t Packet_SMSG_NEW_WORLD(void* param, NETMESSAGE msgId, uint32_t tim
     }
 
     // Not in the original: a server-armed seamless handoff to this map swaps in place.
+    if (s_seamlessMap != SEAMLESS_NONE) {
+        char line[96];
+        SStrPrintf(line, sizeof(line), "seamless: SMSG_NEW_WORLD map %u (armed %u)", s_zoneID, s_seamlessMap);
+        SoftSwapLog(line);
+    }
+
     if (s_seamlessMap == s_zoneID) {
         EventSetTimer(0, SeamlessNewWorld, nullptr);
         return 1;
