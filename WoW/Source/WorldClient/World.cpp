@@ -1364,6 +1364,7 @@ void CWorld::LoadMap(const char* mapName, C3Vector* position, int32_t zoneID, in
 
     World::PrepareAreaOfInterest(*position);
     CWorld::gbChunkRectOld = CWorld::gbChunkRect;
+    CMap::ProfileMark("aoi");
     CMap::Load(mapName, zoneID);
 
     int32_t shaders = 1;
@@ -1375,9 +1376,11 @@ void CWorld::LoadMap(const char* mapName, C3Vector* position, int32_t zoneID, in
     Liquid::SetShadersEnabled(shaders);
     Liquid::SetSpecularEnabled(CMap::enableSpecular);
     Liquid::CMaterialBank::Destroy();
+    CMap::ProfileMark("liquid");
 
     // Not in the original: the map is loaded; zoneID is the Map.dbc id.
     sExtensionMgr->OnMapLoaded(zoneID, mapName);
+    CMap::ProfileMark("ext.loaded");
 }
 
 // VERIFY: 5c8f2417 manual
@@ -1476,8 +1479,10 @@ void World::UnloadMap() {
     if (CMap::bActive) {
         // Not in the original: the map is still loaded here.
         sExtensionMgr->OnMapUnload();
+        CMap::ProfileMark("ext.unload");
 
         CMap::Unload();
+        CMap::ProfileMark("unload");
     }
 
     CWorldScene::s_viewerMapObjDef = nullptr;

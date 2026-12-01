@@ -164,6 +164,13 @@ class CMap {
     static uint32_t version;
     static int32_t bPreload;
     static int32_t s_isStreamingMode;
+    // Not in the original: seamless-ocean spike; Unload keeps GPU/model caches and Load waits only for the view.
+    static bool s_softSwap;
+    // Not in the original: seamless-ocean spike load profiler; ProfileMark(nullptr) restarts the clock.
+    static bool s_profileLoad;
+    static bool s_softSwapNoWait;
+    static char s_loadProfile[768];
+    static void ProfileMark(const char* step);
     static bool s_enableTriangleStrips;
     static bool enableSpecular;
     static bool enablePixelShaders;

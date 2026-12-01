@@ -1,3 +1,4 @@
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -948,6 +949,127 @@ static int32_t LoadNewWorld(const void* data, void* param) {
     return 1;
 }
 
+// Not in the original: seamless-ocean spike. Swaps only the client terrain to another map at the player's current
+// coordinates; objects, camera and the server's map are untouched. "full" runs the stock cache flush for comparison.
+// shortcut: client-only and keeps every object, replace with a server-driven handoff once the spike is measured.
+static int32_t CCommand_SoftSwap(const char* command, const char* arguments) {
+    const char whitespace[] = "\t\r\n\" ,";
+    char token[64];
+    SStrTokenize(&arguments, token, sizeof(token), whitespace, nullptr);
+    MapRec* map = token[0] ? g_mapDB.GetRecord(SStrToInt(token)) : nullptr;
+    CGPlayer_C* player = ClntObjMgrGetActivePlayerObj();
+
+    if (!map || !player || !CMap::bActive) {
+        ConsoleWrite("Usage: softswap <mapId> [full] (in world, valid Map.dbc id)", WARNING_COLOR);
+        return 0;
+    }
+
+    SStrTokenize(&arguments, token, sizeof(token), whitespace, nullptr);
+    const bool full = SStrCmpI(token, "full", STORM_MAX_STR) == 0;
+    const bool noWait = SStrCmpI(token, "nowait", STORM_MAX_STR) == 0;
+    C3Vector position = player->GetPosition();
+
+    auto start = std::chrono::steady_clock::now();
+    CMap::s_softSwap = !full;
+    CMap::s_softSwapNoWait = noWait;
+    CMap::s_profileLoad = true;
+    CMap::ProfileMark(nullptr);
+    World::UnloadMap();
+    auto unloaded = std::chrono::steady_clock::now();
+    CWorld::LoadMap(map->m_directory, &position, map->m_id, 1);
+    CMap::s_softSwap = false;
+    CMap::s_softSwapNoWait = false;
+    CMap::s_profileLoad = false;
+    auto loaded = std::chrono::steady_clock::now();
+
+    using ms = std::chrono::duration<double, std::milli>;
+    char line[1024];
+    SStrPrintf(line, sizeof(line), "softswap -> %d (%s) %s: unload %.1f ms, load %.1f ms, total %.1f ms, player %s\n "
+        " steps ms:%s", map->m_id, map->m_directory, full ? "full" : noWait ? "nowait" : "soft", ms(unloaded - start).count(),
+        ms(loaded - unloaded).count(), ms(loaded - start).count(),
+        ClntObjMgrGetActivePlayerObj() == player ? "kept" : "LOST", CMap::s_loadProfile);
+    ConsoleWrite(line, DEFAULT_COLOR);
+
+    if (FILE* log = fopen("Logs\\SoftSwap.log", "a")) {
+        fprintf(log, "%s\n", line);
+        fclose(log);
+    }
+
+    return 1;
+}
+
+// Spike self-test: WOW_SOFTSWAP_TEST="0;0 full;1;0" runs each softswap 10 s apart, starting 20 s after entering the
+// world, and logs the worst frame gap of the 3 s after each step to Logs\SoftSwap.log.
+static char s_softSwapSteps[256];
+static const char* s_softSwapNext;
+static std::chrono::steady_clock::time_point s_softSwapSampleEnd, s_softSwapLastFrame;
+static double s_softSwapWorstGap;
+static uint32_t s_softSwapFrames, s_softSwapSlowFrames;
+
+static void SoftSwapLog(const char* text) {
+    if (FILE* log = fopen("Logs\\SoftSwap.log", "a")) {
+        fprintf(log, "%s\n", text);
+        fclose(log);
+    }
+}
+
+static int32_t SoftSwapStep(const void* data, void* param);
+
+static int32_t SoftSwapSample(const void* data, void* param) {
+    auto now = std::chrono::steady_clock::now();
+    double gap = std::chrono::duration<double, std::milli>(now - s_softSwapLastFrame).count();
+    s_softSwapLastFrame = now;
+    s_softSwapFrames++;
+    s_softSwapSlowFrames += gap > 50.0;
+    s_softSwapWorstGap = gap > s_softSwapWorstGap ? gap : s_softSwapWorstGap;
+
+    if (now < s_softSwapSampleEnd) {
+        EventSetTimer(1, SoftSwapSample, nullptr);
+        return 1;
+    }
+
+    char line[160];
+    SStrPrintf(line, sizeof(line), "  next 3 s: %u frames, worst gap %.1f ms, %u frames > 50 ms",
+        s_softSwapFrames, s_softSwapWorstGap, s_softSwapSlowFrames);
+    SoftSwapLog(line);
+    EventSetTimer(7000, SoftSwapStep, nullptr);
+    return 1;
+}
+
+static int32_t SoftSwapStep(const void* data, void* param) {
+    if (!s_softSwapNext || !*s_softSwapNext) {
+        SoftSwapLog("done");
+        return 1;
+    }
+
+    char step[64];
+    const char* end = strchr(s_softSwapNext, ';');
+    size_t length = end ? static_cast<size_t>(end - s_softSwapNext) : strlen(s_softSwapNext);
+    SStrCopy(step, s_softSwapNext, length + 1 < sizeof(step) ? length + 1 : sizeof(step));
+    s_softSwapNext = end ? end + 1 : nullptr;
+
+    CCommand_SoftSwap("softswap", step);
+    s_softSwapLastFrame = std::chrono::steady_clock::now();
+    s_softSwapSampleEnd = s_softSwapLastFrame + std::chrono::seconds(3);
+    s_softSwapWorstGap = 0.0;
+    s_softSwapFrames = s_softSwapSlowFrames = 0;
+    EventSetTimer(1, SoftSwapSample, nullptr);
+    return 1;
+}
+
+static void SoftSwapScheduleSelfTest() {
+    const char* steps = getenv("WOW_SOFTSWAP_TEST");
+
+    if (!steps || s_softSwapNext) {
+        return;
+    }
+
+    SStrCopy(s_softSwapSteps, steps, sizeof(s_softSwapSteps));
+    s_softSwapNext = s_softSwapSteps;
+    SoftSwapLog("--- softswap self-test ---");
+    EventSetTimer(20000, SoftSwapStep, nullptr);
+}
+
 // VERIFY: a5146d91 auto
 // OFFSET: 0x00403D10
 static int32_t Packet_SMSG_NEW_WORLD(void* param, NETMESSAGE msgId, uint32_t time, CDataStore* msg) {
@@ -991,6 +1113,7 @@ static int32_t Packet_SMSG_LOGIN_VERIFY_WORLD(void* param, NETMESSAGE msgId, uin
 
     // Not in the original: the server's world position, before the map-change decision.
     sExtensionMgr->OnLoginVerifyWorld(zoneID, &position, rotation);
+    SoftSwapScheduleSelfTest();
 
     if (zoneID == ClntObjMgrGetMapID()) {
         return 1;
@@ -1918,6 +2041,7 @@ void GameClientCommands::Install() {
     ConsoleCommandRegister("charmport", CCommand_CharmTeleport, CATEGORY_DEBUG, nullptr);
     ConsoleCommandRegister("worldport", CCommand_WorldTeleport, CATEGORY_DEBUG, nullptr);
     ConsoleCommandRegister("setrawpos", CCommand_SetRawPos, CATEGORY_DEBUG, nullptr);
+    ConsoleCommandRegister("softswap", CCommand_SoftSwap, CATEGORY_DEBUG, nullptr);
     ConsoleCommandRegister("showplayer", CCommand_TogglePlayer, CATEGORY_GRAPHICS, nullptr);
     ConsoleCommandRegister("togglehelm", CCommand_ToggleHelm, CATEGORY_GAME, nullptr);
     ConsoleCommandRegister("togglecloak", CCommand_ToggleCloak, CATEGORY_GAME, nullptr);

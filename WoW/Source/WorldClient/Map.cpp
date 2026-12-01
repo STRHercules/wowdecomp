@@ -1,3 +1,4 @@
+#include <chrono>
 #include <vector>
 #include "WoW/Source/WorldClient/HD/HdTerrain.h"
 #include "Map.h"
@@ -329,6 +330,34 @@ int32_t CMap::bPreload = 1;
 
 // STATIC: 0x00CE0494
 int32_t CMap::s_isStreamingMode;
+
+bool CMap::s_softSwap;
+
+bool CMap::s_profileLoad;
+
+bool CMap::s_softSwapNoWait;
+
+char CMap::s_loadProfile[768];
+
+void CMap::ProfileMark(const char* step) {
+    static std::chrono::steady_clock::time_point last;
+
+    if (!CMap::s_profileLoad) {
+        return;
+    }
+
+    auto now = std::chrono::steady_clock::now();
+
+    if (!step) {
+        CMap::s_loadProfile[0] = '\0';
+    } else {
+        size_t used = strlen(CMap::s_loadProfile);
+        SStrPrintf(&CMap::s_loadProfile[used], sizeof(CMap::s_loadProfile) - used, " %s=%.0f", step,
+            std::chrono::duration<double, std::milli>(now - last).count());
+    }
+
+    last = now;
+}
 
 // STATIC: 0x00CE049C
 bool CMap::s_enableTriangleStrips;
@@ -2336,10 +2365,17 @@ void CMap::PrepareUpdate(bool addToScene) {
         return;
     }
 
+    CMap::ProfileMark("prep.base");
+
+    // Spike: "softswap <map> nowait" streams everything in over later frames, like normal travel.
+    if (CMap::s_softSwapNoWait) {
+        return;
+    }
+
     // Esteria character swap: under the swap's cover only the terrain in view and what stands on the character's
     // chunk are waited for (the streaming path's chunk loops below), so the floor is there when the character is;
     // everything further out streams in while the camera comes down.
-    const bool swap = !CMap::s_isStreamingMode && LoadingScreenIsSwapCover();
+    const bool swap = !CMap::s_isStreamingMode && (LoadingScreenIsSwapCover() || CMap::s_softSwap);
 
     if (!CMap::s_isStreamingMode && !swap) {
         AsyncFileReadWaitAll();
@@ -2385,6 +2421,7 @@ void CMap::PrepareUpdate(bool addToScene) {
 
     if (swap) {
         AsyncFileReadWaitAll();
+        CMap::ProfileMark("prep.waitall");
     } else if (area && area->m_asyncObject) {
         char fileName[260];
         SFile::GetActualFileName(area->m_asyncObject->m_file, fileName, sizeof(fileName));
@@ -2415,6 +2452,7 @@ void CMap::PrepareUpdate(bool addToScene) {
     CMapObj::PrepareUpdate();
     CMap::PrepareMapDoodadDefs();
     AsyncFileReadPollHandler(nullptr, nullptr);
+    CMap::ProfileMark("prep.pass1");
 
     CMapChunk* chunk = CMap::GetChunkAtPosition(reinterpret_cast<const C2Vector*>(&World::s_currentWorldPos));
     float progress = 0.0f;
@@ -2438,6 +2476,7 @@ void CMap::PrepareUpdate(bool addToScene) {
         } while (remaining);
     }
 
+    CMap::ProfileMark("prep.doodadwait");
     CMap::PreUpdateAreas(addToScene);
     CMap::PrepareMapObjDefs(addToScene);
     CMapObj::PrepareUpdate();
@@ -2464,6 +2503,8 @@ void CMap::PrepareUpdate(bool addToScene) {
             }
         } while (remaining);
     }
+
+    CMap::ProfileMark("prep.wmowait");
 
     CMap::PreUpdateAreas(addToScene);
     CMap::PrepareMapObjDefs(addToScene);
@@ -3052,6 +3093,7 @@ void CMap::Load(const char* mapName, int32_t zoneID) {
     CMap::PurgeMaps();
     CMapObj::ClearCache(1);
     CMap::ClearAllFootprints();
+    CMap::ProfileMark("light+purge");
 
     s_mapId = zoneID;
     CMap::bActive = 1;
@@ -3061,17 +3103,23 @@ void CMap::Load(const char* mapName, int32_t zoneID) {
     int32_t streaming = SFile::IsStreamingMode();
     CMap::s_isStreamingMode = SFile::IsTrial() | streaming;
     // A character swap does not wait for the rest of the map either (PrepareUpdate)
-    bool wait = CMap::s_isStreamingMode == 0 && !LoadingScreenIsSwapCover();
+    bool wait = CMap::s_isStreamingMode == 0 && !LoadingScreenIsSwapCover() && !CMap::s_softSwap;
 
     CMap::s_lowDetail.Load(CMap::mapPath, CMap::mapName);
+    CMap::ProfileMark("wdl");
     CMap::LoadWdt();
+    CMap::ProfileMark("wdt");
     CMap::LoadTex();
+    CMap::ProfileMark("tex");
     DayNight::LoadMap(zoneID);
+    CMap::ProfileMark("daynight");
     CMap::PrepareUpdate(false);
 
     if (wait) {
         AsyncFileReadWaitAll();
     }
+
+    CMap::ProfileMark("load.tail");
 
     if (World::s_loadProgressCallback) {
         World::s_loadProgressCallback(1.0f, World::s_loadProgressParam);
@@ -5972,13 +6020,21 @@ void CMap::Unload() {
 
     CMap::s_destructibleProxyList.Clear();
     CMapObj::ClearCache(1);
-    World::s_m2Scene->PurgeModelCache();
+
+    if (!CMap::s_softSwap) {
+        World::s_m2Scene->PurgeModelCache();
+    }
+
     CMap::ClearAllFootprints();
     CDetailDoodad::FreeGxBufMat();
     CMapRenderChunk::Destroy();
     CMapObj::DestroyPools();
-    TextureGxCacheFlush();
-    g_theGxDevicePtr->DeviceEvictResources();
+
+    if (!CMap::s_softSwap) {
+        TextureGxCacheFlush();
+        g_theGxDevicePtr->DeviceEvictResources();
+    }
+
     DayNight::UnloadMap();
     CMap::DestroyLight(CMap::s_mapLight);
     CMap::FreeAllChunkLiquids();
