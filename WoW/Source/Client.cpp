@@ -968,6 +968,7 @@ static void SoftSwapLog(const char* text) {
 }
 
 static void SoftSwapStartSample();
+static bool SoftSwapRun(const MapRec* map, C3Vector position, bool full, bool noWait, bool adopt, const char* label);
 
 static int32_t CCommand_SoftSwap(const char* command, const char* arguments) {
     const char whitespace[] = "\t\r\n\" ,";
@@ -992,14 +993,18 @@ static int32_t CCommand_SoftSwap(const char* command, const char* arguments) {
     const bool full = SStrCmpI(token, "full", STORM_MAX_STR) == 0;
     const bool noWait = SStrCmpI(token, "nowait", STORM_MAX_STR) == 0;
     const bool adopt = SStrCmpI(token, "adopt", STORM_MAX_STR) == 0;
+    return SoftSwapRun(map, player->GetPosition(), full, noWait, adopt, "softswap") ? 1 : 0;
+}
 
-    // shortcut: adopt keeps all parsed tiles, so it is only valid for a same-map swap; the real version must
-    // compare each destination ADT with the loaded one.
-    if (adopt && map->m_id != static_cast<int32_t>(ClntObjMgrGetMapID())) {
-        ConsoleWrite("softswap adopt: same map only in the spike", WARNING_COLOR);
-        return 0;
+// shortcut: adopt keeps every parsed tile, so it is only valid when the destination uses the same terrain
+// directory; the real version must compare each destination ADT with the loaded one.
+static bool SoftSwapRun(const MapRec* map, C3Vector position, bool full, bool noWait, bool adopt, const char* label) {
+    CGPlayer_C* player = ClntObjMgrGetActivePlayerObj();
+
+    if (adopt && SStrCmpI(CMap::mapName, map->m_directory, STORM_MAX_STR) != 0) {
+        ConsoleWrite("softswap adopt: destination must use the same terrain directory", WARNING_COLOR);
+        return false;
     }
-    C3Vector position = player->GetPosition();
 
     auto start = std::chrono::steady_clock::now();
     CMap::s_softSwap = !full;
@@ -1022,14 +1027,14 @@ static int32_t CCommand_SoftSwap(const char* command, const char* arguments) {
 
     using ms = std::chrono::duration<double, std::milli>;
     char line[1024];
-    SStrPrintf(line, sizeof(line), "softswap -> %d (%s) %s: unload %.1f ms, load %.1f ms, total %.1f ms, player %s\n "
-        " steps ms:%s", map->m_id, map->m_directory, full ? "full" : noWait ? "nowait" : adopt ? "adopt" : "soft", ms(unloaded - start).count(),
-        ms(loaded - unloaded).count(), ms(loaded - start).count(),
+    SStrPrintf(line, sizeof(line), "%s -> %d (%s) %s: unload %.1f ms, load %.1f ms, total %.1f ms, player %s\n "
+        " steps ms:%s", label, map->m_id, map->m_directory, full ? "full" : noWait ? "nowait" : adopt ? "adopt" : "soft",
+        ms(unloaded - start).count(), ms(loaded - unloaded).count(), ms(loaded - start).count(),
         ClntObjMgrGetActivePlayerObj() == player ? "kept" : "LOST", CMap::s_loadProfile);
     ConsoleWrite(line, DEFAULT_COLOR);
     SoftSwapLog(line);
     SoftSwapStartSample();
-    return 1;
+    return true;
 }
 
 static int32_t SoftSwapStep(const void* data, void* param);
@@ -1097,6 +1102,63 @@ static void SoftSwapScheduleSelfTest() {
     EventSetTimer(20000, SoftSwapStep, nullptr);
 }
 
+// Not in the original: seamless map handoff (EsteriaWoW mod-seamless-ocean). The server sends
+// SMSG_ESTERIA_SEAMLESS_TRANSFER right before a normal far teleport; for that one destination the loading screen is
+// skipped and the terrain is swapped in place while the player object and camera stay. The ack is the stock
+// MSG_MOVE_WORLDPORT_ACK, so the server's own map change runs unchanged.
+constexpr uint32_t SMSG_ESTERIA_SEAMLESS_TRANSFER = 0x54F;
+constexpr uint32_t SEAMLESS_NONE = 0xFFFFFFFF;
+static uint32_t s_seamlessMap = SEAMLESS_NONE;
+static uint8_t s_seamlessMode;
+
+static int32_t Packet_SMSG_ESTERIA_SEAMLESS_TRANSFER(void* param, NETMESSAGE msgId, uint32_t time, CDataStore* msg) {
+    uint32_t mapId;
+    uint8_t mode;
+    msg->Get(mapId);
+    msg->Get(mode);
+
+    if (!msg->IsRead() || !g_mapDB.GetRecord(mapId) || mode > 1) {
+        ConsoleWrite("Bad SMSG_ESTERIA_SEAMLESS_TRANSFER\n", DEFAULT_COLOR);
+        s_seamlessMap = SEAMLESS_NONE;
+        return 1;
+    }
+
+    s_seamlessMap = mapId;
+    s_seamlessMode = mode;
+    return 1;
+}
+
+static int32_t SeamlessNewWorld(const void* data, void* param) {
+    MapRec* map = g_mapDB.GetRecord(s_zoneID);
+    const bool adopt = s_seamlessMode == 1;
+    s_seamlessMap = SEAMLESS_NONE;
+
+    uint32_t removed = ClntObjMgrSeamlessRemoveObjects();
+
+    if (!map || !SoftSwapRun(map, s_spawnPosition, false, !adopt, adopt, "seamless")) {
+        // Destination cannot be swapped in place: fall back to the stock reload (the player object is rebuilt).
+        SoftSwapLog("seamless: soft swap refused, falling back to a full world load");
+        LoadNewWorld(nullptr, reinterpret_cast<void*>(1));
+        return 1;
+    }
+
+    ClntObjMgrSetMapID(s_zoneID);
+
+    char line[160];
+    CGPlayer_C* player = ClntObjMgrGetActivePlayerObj();
+    C3Vector at = player ? player->GetPosition() : s_spawnPosition;
+    SStrPrintf(line, sizeof(line), "  seamless: map %u, %u objects taken out of range, player %.1f yd from server position",
+        s_zoneID, removed, sqrtf((at.x - s_spawnPosition.x) * (at.x - s_spawnPosition.x)
+            + (at.y - s_spawnPosition.y) * (at.y - s_spawnPosition.y)));
+    SoftSwapLog(line);
+
+    CDataStore ack;
+    ack.Put(static_cast<uint32_t>(MSG_MOVE_WORLDPORT_ACK));
+    ack.Finalize();
+    ClientServices::Send2(&ack);
+    return 1;
+}
+
 // VERIFY: a5146d91 auto
 // OFFSET: 0x00403D10
 static int32_t Packet_SMSG_NEW_WORLD(void* param, NETMESSAGE msgId, uint32_t time, CDataStore* msg) {
@@ -1119,6 +1181,13 @@ static int32_t Packet_SMSG_NEW_WORLD(void* param, NETMESSAGE msgId, uint32_t tim
         return 0;
     }
 
+    // Not in the original: a server-armed seamless handoff to this map swaps in place.
+    if (s_seamlessMap == s_zoneID) {
+        EventSetTimer(0, SeamlessNewWorld, nullptr);
+        return 1;
+    }
+
+    s_seamlessMap = SEAMLESS_NONE;
     s_directory = map->m_directory;
     EventSetTimer(0, LoadNewWorld, reinterpret_cast<void*>(1));
 
@@ -1488,6 +1557,7 @@ void ClientInitializeGame(uint32_t mapId, C3Vector position) {
     ClientServices::SetMessageHandler(SMSG_PLAYED_TIME, Packet_SMSG_PLAYED_TIME, nullptr);
     ClientServices::SetMessageHandler(SMSG_NEW_WORLD, Packet_SMSG_NEW_WORLD, nullptr);
     ClientServices::SetMessageHandler(SMSG_TRANSFER_PENDING, Packet_SMSG_TRANSFER_PENDING, nullptr);
+    sExtensionMgr->RegisterMessageHandler(SMSG_ESTERIA_SEAMLESS_TRANSFER, Packet_SMSG_ESTERIA_SEAMLESS_TRANSFER, nullptr);
     ClientServices::SetMessageHandler(SMSG_TRANSFER_ABORTED, Packet_SMSG_TRANSFER_ABORTED, nullptr);
     ClientServices::SetMessageHandler(SMSG_LOGIN_VERIFY_WORLD, Packet_SMSG_LOGIN_VERIFY_WORLD, nullptr);
     ClientServices::SetMessageHandler(SMSG_KICK_REASON, CGlueMgr::OnKickReasonMsg, nullptr);
@@ -2089,6 +2159,11 @@ int32_t Packet_SMSG_TRANSFER_PENDING(void* param, NETMESSAGE msgId, uint32_t tim
         value = 0;
         msg->Get(value);
         transportMap = value;
+    }
+
+    // Not in the original: no loading screen and no control reset for a server-armed seamless handoff.
+    if (s_seamlessMap == mapID) {
+        return 1;
     }
 
     CGGameUI::ClearClientControls();

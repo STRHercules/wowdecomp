@@ -78,6 +78,8 @@ int32_t ClntObjMgrIsValid(int32_t a1);
 void ClntObjMgrLinkInNewObject(CGObject_C* object);
 void ClntObjMgrLockObject(WOWGUID guid);
 void ClntObjMgrReenableObject(WOWGUID guid);
+uint32_t ClntObjMgrSeamlessRemoveObjects();
+void ClntObjMgrSetMapID(uint32_t mapId);
 CGObject_C* ClntObjMgrObjectPtr(WOWGUID guid, TypeMask mask, const char* fileName, int32_t lineNumber);
 void ClntObjMgrSetMovementGlobals(CMovementGlobals* globals);
 void ClntObjMgrSetObjMirrorHandler(WOWGUID guid, OBJECT_TYPE_ID typeId, uint32_t fieldOffset, uint32_t fieldSize, MIRRORHANDLERFUNC function, void* param, HANDLER_PRIORITY priority, int32_t alwaysFire);

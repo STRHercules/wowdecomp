@@ -3,6 +3,7 @@
 #include <ctime>
 #include <malloc.h>
 #include <new>
+#include <vector>
 #include "ObjectMgrClient.h"
 #include "UpdateMask.h"
 #include "QuestUpdateBatch.h"
@@ -1632,6 +1633,48 @@ static void UpdateOutOfRangeObjects(CDataStore* msg) {
     }
 
     CVehiclePassenger_C::ExecutePendingRescueTransitions();
+}
+
+// Not in the original: seamless map handoff. Takes every object except the active player and its items out of
+// range the same way SMSG_UPDATE_OBJECT's out-of-range block does, so the new map's objects arrive clean.
+uint32_t ClntObjMgrSeamlessRemoveObjects() {
+    WOWGUID player = ClntObjMgrGetActivePlayer();
+    std::vector<CGObject_C*> leaving;
+
+    for (CGObject_C* object = s_curMgr->m_objects.m_fulllist.Head(); object;
+         object = s_curMgr->m_objects.m_fulllist.Next(object)) {
+        if (object->m_obj->m_guid == player || (object->m_obj->m_type & TYPEMASK_ITEM)) {
+            continue;
+        }
+
+        leaving.push_back(object);
+    }
+
+    CVehiclePassenger_C::StartAddingPendingRescueTransitions();
+
+    for (CGObject_C* object : leaving) {
+        object->HandleOutOfRange(static_cast<OUT_OF_RANGE_TYPE>(0));
+
+        if (object->IsObjectLocked()) {
+            object->SetDisablePending(1);
+        } else {
+            object->SetDisablePending(0);
+            object->Disable();
+        }
+    }
+
+    for (CGObject_C* object : leaving) {
+        if (!object->IsObjectLocked()) {
+            ObjDelete(object);
+        }
+    }
+
+    CVehiclePassenger_C::ExecutePendingRescueTransitions();
+    return static_cast<uint32_t>(leaving.size());
+}
+
+void ClntObjMgrSetMapID(uint32_t mapId) {
+    s_curMgr->m_mapId = mapId;
 }
 
 // VERIFY: 1da078ed manual
