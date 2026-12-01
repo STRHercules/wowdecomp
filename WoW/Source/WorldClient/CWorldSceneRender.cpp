@@ -32,31 +32,111 @@
 #include <cstdlib>
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
 #include "Engine/Source/ConsoleBase/Types.h"
+#include <cstring>
 #include <vector>
+#include "Engine/Source/BlizzardCore/SFile2-Core.h"
+#include "Engine/Source/Storm/H/storm.h"
+#include "WoW/Source/DB/DBClient/DBClient.h"
 #include "WoW/Source/WorldClient/CChunkLiquid.h"
 #include "WoW/Source/WorldClient/LiquidEnvironment.h"
 #include "WoW/Source/WorldClient/LiquidWaveManager.h"
 #include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
 
-// Not in the original: horizon water (EsteriaWoW seamless ocean). On maps listed in horizonWaterMaps (sea level z 0)
-// every ADT cell within the far clip that the map has no tile for (an empty WDT slot, or outside the 64 x 64 frame) is
-// drawn as ocean (the game's ocean material, so the HD water shader too), so the sea never visibly ends at a missing tile or the frame edge. Real tiles keep their own
-// sea floor and water; these quads only touch them at tile edges.
-static bool OpenOceanOnThisMap() {
-    static CVar* s_maps = CVar::Register("horizonWaterMaps", "Map IDs that get flat ocean where they have no terrain "
-        "tile (sea level z 0)", 0, "0 1 571 1461 1462", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+// Not in the original: EsteriaWoW seamless ocean. oceanMaps lists the maps whose sea is at z 0 as "map[:sibling]";
+// the sibling is the other map of the same coordinate frame (a continent and its sea map), which the server hands
+// players to in the cells it owns. On those maps:
+//  - horizon water: every ADT cell within the far clip that the map has no tile for (an empty WDT slot, or outside
+//    the 64 x 64 frame) is drawn as ocean with the game's ocean material (so the HD water shader too), so the sea
+//    never visibly ends;
+//  - invisible barrier: the player (or the vehicle they drive) cannot move into a cell that neither the map nor its
+//    sibling has a tile for (SeamlessOceanBlocks, from CMovement_C::CollideRequestMove).
+static CVar* OceanMapsCVar() {
+    static CVar* s_maps = CVar::Register("oceanMaps", "Seamless ocean maps (sea level z 0) as map[:sibling]: horizon "
+        "water where they have no tile, and no moving into cells neither map has", 0, "0:1461 1:1462 571 1461:0 1462:1",
+        nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+    return s_maps;
+}
 
+// True when the current map is an ocean map; sibling = its sibling map ID, or -1.
+static bool OceanMap(int32_t* sibling) {
     uint32_t map = ClntObjMgrGetMapID();
-    const char* text = s_maps->m_stringValue.m_str;
+    const char* text = OceanMapsCVar()->m_stringValue.m_str;
     char* end;
 
     for (long id = strtol(text, &end, 10); end != text; text = end, id = strtol(text, &end, 10)) {
+        long other = -1;
+
+        if (*end == ':') {
+            text = end + 1;
+            other = strtol(text, &end, 10);
+        }
+
         if (static_cast<uint32_t>(id) == map) {
+            *sibling = static_cast<int32_t>(other);
             return true;
         }
     }
 
     return false;
+}
+
+// Whether the sibling map's WDT has a tile in the cell (its MAIN flags, read once per sibling).
+static bool SiblingHasTile(int32_t sibling, int32_t row, int32_t col) {
+    static int32_t s_loaded = -2;
+    static uint8_t s_tiles[4096];
+
+    if (sibling != s_loaded) {
+        s_loaded = sibling;
+        memset(s_tiles, 0, sizeof(s_tiles));
+        MapRec* rec = sibling >= 0 ? g_mapDB.GetRecord(sibling) : nullptr;
+        char name[256];
+        SFileImpl* file = nullptr;
+
+        if (rec) {
+            SStrPrintf(name, sizeof(name), "World\\Maps\\%s\\%s.wdt", rec->m_directory, rec->m_directory);
+            SFileOpenFile(name, &file);
+        }
+
+        if (file) {
+            std::vector<uint8_t> data(SFileGetFileSize(file, nullptr));
+            SFileReadFile(file, data.data(), static_cast<uint32_t>(data.size()), nullptr, nullptr, 0);
+            SFileCloseFile(file);
+
+            for (size_t at = 0; at + 8 <= data.size();) {
+                uint32_t tag = *reinterpret_cast<uint32_t*>(&data[at]);
+                uint32_t size = *reinterpret_cast<uint32_t*>(&data[at + 4]);
+
+                if (tag == 0x4D41494E && at + 8 + 4096 * 8 <= data.size()) { // 'MAIN'
+                    for (int32_t i = 0; i < 4096; i++) {
+                        s_tiles[i] = data[at + 8 + i * 8] & 1;
+                    }
+                }
+
+                at += 8 + size;
+            }
+        }
+    }
+
+    return s_tiles[64 * row + col] != 0;
+}
+
+static bool OceanCellOpen(int32_t sibling, float x, float y) {
+    constexpr float kTile = 1600.0f / 3.0f;
+    int32_t row = static_cast<int32_t>(floorf((17066.666f - x) / kTile));
+    int32_t col = static_cast<int32_t>(floorf((17066.666f - y) / kTile));
+
+    if (row < 0 || row >= 64 || col < 0 || col >= 64) {
+        return false;
+    }
+
+    return (CMap::m_areaInfo[64 * row + col].m_flags & 1) || SiblingHasTile(sibling, row, col);
+}
+
+bool SeamlessOceanBlocks(const C3Vector& from, const C3Vector& to) {
+    int32_t sibling;
+
+    // Someone already in a closed cell (a teleport) may move, so they are never stuck.
+    return OceanMap(&sibling) && !OceanCellOpen(sibling, to.x, to.y) && OceanCellOpen(sibling, from.x, from.y);
 }
 
 // The empty cells' geometry in the liquid system's own vertex layout (as CChunkLiquid::BuildVertices fills it: world
@@ -146,8 +226,10 @@ static void RenderOpenOcean() {
     const C3Vector& eye = CWorldScene::s_activeWorldView;
 
     // Below the surface the quads would hide the sea floor from underneath; real water covers that case.
+    int32_t sibling;
+
     if (eye.z < 0.0f || !CWorldScene::s_liquidRenderer || !(CWorld::enables & Enable_Water)
-        || !CChunkLiquid::s_waveManager || !OpenOceanOnThisMap()) {
+        || !CChunkLiquid::s_waveManager || !OceanMap(&sibling)) {
         return;
     }
 

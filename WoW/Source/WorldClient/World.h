@@ -587,4 +587,7 @@ extern uint32_t s_liquidTypeId;
 
 extern int32_t s_disableAreaAmbient;
 
+// Not in the original: EsteriaWoW seamless ocean barrier (CWorldSceneRender.cpp, CVar oceanMaps).
+bool SeamlessOceanBlocks(const C3Vector& from, const C3Vector& to);
+
 #endif

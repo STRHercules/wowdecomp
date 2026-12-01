@@ -4258,6 +4258,24 @@ uint32_t CMovement_C::CollideRequestMove(uint32_t time, uint32_t elapsed, C3Vect
         return elapsed;
     }
 
+    // Not in the original: the seamless ocean's invisible barrier. Slide along it on the axis that stays inside.
+    if (!this->m_transportGuid && SeamlessOceanBlocks(this->m_position, target)) {
+        C3Vector alongX(move.x, 0.0f, move.z);
+        C3Vector alongY(0.0f, move.y, move.z);
+        C3Vector toX(this->m_position.x + move.x, this->m_position.y, target.z);
+        C3Vector toY(this->m_position.x, this->m_position.y + move.y, target.z);
+
+        if (!SeamlessOceanBlocks(this->m_position, toX)) {
+            move = alongX;
+            target = toX;
+        } else if (!SeamlessOceanBlocks(this->m_position, toY)) {
+            move = alongY;
+            target = toY;
+        } else {
+            return elapsed;
+        }
+    }
+
     float vertical = this->CanCollideWhileFlying() ? move.z : 0.0f;
     float length = sqrt(move.y * move.y + move.x * move.x + vertical * vertical);
     float speed = length / (elapsed * 0.001f);
