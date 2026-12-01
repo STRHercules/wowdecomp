@@ -1208,12 +1208,23 @@ static int32_t SeamlessNewWorld(const void* data, void* param) {
 
     ClntObjMgrSetMapID(s_zoneID);
 
-    char line[160];
+    char line[192];
     CGPlayer_C* player = ClntObjMgrGetActivePlayerObj();
     C3Vector at = player ? player->GetPosition() : s_spawnPosition;
-    SStrPrintf(line, sizeof(line), "  seamless: map %u, %u objects taken out of range, player %.1f yd from server position",
-        s_zoneID, removed, sqrtf((at.x - s_spawnPosition.x) * (at.x - s_spawnPosition.x)
-            + (at.y - s_spawnPosition.y) * (at.y - s_spawnPosition.y)));
+    float offset = sqrtf((at.x - s_spawnPosition.x) * (at.x - s_spawnPosition.x)
+        + (at.y - s_spawnPosition.y) * (at.y - s_spawnPosition.y));
+
+    // A handoff between coordinate frames (sea <-> sea) arrives somewhere else in world space: move the kept player
+    // there with the stock near-teleport (it also re-validates falling, camera yaw and the world position).
+    // Within one frame the server position is where the player already is, so nothing moves.
+    bool moved = player && offset > 5.0f;
+
+    if (moved) {
+        player->m_movement->Teleport(WOWGUID{ 0 }, s_spawnPosition, s_spawnRotation, 1, 0, 0xFF);
+    }
+
+    SStrPrintf(line, sizeof(line), "  seamless: map %u, %u objects taken out of range, player %.1f yd from server "
+        "position%s", s_zoneID, removed, offset, moved ? " (moved to it: frame change)" : "");
     SoftSwapLog(line);
 
     CDataStore ack;
