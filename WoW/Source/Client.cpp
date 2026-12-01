@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include "Client.h"
 #include "Engine/Source/Base/Base.h"
 #include "Engine/Source/Base/CmdLine.h"
@@ -996,14 +997,67 @@ static int32_t CCommand_SoftSwap(const char* command, const char* arguments) {
     return SoftSwapRun(map, player->GetPosition(), full, noWait, adopt, "softswap") ? 1 : 0;
 }
 
-// shortcut: adopt keeps every parsed tile, so it is only valid when the destination uses the same terrain
-// directory; the real version must compare each destination ADT with the loaded one.
+// Marks in keep[] the tiles that World\Maps\<dir>\<dir>.seamless lists as byte-identical copies of `parent`.
+// Format (written by mod-seamless-ocean tools/make_ocean_maps.py): "parent <Dir>" then "<x> <y> <sha1>" lines.
+// shortcut: the sha1 is not re-checked here; rerun the generator whenever the parent continent's ADTs change.
+static bool ReadSeamlessManifest(const char* dir, const char* parent, uint8_t* keep) {
+    char path[260];
+    SStrPrintf(path, sizeof(path), "World\\Maps\\%s\\%s.seamless", dir, dir);
+    SFileImpl* file = nullptr;
+
+    if (!SFileOpenFile(path, &file) || !file) {
+        return false;
+    }
+
+    uint32_t size = SFileGetFileSize(file, nullptr);
+    std::string text(size, '\0');
+    uint32_t read = 0;
+    bool ok = size == 0 || SFileReadFile(file, text.data(), size, &read, nullptr, 0);
+    SFileCloseFile(file);
+
+    char manifestParent[64] = {};
+
+    if (!ok || read != size || std::sscanf(text.c_str(), "parent %63s", manifestParent) != 1
+        || SStrCmpI(manifestParent, parent, STORM_MAX_STR) != 0) {
+        return false;
+    }
+
+    for (size_t at = text.find('\n'); at != std::string::npos; at = text.find('\n', at + 1)) {
+        int x, y;
+
+        if (std::sscanf(text.c_str() + at + 1, "%d %d", &x, &y) == 2 && x >= 0 && x < 64 && y >= 0 && y < 64) {
+            keep[64 * y + x] = 1;
+        }
+    }
+
+    return true;
+}
+
+// Which loaded tiles an adopt may keep: all of them for the same directory, else the tiles a sea map's manifest
+// lists as identical to the other side (continent -> sea or sea -> continent). False: nothing is shared.
+static bool SoftSwapPrepareAdopt(const char* destination) {
+    CMap::s_softSwapKeepAll = SStrCmpI(CMap::mapName, destination, STORM_MAX_STR) == 0;
+
+    if (CMap::s_softSwapKeepAll) {
+        return true;
+    }
+
+    memset(CMap::s_softSwapKeep, 0, sizeof(CMap::s_softSwapKeep));
+    return ReadSeamlessManifest(destination, CMap::mapName, CMap::s_softSwapKeep)
+        || ReadSeamlessManifest(CMap::mapName, destination, CMap::s_softSwapKeep);
+}
+
 static bool SoftSwapRun(const MapRec* map, C3Vector position, bool full, bool noWait, bool adopt, const char* label) {
     CGPlayer_C* player = ClntObjMgrGetActivePlayerObj();
 
-    if (adopt && SStrCmpI(CMap::mapName, map->m_directory, STORM_MAX_STR) != 0) {
-        ConsoleWrite("softswap adopt: destination must use the same terrain directory", WARNING_COLOR);
-        return false;
+    if (adopt && !SoftSwapPrepareAdopt(map->m_directory)) {
+        // No shared tiles: still seamless, just streamed.
+        SoftSwapLog("softswap adopt: no manifest links the two terrain directories; streaming instead");
+        adopt = false;
+        noWait = true;
+    } else if (adopt && !CMap::s_softSwapKeepAll) {
+        // Kept tiles cover the player; the replaced ones stream in over the next frames instead of blocking.
+        noWait = true;
     }
 
     auto start = std::chrono::steady_clock::now();
@@ -1027,9 +1081,15 @@ static bool SoftSwapRun(const MapRec* map, C3Vector position, bool full, bool no
 
     using ms = std::chrono::duration<double, std::milli>;
     char line[1024];
-    SStrPrintf(line, sizeof(line), "%s -> %d (%s) %s: unload %.1f ms, load %.1f ms, total %.1f ms, player %s\n "
-        " steps ms:%s", label, map->m_id, map->m_directory, full ? "full" : noWait ? "nowait" : adopt ? "adopt" : "soft",
-        ms(unloaded - start).count(), ms(loaded - unloaded).count(), ms(loaded - start).count(),
+    char tiles[64] = "";
+
+    if (adopt) {
+        SStrPrintf(tiles, sizeof(tiles), " (tiles kept %u, purged %u)", CMap::s_softSwapKept, CMap::s_softSwapPurged);
+    }
+
+    SStrPrintf(line, sizeof(line), "%s -> %d (%s) %s%s: unload %.1f ms, load %.1f ms, total %.1f ms, player %s\n "
+        " steps ms:%s", label, map->m_id, map->m_directory, full ? "full" : adopt ? (noWait ? "adopt+stream" : "adopt") : noWait ? "nowait" : "soft",
+        tiles, ms(unloaded - start).count(), ms(loaded - unloaded).count(), ms(loaded - start).count(),
         ClntObjMgrGetActivePlayerObj() == player ? "kept" : "LOST", CMap::s_loadProfile);
     ConsoleWrite(line, DEFAULT_COLOR);
     SoftSwapLog(line);

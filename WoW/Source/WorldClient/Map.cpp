@@ -339,6 +339,14 @@ bool CMap::s_softSwapNoWait;
 
 bool CMap::s_softSwapAdopt;
 
+bool CMap::s_softSwapKeepAll = true;
+
+uint8_t CMap::s_softSwapKeep[4096];
+
+uint32_t CMap::s_softSwapKept;
+
+uint32_t CMap::s_softSwapPurged;
+
 uint32_t CMap::s_noBlockUntil;
 
 char CMap::s_loadProfile[768];
@@ -6003,9 +6011,29 @@ void CMap::RenderFootprints() {
 // VERIFY: 331b297f manual
 // OFFSET: 0x007C3830
 void CMap::Unload() {
-    // Spike "adopt": keep every parsed area, chunk, liquid, render buffer and def for the next map, plus the map
+    // Spike "adopt": keep parsed areas, chunks, liquids, render buffers and defs for the next map, plus the map
     // light and .tex blob the kept chunks point into; only DayNight is reloaded. Valid only for identical tiles.
     if (CMap::s_softSwapAdopt) {
+        CMap::s_softSwapKept = 0;
+        CMap::s_softSwapPurged = 0;
+
+        // Per-tile: drop areas the destination does not have byte-identical, the same way PreUpdateAreas drops
+        // out-of-range ones; the destination's own files stream into those slots afterwards.
+        for (CMapBaseObjLink* link = CMap::s_unk_ADFBEC.Head(); link;) {
+            CMapBaseObjLink* next = CMap::s_unk_ADFBEC.Next(link);
+            CMapArea* area = static_cast<CMapArea*>(link->m_owner);
+
+            if (CMap::s_softSwapKeepAll || CMap::s_softSwapKeep[64 * area->m_index.y + area->m_index.x]) {
+                CMap::s_softSwapKept++;
+            } else {
+                CMap::FreeBaseObjLink(link);
+                CMap::PurgeArea(area);
+                CMap::s_softSwapPurged++;
+            }
+
+            link = next;
+        }
+
         DayNight::UnloadMap();
         CMap::bActive = 0;
         CMap::ProfileMark("u.adopt");

@@ -171,6 +171,12 @@ class CMap {
     static bool s_softSwapNoWait;
     // Spike: keep parsed areas/chunks/liquids/defs across the swap (destination tiles must be identical).
     static bool s_softSwapAdopt;
+    // Per-tile adopt: unless s_softSwapKeepAll, Unload purges loaded areas whose s_softSwapKeep[64 * y + x] is 0
+    // (filled from the sea map's .seamless manifest); counts of the last adopt are kept for the log.
+    static bool s_softSwapKeepAll;
+    static uint8_t s_softSwapKeep[4096];
+    static uint32_t s_softSwapKept;
+    static uint32_t s_softSwapPurged;
     // Spike: until this OsGetAsyncTimeMs() time, PreUpdateAreas does not block on in-view tile reads.
     static uint32_t s_noBlockUntil;
     static char s_loadProfile[768];
