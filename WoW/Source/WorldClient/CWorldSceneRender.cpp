@@ -28,6 +28,144 @@
 #include "Engine/Source/Gx/CGxMatrixStack.h"
 #include "Engine/Source/ShaderEffect/ShadowCache.h"
 #include "Engine/Source/Tempest/C44Matrix.h"
+#include <cmath>
+#include <cstdlib>
+#include "Engine/Source/ConsoleBase/ConsoleVar.h"
+#include "Engine/Source/ConsoleBase/Types.h"
+#include "Engine/Source/Gx/CGxVertexPC.h"
+#include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
+
+// Not in the original: horizon water (EsteriaWoW seamless ocean). On maps listed in horizonWaterMaps (sea level z 0)
+// every ADT cell within the far clip that the map has no tile for (an empty WDT slot, or outside the 64 x 64 frame) is
+// drawn as flat ocean, so the sea never visibly ends at a missing tile or the frame edge. Real tiles keep their own
+// sea floor and water; these quads only touch them at tile edges.
+static bool OpenOceanOnThisMap() {
+    static CVar* s_maps = CVar::Register("horizonWaterMaps", "Map IDs that get flat ocean where they have no terrain "
+        "tile (sea level z 0)", 0, "0 1 571 1461 1462", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+
+    uint32_t map = ClntObjMgrGetMapID();
+    const char* text = s_maps->m_stringValue.m_str;
+    char* end;
+
+    for (long id = strtol(text, &end, 10); end != text; text = end, id = strtol(text, &end, 10)) {
+        if (static_cast<uint32_t>(id) == map) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static void RenderOpenOcean() {
+    const C3Vector& eye = CWorldScene::s_activeWorldView;
+
+    // Below the surface the quads would hide the sea floor from underneath; real water covers that case.
+    if (eye.z < 0.0f || !OpenOceanOnThisMap()) {
+        return;
+    }
+
+    constexpr float kTile = 1600.0f / 3.0f;
+    constexpr float kOrigin = 17066.666f;
+    const int32_t reach = static_cast<int32_t>(World::s_farClip / kTile) + 1;
+    const int32_t eyeRow = static_cast<int32_t>(floorf((kOrigin - eye.x) / kTile));
+    const int32_t eyeCol = static_cast<int32_t>(floorf((kOrigin - eye.y) / kTile));
+    const int32_t maxQuads = (2 * reach + 1) * (2 * reach + 1);
+
+    // 16-bit indices: 4 vertices per quad. shortcut: far clips above ~16 km would need a 32-bit index buffer.
+    if (maxQuads * 4 > 65535) {
+        return;
+    }
+
+    DayNight::DNInfo* info = DayNight::GetInfo();
+    CImVector color = info->m_bands.m_waterColors[1]; // ocean, deep (Liquid::ExtWaterDepthTexCallback, type 0)
+    color.a = 0xFF;
+
+    CGxBuf* vertexBuf = g_theGxDevicePtr->BufStream(GxPoolTarget_Vertex, sizeof(CGxVertexPC), maxQuads * 4);
+    CGxBuf* indexBuf = g_theGxDevicePtr->BufStream(GxPoolTarget_Index, 2, maxQuads * 6);
+    CGxVertexPC* vertex = reinterpret_cast<CGxVertexPC*>(g_theGxDevicePtr->BufLock(vertexBuf));
+    uint16_t* index = reinterpret_cast<uint16_t*>(g_theGxDevicePtr->BufLock(indexBuf));
+    int32_t quads = 0;
+
+    for (int32_t row = eyeRow - reach; row <= eyeRow + reach; row++) {
+        for (int32_t col = eyeCol - reach; col <= eyeCol + reach; col++) {
+            bool inFrame = row >= 0 && row < 64 && col >= 0 && col < 64;
+
+            if (inFrame && (CMap::m_areaInfo[64 * row + col].m_flags & 1)) {
+                continue;
+            }
+
+            float x0 = kOrigin - row * kTile;
+            float y0 = kOrigin - col * kTile;
+            uint16_t base = static_cast<uint16_t>(quads * 4);
+            vertex[0].p = C3Vector(x0, y0, 0.0f);
+            vertex[1].p = C3Vector(x0 - kTile, y0, 0.0f);
+            vertex[2].p = C3Vector(x0, y0 - kTile, 0.0f);
+            vertex[3].p = C3Vector(x0 - kTile, y0 - kTile, 0.0f);
+
+            // Shaded here, per vertex, the way the HD water looks from afar: the sea reflects more of the sky the
+            // flatter it is seen (Schlick Fresnel, water F0 0.02, towards the sky's horizon colour), then fog by
+            // distance (the HD shaders fog themselves; fixed-function fog does not reach this draw).
+            const DNFogInfo& fog = info->m_fog;
+            const CImVector& sky = info->m_bands.m_skyColors[4];
+
+            for (int32_t i = 0; i < 4; i++) {
+                float dx = vertex[i].p.x - eye.x;
+                float dy = vertex[i].p.y - eye.y;
+                float distance = sqrtf(dx * dx + dy * dy + eye.z * eye.z);
+                float grazing = 1.0f - eye.z / (distance > 1.0f ? distance : 1.0f);
+                float reflect = 0.02f + 0.98f * grazing * grazing * grazing * grazing * grazing;
+                float t = fog.m_end > fog.m_start ? (distance - fog.m_start) / (fog.m_end - fog.m_start) : 1.0f;
+                t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+                float r = color.r + (sky.r - color.r) * reflect;
+                float g = color.g + (sky.g - color.g) * reflect;
+                float b = color.b + (sky.b - color.b) * reflect;
+                vertex[i].c.r = static_cast<uint8_t>(r + (fog.m_color.r - r) * t);
+                vertex[i].c.g = static_cast<uint8_t>(g + (fog.m_color.g - g) * t);
+                vertex[i].c.b = static_cast<uint8_t>(b + (fog.m_color.b - b) * t);
+                vertex[i].c.a = 0xFF;
+            }
+
+            vertex += 4;
+            *index++ = base;
+            *index++ = static_cast<uint16_t>(base + 1);
+            *index++ = static_cast<uint16_t>(base + 2);
+            *index++ = static_cast<uint16_t>(base + 2);
+            *index++ = static_cast<uint16_t>(base + 1);
+            *index++ = static_cast<uint16_t>(base + 3);
+            quads++;
+        }
+    }
+
+    g_theGxDevicePtr->BufUnlock(vertexBuf, 0);
+    g_theGxDevicePtr->BufUnlock(indexBuf, 0);
+    vertexBuf->m_hasData = 1;
+    indexBuf->m_hasData = 1;
+
+    if (!quads) {
+        return;
+    }
+
+    g_theGxDevicePtr->RsPush();
+    C44Matrix world; // camera-relative, like CWorldScene::RenderHorizon
+    world.Translate(C3Vector(-eye.x, -eye.y, -eye.z));
+    g_theGxDevicePtr->XformPushAndSet(GxXform_World, world);
+    GxRsSet(GxRs_Texture0, 0);
+    GxRsSet(GxRs_Lighting, 0);
+    GxRsSet(GxRs_Culling, 0);
+    GxRsSet(GxRs_Fog, 0);
+    GxPrimVertexPtr(vertexBuf, GxVBF_PC);
+    g_theGxDevicePtr->PrimIndexPtr(indexBuf);
+
+    CGxBatch batch;
+    batch.m_primType = GxPrim_Triangles;
+    batch.m_start = 0;
+    batch.m_count = quads * 6;
+    batch.m_minIndex = 0;
+    batch.m_maxIndex = quads * 4 - 1;
+    g_theGxDevicePtr->Draw(&batch, 1);
+    GxXformPop(GxXform_World);
+    g_theGxDevicePtr->RsPop();
+}
 
 // VERIFY: 78b69e1a manual
 // OFFSET: 0x007D5610
@@ -195,6 +333,7 @@ void CWorldScene::Render(const C3Vector& cameraPos, float time) {
     CShaderEffect::UpdateProjMatrix();
     CWorldScene::ApplyFogState();
     CWorldScene::RenderChunks();
+    RenderOpenOcean();
     CWorldScene::RenderMapObjDefGroups();
     CWorldScene::RenderHorizon();
 
