@@ -32,12 +32,15 @@
 #include <cstdlib>
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
 #include "Engine/Source/ConsoleBase/Types.h"
-#include "Engine/Source/Gx/CGxVertexPC.h"
+#include <vector>
+#include "WoW/Source/WorldClient/CChunkLiquid.h"
+#include "WoW/Source/WorldClient/LiquidEnvironment.h"
+#include "WoW/Source/WorldClient/LiquidWaveManager.h"
 #include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
 
 // Not in the original: horizon water (EsteriaWoW seamless ocean). On maps listed in horizonWaterMaps (sea level z 0)
 // every ADT cell within the far clip that the map has no tile for (an empty WDT slot, or outside the 64 x 64 frame) is
-// drawn as flat ocean, so the sea never visibly ends at a missing tile or the frame edge. Real tiles keep their own
+// drawn as ocean (the game's ocean material, so the HD water shader too), so the sea never visibly ends at a missing tile or the frame edge. Real tiles keep their own
 // sea floor and water; these quads only touch them at tile edges.
 static bool OpenOceanOnThisMap() {
     static CVar* s_maps = CVar::Register("horizonWaterMaps", "Map IDs that get flat ocean where they have no terrain "
@@ -56,11 +59,95 @@ static bool OpenOceanOnThisMap() {
     return false;
 }
 
+// The empty cells' geometry in the liquid system's own vertex layout (as CChunkLiquid::BuildVertices fills it: world
+// positions, wave coordinates 0.06 x position, depth coordinate), so the ocean material and the HD water shader draw
+// it exactly like a tile's ocean. Rebuilt every frame from the cell list.
+class OpenOceanGeomFactory : public Liquid::IGeomFactory {
+    public:
+    std::vector<C2Vector> m_cells; // world (x, y) of each cell's top-left corner
+
+    void Release() override {
+    }
+
+    void Purge() override {
+    }
+
+    bool SetTransform(C44Matrix* transform) override {
+        return true; // vertices are already in world space
+    }
+
+    void GetBuffers(EGxVertexBufferFormat format, CGxBuf** vertexBuf, CGxBuf** indexBuf, CGxBatch* batch) override {
+        constexpr float kTile = 1600.0f / 3.0f;
+        uint32_t count = static_cast<uint32_t>(this->m_cells.size());
+        uint32_t stride = GxVertexSize(format);
+        *vertexBuf = g_theGxDevicePtr->BufStream(GxPoolTarget_Vertex, stride, count * 4);
+        *indexBuf = g_theGxDevicePtr->BufStream(GxPoolTarget_Index, 2, count * 6);
+        char* data = g_theGxDevicePtr->BufLock(*vertexBuf);
+        uint16_t* index = reinterpret_cast<uint16_t*>(g_theGxDevicePtr->BufLock(*indexBuf));
+
+        DepthCoordTable* depthCoords = CMap::GetDepthCoordTable(2);
+        float deep = depthCoords ? (*depthCoords)[255] : 0.0f;
+        bool hasNormal = GxVertexHasAttrib(format, GxVA_Normal);
+        bool hasColor = GxVertexHasAttrib(format, GxVA_Color0);
+        bool hasTex0 = GxVertexHasAttrib(format, GxVA_TexCoord0);
+        bool hasTex1 = GxVertexHasAttrib(format, GxVA_TexCoord1);
+
+        for (uint32_t cell = 0; cell < count; cell++) {
+            const C2Vector& corner = this->m_cells[cell];
+
+            for (uint32_t k = 0; k < 4; k++) {
+                char* v = data + (cell * 4 + k) * stride;
+                C3Vector pos(corner.x - (k & 1 ? kTile : 0.0f), corner.y - (k & 2 ? kTile : 0.0f), 0.0f);
+                *reinterpret_cast<C3Vector*>(v + GxVertexAttribOffset(format, GxVA_Position)) = pos;
+
+                if (hasNormal) {
+                    *reinterpret_cast<C3Vector*>(v + GxVertexAttribOffset(format, GxVA_Normal)) = C3Vector(0, 0, 1);
+                }
+
+                if (hasColor) {
+                    *reinterpret_cast<uint32_t*>(v + GxVertexAttribOffset(format, GxVA_Color0)) = 0xFFFFFFFF;
+                }
+
+                if (hasTex0) {
+                    *reinterpret_cast<C2Vector*>(v + GxVertexAttribOffset(format, GxVA_TexCoord0)) =
+                        C2Vector(0.060000002f * pos.x, 0.060000002f * pos.y);
+                }
+
+                if (hasTex1) {
+                    *reinterpret_cast<C2Vector*>(v + GxVertexAttribOffset(format, GxVA_TexCoord1)) = C2Vector(0.0f, deep);
+                }
+            }
+
+            uint16_t base = static_cast<uint16_t>(cell * 4);
+            *index++ = base;
+            *index++ = static_cast<uint16_t>(base + 1);
+            *index++ = static_cast<uint16_t>(base + 2);
+            *index++ = static_cast<uint16_t>(base + 2);
+            *index++ = static_cast<uint16_t>(base + 1);
+            *index++ = static_cast<uint16_t>(base + 3);
+        }
+
+        g_theGxDevicePtr->BufUnlock(*vertexBuf, 0);
+        g_theGxDevicePtr->BufUnlock(*indexBuf, 0);
+        (*vertexBuf)->m_hasData = 1;
+        (*indexBuf)->m_hasData = 1;
+        batch->m_primType = GxPrim_Triangles;
+        batch->m_start = 0;
+        batch->m_count = count * 6;
+        batch->m_minIndex = 0;
+        batch->m_maxIndex = count * 4 - 1;
+    }
+};
+
+// Queues the empty cells as one ocean liquid instance (like CChunkLiquid::Batch); drawn in the liquid pass.
 static void RenderOpenOcean() {
+    static OpenOceanGeomFactory s_factory;
+    static Liquid::CInstance* s_instance;
     const C3Vector& eye = CWorldScene::s_activeWorldView;
 
     // Below the surface the quads would hide the sea floor from underneath; real water covers that case.
-    if (eye.z < 0.0f || !OpenOceanOnThisMap()) {
+    if (eye.z < 0.0f || !CWorldScene::s_liquidRenderer || !(CWorld::enables & Enable_Water)
+        || !CChunkLiquid::s_waveManager || !OpenOceanOnThisMap()) {
         return;
     }
 
@@ -69,102 +156,45 @@ static void RenderOpenOcean() {
     const int32_t reach = static_cast<int32_t>(World::s_farClip / kTile) + 1;
     const int32_t eyeRow = static_cast<int32_t>(floorf((kOrigin - eye.x) / kTile));
     const int32_t eyeCol = static_cast<int32_t>(floorf((kOrigin - eye.y) / kTile));
-    const int32_t maxQuads = (2 * reach + 1) * (2 * reach + 1);
 
-    // 16-bit indices: 4 vertices per quad. shortcut: far clips above ~16 km would need a 32-bit index buffer.
-    if (maxQuads * 4 > 65535) {
+    // 16-bit indices: 4 vertices per cell. shortcut: far clips above ~16 km would need a 32-bit index buffer.
+    if ((2 * reach + 1) * (2 * reach + 1) * 4 > 65535) {
         return;
     }
 
-    DayNight::DNInfo* info = DayNight::GetInfo();
-    CImVector color = info->m_bands.m_waterColors[1]; // ocean, deep (Liquid::ExtWaterDepthTexCallback, type 0)
-    color.a = 0xFF;
-
-    CGxBuf* vertexBuf = g_theGxDevicePtr->BufStream(GxPoolTarget_Vertex, sizeof(CGxVertexPC), maxQuads * 4);
-    CGxBuf* indexBuf = g_theGxDevicePtr->BufStream(GxPoolTarget_Index, 2, maxQuads * 6);
-    CGxVertexPC* vertex = reinterpret_cast<CGxVertexPC*>(g_theGxDevicePtr->BufLock(vertexBuf));
-    uint16_t* index = reinterpret_cast<uint16_t*>(g_theGxDevicePtr->BufLock(indexBuf));
-    int32_t quads = 0;
+    s_factory.m_cells.clear();
 
     for (int32_t row = eyeRow - reach; row <= eyeRow + reach; row++) {
         for (int32_t col = eyeCol - reach; col <= eyeCol + reach; col++) {
             bool inFrame = row >= 0 && row < 64 && col >= 0 && col < 64;
 
-            if (inFrame && (CMap::m_areaInfo[64 * row + col].m_flags & 1)) {
-                continue;
+            if (!inFrame || !(CMap::m_areaInfo[64 * row + col].m_flags & 1)) {
+                s_factory.m_cells.push_back(C2Vector(kOrigin - row * kTile, kOrigin - col * kTile));
             }
-
-            float x0 = kOrigin - row * kTile;
-            float y0 = kOrigin - col * kTile;
-            uint16_t base = static_cast<uint16_t>(quads * 4);
-            vertex[0].p = C3Vector(x0, y0, 0.0f);
-            vertex[1].p = C3Vector(x0 - kTile, y0, 0.0f);
-            vertex[2].p = C3Vector(x0, y0 - kTile, 0.0f);
-            vertex[3].p = C3Vector(x0 - kTile, y0 - kTile, 0.0f);
-
-            // Shaded here, per vertex, the way the HD water looks from afar: the sea reflects more of the sky the
-            // flatter it is seen (Schlick Fresnel, water F0 0.02, towards the sky's horizon colour), then fog by
-            // distance (the HD shaders fog themselves; fixed-function fog does not reach this draw).
-            const DNFogInfo& fog = info->m_fog;
-            const CImVector& sky = info->m_bands.m_skyColors[4];
-
-            for (int32_t i = 0; i < 4; i++) {
-                float dx = vertex[i].p.x - eye.x;
-                float dy = vertex[i].p.y - eye.y;
-                float distance = sqrtf(dx * dx + dy * dy + eye.z * eye.z);
-                float grazing = 1.0f - eye.z / (distance > 1.0f ? distance : 1.0f);
-                float reflect = 0.02f + 0.98f * grazing * grazing * grazing * grazing * grazing;
-                float t = fog.m_end > fog.m_start ? (distance - fog.m_start) / (fog.m_end - fog.m_start) : 1.0f;
-                t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
-                float r = color.r + (sky.r - color.r) * reflect;
-                float g = color.g + (sky.g - color.g) * reflect;
-                float b = color.b + (sky.b - color.b) * reflect;
-                vertex[i].c.r = static_cast<uint8_t>(r + (fog.m_color.r - r) * t);
-                vertex[i].c.g = static_cast<uint8_t>(g + (fog.m_color.g - g) * t);
-                vertex[i].c.b = static_cast<uint8_t>(b + (fog.m_color.b - b) * t);
-                vertex[i].c.a = 0xFF;
-            }
-
-            vertex += 4;
-            *index++ = base;
-            *index++ = static_cast<uint16_t>(base + 1);
-            *index++ = static_cast<uint16_t>(base + 2);
-            *index++ = static_cast<uint16_t>(base + 2);
-            *index++ = static_cast<uint16_t>(base + 1);
-            *index++ = static_cast<uint16_t>(base + 3);
-            quads++;
         }
     }
 
-    g_theGxDevicePtr->BufUnlock(vertexBuf, 0);
-    g_theGxDevicePtr->BufUnlock(indexBuf, 0);
-    vertexBuf->m_hasData = 1;
-    indexBuf->m_hasData = 1;
-
-    if (!quads) {
+    if (s_factory.m_cells.empty()) {
         return;
     }
 
-    g_theGxDevicePtr->RsPush();
-    C44Matrix world; // camera-relative, like CWorldScene::RenderHorizon
-    world.Translate(C3Vector(-eye.x, -eye.y, -eye.z));
-    g_theGxDevicePtr->XformPushAndSet(GxXform_World, world);
-    GxRsSet(GxRs_Texture0, 0);
-    GxRsSet(GxRs_Lighting, 0);
-    GxRsSet(GxRs_Culling, 0);
-    GxRsSet(GxRs_Fog, 0);
-    GxPrimVertexPtr(vertexBuf, GxVBF_PC);
-    g_theGxDevicePtr->PrimIndexPtr(indexBuf);
+    if (!s_instance) {
+        s_instance = Liquid::CInstance::Create();
+        s_instance->m_geomFactory = &s_factory;
+        s_instance->m_environment = Liquid::CClientEnvironment::Create(0);
+    }
 
-    CGxBatch batch;
-    batch.m_primType = GxPrim_Triangles;
-    batch.m_start = 0;
-    batch.m_count = quads * 6;
-    batch.m_minIndex = 0;
-    batch.m_maxIndex = quads * 4 - 1;
-    g_theGxDevicePtr->Draw(&batch, 1);
-    GxXformPop(GxXform_World);
-    g_theGxDevicePtr->RsPop();
+    // Looked up every frame: banks and the shared wave manager are rebuilt with the world.
+    s_instance->m_material = Liquid::CMaterialBank::GetMaterial(2); // LiquidType 2: ocean
+    s_instance->m_settings = Liquid::CSettingsBank::GetSettings(2);
+    s_instance->m_waveManager = CChunkLiquid::s_waveManager;
+    CChunkLiquid::s_waveManager->PrepareRenderTransform(World::GetCamPos());
+    s_instance->m_bounds.c = C3Vector(eye.x, eye.y, 0.0f);
+    s_instance->m_bounds.r = World::s_farClip * 1.5f;
+
+    if (s_instance->m_material && s_instance->m_settings) {
+        CWorldScene::s_liquidRenderer->Draw(s_instance);
+    }
 }
 
 // VERIFY: 78b69e1a manual
