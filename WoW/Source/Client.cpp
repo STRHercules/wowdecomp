@@ -991,11 +991,20 @@ static int32_t CCommand_SoftSwap(const char* command, const char* arguments) {
     SStrTokenize(&arguments, token, sizeof(token), whitespace, nullptr);
     const bool full = SStrCmpI(token, "full", STORM_MAX_STR) == 0;
     const bool noWait = SStrCmpI(token, "nowait", STORM_MAX_STR) == 0;
+    const bool adopt = SStrCmpI(token, "adopt", STORM_MAX_STR) == 0;
+
+    // shortcut: adopt keeps all parsed tiles, so it is only valid for a same-map swap; the real version must
+    // compare each destination ADT with the loaded one.
+    if (adopt && map->m_id != static_cast<int32_t>(ClntObjMgrGetMapID())) {
+        ConsoleWrite("softswap adopt: same map only in the spike", WARNING_COLOR);
+        return 0;
+    }
     C3Vector position = player->GetPosition();
 
     auto start = std::chrono::steady_clock::now();
     CMap::s_softSwap = !full;
     CMap::s_softSwapNoWait = noWait;
+    CMap::s_softSwapAdopt = adopt;
     CMap::s_profileLoad = true;
     CMap::ProfileMark(nullptr);
     World::UnloadMap();
@@ -1003,13 +1012,14 @@ static int32_t CCommand_SoftSwap(const char* command, const char* arguments) {
     CWorld::LoadMap(map->m_directory, &position, map->m_id, 1);
     CMap::s_softSwap = false;
     CMap::s_softSwapNoWait = false;
+    CMap::s_softSwapAdopt = false;
     CMap::s_profileLoad = false;
     auto loaded = std::chrono::steady_clock::now();
 
     using ms = std::chrono::duration<double, std::milli>;
     char line[1024];
     SStrPrintf(line, sizeof(line), "softswap -> %d (%s) %s: unload %.1f ms, load %.1f ms, total %.1f ms, player %s\n "
-        " steps ms:%s", map->m_id, map->m_directory, full ? "full" : noWait ? "nowait" : "soft", ms(unloaded - start).count(),
+        " steps ms:%s", map->m_id, map->m_directory, full ? "full" : noWait ? "nowait" : adopt ? "adopt" : "soft", ms(unloaded - start).count(),
         ms(loaded - unloaded).count(), ms(loaded - start).count(),
         ClntObjMgrGetActivePlayerObj() == player ? "kept" : "LOST", CMap::s_loadProfile);
     ConsoleWrite(line, DEFAULT_COLOR);

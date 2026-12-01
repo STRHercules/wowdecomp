@@ -1375,7 +1375,11 @@ void CWorld::LoadMap(const char* mapName, C3Vector* position, int32_t zoneID, in
 
     Liquid::SetShadersEnabled(shaders);
     Liquid::SetSpecularEnabled(CMap::enableSpecular);
-    Liquid::CMaterialBank::Destroy();
+    // Spike adopt: kept chunk liquids still render with these materials.
+    if (!CMap::s_softSwapAdopt) {
+        Liquid::CMaterialBank::Destroy();
+    }
+
     CMap::ProfileMark("liquid");
 
     // Not in the original: the map is loaded; zoneID is the Map.dbc id.

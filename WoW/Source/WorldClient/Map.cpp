@@ -337,6 +337,8 @@ bool CMap::s_profileLoad;
 
 bool CMap::s_softSwapNoWait;
 
+bool CMap::s_softSwapAdopt;
+
 char CMap::s_loadProfile[768];
 
 void CMap::ProfileMark(const char* step) {
@@ -3086,13 +3088,20 @@ void CMap::Load(const char* mapName, int32_t zoneID) {
     SStrCopy(CMap::mapName, mapName, STORM_MAX_STR);
     SStrPrintf(CMap::wdtFilename, sizeof(CMap::wdtFilename), "%s\\%s.wdt", CMap::mapPath, CMap::mapName);
 
-    CMap::s_mapLight = CMap::CreateLight(1, 0);
-    CMap::s_mapLight->m_light.SetLightType(M2LIGHT_DIRECT);
-    CMap::EnableLight(CMap::s_mapLight);
+    if (!CMap::s_softSwapAdopt) {
+        CMap::s_mapLight = CMap::CreateLight(1, 0);
+        CMap::s_mapLight->m_light.SetLightType(M2LIGHT_DIRECT);
+        CMap::EnableLight(CMap::s_mapLight);
+    }
+
     CMap::UpdateLight(CMap::s_mapLight);
-    CMap::PurgeMaps();
-    CMapObj::ClearCache(1);
-    CMap::ClearAllFootprints();
+
+    if (!CMap::s_softSwapAdopt) {
+        CMap::PurgeMaps();
+        CMapObj::ClearCache(1);
+        CMap::ClearAllFootprints();
+    }
+
     CMap::ProfileMark("light+purge");
 
     s_mapId = zoneID;
@@ -3109,7 +3118,11 @@ void CMap::Load(const char* mapName, int32_t zoneID) {
     CMap::ProfileMark("wdl");
     CMap::LoadWdt();
     CMap::ProfileMark("wdt");
-    CMap::LoadTex();
+
+    if (!CMap::s_softSwapAdopt) {
+        CMap::LoadTex();
+    }
+
     CMap::ProfileMark("tex");
     DayNight::LoadMap(zoneID);
     CMap::ProfileMark("daynight");
@@ -5982,6 +5995,15 @@ void CMap::RenderFootprints() {
 // VERIFY: 331b297f manual
 // OFFSET: 0x007C3830
 void CMap::Unload() {
+    // Spike "adopt": keep every parsed area, chunk, liquid, render buffer and def for the next map, plus the map
+    // light and .tex blob the kept chunks point into; only DayNight is reloaded. Valid only for identical tiles.
+    if (CMap::s_softSwapAdopt) {
+        DayNight::UnloadMap();
+        CMap::bActive = 0;
+        CMap::ProfileMark("u.adopt");
+        return;
+    }
+
     CMap::PurgeMaps();
     CMap::ProfileMark("u.purgemaps");
     CMap::s_lowDetail.Unload();

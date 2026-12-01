@@ -169,6 +169,8 @@ class CMap {
     // Not in the original: seamless-ocean spike load profiler; ProfileMark(nullptr) restarts the clock.
     static bool s_profileLoad;
     static bool s_softSwapNoWait;
+    // Spike: keep parsed areas/chunks/liquids/defs across the swap (destination tiles must be identical).
+    static bool s_softSwapAdopt;
     static char s_loadProfile[768];
     static void ProfileMark(const char* step);
     static bool s_enableTriangleStrips;
