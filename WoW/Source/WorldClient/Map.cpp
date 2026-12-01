@@ -5983,7 +5983,9 @@ void CMap::RenderFootprints() {
 // OFFSET: 0x007C3830
 void CMap::Unload() {
     CMap::PurgeMaps();
+    CMap::ProfileMark("u.purgemaps");
     CMap::s_lowDetail.Unload();
+    CMap::ProfileMark("u.wdl");
 
     for (CMapBaseObjLink* link = CMap::mapObjDefLinkList.Head(); link;) {
         CMapBaseObjLink* next = CMap::mapObjDefLinkList.Next(link);
@@ -6019,7 +6021,9 @@ void CMap::Unload() {
     }
 
     CMap::s_destructibleProxyList.Clear();
+    CMap::ProfileMark("u.defs");
     CMapObj::ClearCache(1);
+    CMap::ProfileMark("u.wmocache");
 
     if (!CMap::s_softSwap) {
         World::s_m2Scene->PurgeModelCache();
@@ -6027,8 +6031,11 @@ void CMap::Unload() {
 
     CMap::ClearAllFootprints();
     CDetailDoodad::FreeGxBufMat();
+    CMap::ProfileMark("u.detail");
     CMapRenderChunk::Destroy();
+    CMap::ProfileMark("u.renderchunk");
     CMapObj::DestroyPools();
+    CMap::ProfileMark("u.pools");
 
     if (!CMap::s_softSwap) {
         TextureGxCacheFlush();
@@ -6036,8 +6043,10 @@ void CMap::Unload() {
     }
 
     DayNight::UnloadMap();
+    CMap::ProfileMark("u.daynight");
     CMap::DestroyLight(CMap::s_mapLight);
     CMap::FreeAllChunkLiquids();
+    CMap::ProfileMark("u.liquids");
     CMap::bActive = 0;
     CMap::bDungeon = 0;
     CMap::enableChunkBatching = 0;

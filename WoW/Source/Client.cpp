@@ -952,10 +952,34 @@ static int32_t LoadNewWorld(const void* data, void* param) {
 // Not in the original: seamless-ocean spike. Swaps only the client terrain to another map at the player's current
 // coordinates; objects, camera and the server's map are untouched. "full" runs the stock cache flush for comparison.
 // shortcut: client-only and keeps every object, replace with a server-driven handoff once the spike is measured.
+// Spike self-test: WOW_SOFTSWAP_TEST="0;0 full;1;0" runs each softswap 10 s apart, starting 20 s after entering the
+// world. Every swap (and "softswap sample", a no-swap baseline) logs the event-tick gaps of the next 3 s.
+static char s_softSwapSteps[256];
+static const char* s_softSwapNext;
+static std::chrono::steady_clock::time_point s_softSwapSampleEnd, s_softSwapLastFrame;
+static double s_softSwapWorstGap;
+static uint32_t s_softSwapFrames, s_softSwapSlowFrames, s_softSwapMidFrames;
+
+static void SoftSwapLog(const char* text) {
+    if (FILE* log = fopen("Logs\\SoftSwap.log", "a")) {
+        fprintf(log, "%s\n", text);
+        fclose(log);
+    }
+}
+
+static void SoftSwapStartSample();
+
 static int32_t CCommand_SoftSwap(const char* command, const char* arguments) {
     const char whitespace[] = "\t\r\n\" ,";
     char token[64];
     SStrTokenize(&arguments, token, sizeof(token), whitespace, nullptr);
+
+    if (SStrCmpI(token, "sample", STORM_MAX_STR) == 0) {
+        SoftSwapLog("softswap sample (no swap, baseline)");
+        SoftSwapStartSample();
+        return 1;
+    }
+
     MapRec* map = token[0] ? g_mapDB.GetRecord(SStrToInt(token)) : nullptr;
     CGPlayer_C* player = ClntObjMgrGetActivePlayerObj();
 
@@ -989,28 +1013,9 @@ static int32_t CCommand_SoftSwap(const char* command, const char* arguments) {
         ms(loaded - unloaded).count(), ms(loaded - start).count(),
         ClntObjMgrGetActivePlayerObj() == player ? "kept" : "LOST", CMap::s_loadProfile);
     ConsoleWrite(line, DEFAULT_COLOR);
-
-    if (FILE* log = fopen("Logs\\SoftSwap.log", "a")) {
-        fprintf(log, "%s\n", line);
-        fclose(log);
-    }
-
+    SoftSwapLog(line);
+    SoftSwapStartSample();
     return 1;
-}
-
-// Spike self-test: WOW_SOFTSWAP_TEST="0;0 full;1;0" runs each softswap 10 s apart, starting 20 s after entering the
-// world, and logs the worst frame gap of the 3 s after each step to Logs\SoftSwap.log.
-static char s_softSwapSteps[256];
-static const char* s_softSwapNext;
-static std::chrono::steady_clock::time_point s_softSwapSampleEnd, s_softSwapLastFrame;
-static double s_softSwapWorstGap;
-static uint32_t s_softSwapFrames, s_softSwapSlowFrames;
-
-static void SoftSwapLog(const char* text) {
-    if (FILE* log = fopen("Logs\\SoftSwap.log", "a")) {
-        fprintf(log, "%s\n", text);
-        fclose(log);
-    }
 }
 
 static int32_t SoftSwapStep(const void* data, void* param);
@@ -1021,6 +1026,7 @@ static int32_t SoftSwapSample(const void* data, void* param) {
     s_softSwapLastFrame = now;
     s_softSwapFrames++;
     s_softSwapSlowFrames += gap > 50.0;
+    s_softSwapMidFrames += gap > 33.0;
     s_softSwapWorstGap = gap > s_softSwapWorstGap ? gap : s_softSwapWorstGap;
 
     if (now < s_softSwapSampleEnd) {
@@ -1029,11 +1035,23 @@ static int32_t SoftSwapSample(const void* data, void* param) {
     }
 
     char line[160];
-    SStrPrintf(line, sizeof(line), "  next 3 s: %u frames, worst gap %.1f ms, %u frames > 50 ms",
-        s_softSwapFrames, s_softSwapWorstGap, s_softSwapSlowFrames);
+    SStrPrintf(line, sizeof(line), "  next 3 s: %u ticks, worst gap %.1f ms, %u gaps > 33 ms, %u gaps > 50 ms",
+        s_softSwapFrames, s_softSwapWorstGap, s_softSwapMidFrames, s_softSwapSlowFrames);
     SoftSwapLog(line);
-    EventSetTimer(7000, SoftSwapStep, nullptr);
+
+    if (s_softSwapNext) {
+        EventSetTimer(7000, SoftSwapStep, nullptr);
+    }
+
     return 1;
+}
+
+static void SoftSwapStartSample() {
+    s_softSwapLastFrame = std::chrono::steady_clock::now();
+    s_softSwapSampleEnd = s_softSwapLastFrame + std::chrono::seconds(3);
+    s_softSwapWorstGap = 0.0;
+    s_softSwapFrames = s_softSwapSlowFrames = s_softSwapMidFrames = 0;
+    EventSetTimer(1, SoftSwapSample, nullptr);
 }
 
 static int32_t SoftSwapStep(const void* data, void* param) {
@@ -1049,11 +1067,6 @@ static int32_t SoftSwapStep(const void* data, void* param) {
     s_softSwapNext = end ? end + 1 : nullptr;
 
     CCommand_SoftSwap("softswap", step);
-    s_softSwapLastFrame = std::chrono::steady_clock::now();
-    s_softSwapSampleEnd = s_softSwapLastFrame + std::chrono::seconds(3);
-    s_softSwapWorstGap = 0.0;
-    s_softSwapFrames = s_softSwapSlowFrames = 0;
-    EventSetTimer(1, SoftSwapSample, nullptr);
     return 1;
 }
 
