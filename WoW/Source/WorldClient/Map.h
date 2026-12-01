@@ -171,6 +171,8 @@ class CMap {
     static bool s_softSwapNoWait;
     // Spike: keep parsed areas/chunks/liquids/defs across the swap (destination tiles must be identical).
     static bool s_softSwapAdopt;
+    // Spike: until this OsGetAsyncTimeMs() time, PreUpdateAreas does not block on in-view tile reads.
+    static uint32_t s_noBlockUntil;
     static char s_loadProfile[768];
     static void ProfileMark(const char* step);
     static bool s_enableTriangleStrips;

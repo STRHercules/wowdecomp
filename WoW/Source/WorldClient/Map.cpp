@@ -339,6 +339,8 @@ bool CMap::s_softSwapNoWait;
 
 bool CMap::s_softSwapAdopt;
 
+uint32_t CMap::s_noBlockUntil;
+
 char CMap::s_loadProfile[768];
 
 void CMap::ProfileMark(const char* step) {
@@ -2058,6 +2060,12 @@ void CMap::PreUpdateAreas(bool addToScene) {
     CMap::ProcessDetailDoodadUpdateList();
 
     int32_t waitForLoad = !(CMap::s_isStreamingMode || CMap::bPreload);
+
+    // Spike: for a few seconds after a soft swap, let in-view tiles finish asynchronously instead of blocking.
+    if (CMap::s_noBlockUntil && OsGetAsyncTimeMs() < CMap::s_noBlockUntil) {
+        waitForLoad = 0;
+    }
+
     CMapBaseObjLink* link = CMap::s_unk_ADFBEC.Head();
 
     while (link) {

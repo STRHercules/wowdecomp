@@ -1014,6 +1014,10 @@ static int32_t CCommand_SoftSwap(const char* command, const char* arguments) {
     CMap::s_softSwapNoWait = false;
     CMap::s_softSwapAdopt = false;
     CMap::s_profileLoad = false;
+
+    if (noWait) {
+        CMap::s_noBlockUntil = OsGetAsyncTimeMs() + 5000;
+    }
     auto loaded = std::chrono::steady_clock::now();
 
     using ms = std::chrono::duration<double, std::milli>;
