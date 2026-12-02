@@ -1173,6 +1173,24 @@ static uint32_t s_seamlessMap = SEAMLESS_NONE;
 static uint8_t s_seamlessMode;
 static std::vector<uint64_t> s_seamlessKeep; // objects the server sends again on the new map under the same GUIDs
 
+// Mode 2 (relocate): the server moved the player, its ship and crew to mapId without a teleport
+// (Map::SeamlessTransfer). Only the terrain and map id change here: no object wipe, no movement reset, no ack;
+// objects left behind arrive as normal out-of-range updates.
+static int32_t SeamlessRelocate(const void* data, void* param) {
+    const uint32_t mapId = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(param));
+    MapRec* map = g_mapDB.GetRecord(mapId);
+    CGPlayer_C* player = ClntObjMgrGetActivePlayerObj();
+
+    if (!map || !player || !SoftSwapRun(map, player->GetPosition(), false, false, true, "relocate")) {
+        SoftSwapLog("seamless: relocate swap refused");
+        return 1;
+    }
+
+    s_zoneID = mapId;
+    ClntObjMgrSetMapID(mapId);
+    return 1;
+}
+
 static int32_t Packet_SMSG_ESTERIA_SEAMLESS_TRANSFER(void* param, NETMESSAGE msgId, uint32_t time, CDataStore* msg) {
     uint32_t mapId;
     uint8_t mode;
@@ -1186,9 +1204,15 @@ static int32_t Packet_SMSG_ESTERIA_SEAMLESS_TRANSFER(void* param, NETMESSAGE msg
         msg->Get(guid);
     }
 
-    if (!msg->IsRead() || !g_mapDB.GetRecord(mapId) || mode > 1) {
+    if (!msg->IsRead() || !g_mapDB.GetRecord(mapId) || mode > 2) {
         ConsoleWrite("Bad SMSG_ESTERIA_SEAMLESS_TRANSFER\n", DEFAULT_COLOR);
         s_seamlessMap = SEAMLESS_NONE;
+        return 1;
+    }
+
+    if (mode == 2) {
+        // Relocate: the server already moved us (no NEW_WORLD or ack follows); swap terrain outside packet dispatch.
+        EventSetTimer(0, SeamlessRelocate, reinterpret_cast<void*>(static_cast<uintptr_t>(mapId)));
         return 1;
     }
 
