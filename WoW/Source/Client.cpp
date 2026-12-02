@@ -1181,7 +1181,18 @@ static int32_t SeamlessRelocate(const void* data, void* param) {
     MapRec* map = g_mapDB.GetRecord(mapId);
     CGPlayer_C* player = ClntObjMgrGetActivePlayerObj();
 
-    if (!map || !player || !SoftSwapRun(map, player->GetPosition(), false, false, true, "relocate")) {
+    auto start = std::chrono::steady_clock::now();
+
+    if (map && CMap::SeamlessRetarget(map->m_directory, static_cast<int32_t>(mapId))) {
+        // Frame union: the loaded terrain already is the destination's; only the map identity changes.
+        sExtensionMgr->OnMapLoaded(mapId, map->m_directory);
+        char line[128];
+        auto took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
+        SStrPrintf(line, sizeof(line), "relocate -> %u (%s) retarget: %.1f ms, terrain kept", mapId,
+            map->m_directory, took.count());
+        SoftSwapLog(line);
+        SoftSwapStartSample();
+    } else if (!map || !player || !SoftSwapRun(map, player->GetPosition(), false, false, true, "relocate")) {
         SoftSwapLog("seamless: relocate swap refused");
         return 1;
     }

@@ -1,4 +1,5 @@
 #include <chrono>
+#include <cstdio>
 #include <vector>
 #include "WoW/Source/WorldClient/HD/HdTerrain.h"
 #include "Map.h"
@@ -346,6 +347,14 @@ uint8_t CMap::s_softSwapKeep[4096];
 uint32_t CMap::s_softSwapKept;
 
 uint32_t CMap::s_softSwapPurged;
+
+int32_t CMap::s_unionSibling = -1;
+
+int32_t CMap::s_unionContinent = -1;
+
+char CMap::s_unionDir[2][64];
+
+uint8_t CMap::s_unionSea[4096];
 
 uint32_t CMap::s_noBlockUntil;
 
@@ -3094,6 +3103,121 @@ void CMap::LoadWdt() {
     SFileCloseFile(file);
 }
 
+// Not in the original: the MPHD flags and MAIN has-tile flags of World\Maps\<dir>\<dir>.wdt.
+static bool ReadWdtTiles(const char* dir, uint8_t* tiles, uint32_t* headerFlags) {
+    char name[256];
+    SStrPrintf(name, sizeof(name), "World\\Maps\\%s\\%s.wdt", dir, dir);
+    SFileImpl* file = nullptr;
+
+    if (!SFileOpenFile(name, &file) || !file) {
+        return false;
+    }
+
+    std::vector<uint8_t> data(SFileGetFileSize(file, nullptr));
+    uint32_t read = 0;
+    bool ok = !data.empty() && SFileReadFile(file, data.data(), static_cast<uint32_t>(data.size()), &read, nullptr, 0);
+    SFileCloseFile(file);
+    bool header = false;
+    bool main = false;
+
+    for (size_t at = 0; ok && at + 8 <= read;) {
+        uint32_t tag;
+        uint32_t size;
+        memcpy(&tag, &data[at], 4);
+        memcpy(&size, &data[at + 4], 4);
+
+        if (tag == 0x4D504844 && at + 12 <= read) { // 'MPHD'
+            memcpy(headerFlags, &data[at + 8], 4);
+            header = true;
+        } else if (tag == 0x4D41494E && at + 8 + 4096 * 8 <= read) { // 'MAIN'
+            for (int32_t i = 0; i < 4096; i++) {
+                tiles[i] = data[at + 8 + i * 8] & 1;
+            }
+
+            main = true;
+        }
+
+        at += 8 + size;
+    }
+
+    return header && main;
+}
+
+// Not in the original: whether World\Maps\<sea>\<sea>.seamless names `continent` as its parent.
+static bool SeaOf(const char* sea, const char* continent) {
+    char name[256];
+    SStrPrintf(name, sizeof(name), "World\\Maps\\%s\\%s.seamless", sea, sea);
+    SFileImpl* file = nullptr;
+
+    if (!SFileOpenFile(name, &file) || !file) {
+        return false;
+    }
+
+    char text[128] = {};
+    uint32_t read = 0;
+    SFileReadFile(file, text, sizeof(text) - 1, &read, nullptr, 0);
+    SFileCloseFile(file);
+    text[read < sizeof(text) ? read : sizeof(text) - 1] = '\0';
+    char parent[64] = {};
+    return std::sscanf(text, "parent %63s", parent) == 1 && SStrCmpI(parent, continent, STORM_MAX_STR) == 0;
+}
+
+// Not in the original: EsteriaWoW frame union (see CMap::s_unionSibling). Runs right after LoadWdt.
+void CMap::LoadUnion() {
+    CMap::s_unionSibling = -1;
+    int32_t sibling = SeamlessOceanSibling(s_mapId);
+    MapRec* rec = sibling >= 0 ? g_mapDB.GetRecord(sibling) : nullptr;
+
+    if (!rec) {
+        return;
+    }
+
+    bool ownIsSea;
+
+    if (SeaOf(CMap::mapName, rec->m_directory)) {
+        ownIsSea = true;
+    } else if (SeaOf(rec->m_directory, CMap::mapName)) {
+        ownIsSea = false;
+    } else {
+        return;
+    }
+
+    static uint8_t s_other[4096];
+    uint32_t otherFlags = 0;
+
+    // Tiles are parsed with this map's header (alpha format, vertex colors): the sibling must match.
+    if (!ReadWdtTiles(rec->m_directory, s_other, &otherFlags) || otherFlags != CMap::header.m_flags) {
+        return;
+    }
+
+    SStrCopy(CMap::s_unionDir[ownIsSea ? 1 : 0], CMap::mapName, sizeof(CMap::s_unionDir[0]));
+    SStrCopy(CMap::s_unionDir[ownIsSea ? 0 : 1], rec->m_directory, sizeof(CMap::s_unionDir[0]));
+
+    for (int32_t i = 0; i < 4096; i++) {
+        CMap::s_unionSea[i] = ownIsSea ? (CMap::m_areaInfo[i].m_flags & 1) : s_other[i];
+        CMap::m_areaInfo[i].m_flags |= s_other[i];
+    }
+
+    CMap::s_unionSibling = sibling;
+    CMap::s_unionContinent = ownIsSea ? sibling : s_mapId;
+}
+
+// Not in the original: a same-frame seamless handoff inside the union. The loaded terrain already is the
+// destination's (same tile table and lighting), so only the map identity changes. False: no union with zoneID.
+bool CMap::SeamlessRetarget(const char* mapName, int32_t zoneID) {
+    if (!CMap::bActive || CMap::s_unionSibling != zoneID) {
+        return false;
+    }
+
+    CMap::s_unionSibling = s_mapId;
+    s_mapId = zoneID;
+    uint32_t length = SStrCopy(CMap::mapPath, "World\\Maps\\", STORM_MAX_STR);
+    SStrCopy(&CMap::mapPath[length], mapName, STORM_MAX_STR);
+    SStrCopy(CMap::mapName, mapName, STORM_MAX_STR);
+    SStrPrintf(CMap::wdtFilename, sizeof(CMap::wdtFilename), "%s\\%s.wdt", CMap::mapPath, CMap::mapName);
+    return true;
+}
+
 // VERIFY: 99e76495 manual
 // OFFSET: 0x007BFCE0
 void CMap::Load(const char* mapName, int32_t zoneID) {
@@ -3133,6 +3257,7 @@ void CMap::Load(const char* mapName, int32_t zoneID) {
     CMap::s_lowDetail.Load(CMap::mapPath, CMap::mapName);
     CMap::ProfileMark("wdl");
     CMap::LoadWdt();
+    CMap::LoadUnion();
     CMap::ProfileMark("wdt");
 
     if (!CMap::s_softSwapAdopt) {
@@ -3140,7 +3265,7 @@ void CMap::Load(const char* mapName, int32_t zoneID) {
     }
 
     CMap::ProfileMark("tex");
-    DayNight::LoadMap(zoneID);
+    DayNight::LoadMap(CMap::s_unionSibling >= 0 ? CMap::s_unionContinent : zoneID);
     CMap::ProfileMark("daynight");
     CMap::PrepareUpdate(false);
 
@@ -4269,7 +4394,16 @@ CTexture* CMap::LoadTexture(const char* fileName) {
 // OFFSET: 0x007D9A20
 void CMap::LoadArea(CMapArea* area) {
     char fileName[256];
-    SStrPrintf(fileName, sizeof(fileName), "%s\\%s_%d_%d.adt", CMap::mapPath, CMap::mapName, area->m_index.x, area->m_index.y);
+
+    if (CMap::s_unionSibling >= 0) {
+        // Not in the original: frame union, the tile comes from whichever directory owns it.
+        const char* dir = CMap::s_unionDir[CMap::s_unionSea[64 * area->m_index.y + area->m_index.x]];
+        SStrPrintf(fileName, sizeof(fileName), "World\\Maps\\%s\\%s_%d_%d.adt", dir, dir, area->m_index.x,
+            area->m_index.y);
+    } else {
+        SStrPrintf(fileName, sizeof(fileName), "%s\\%s_%d_%d.adt", CMap::mapPath, CMap::mapName, area->m_index.x, area->m_index.y);
+    }
+
     area->Load(fileName);
 }
 

@@ -177,6 +177,17 @@ class CMap {
     static uint8_t s_softSwapKeep[4096];
     static uint32_t s_softSwapKept;
     static uint32_t s_softSwapPurged;
+    // Not in the original: EsteriaWoW seamless ocean frame union. On a continent or its sea map (oceanMaps pair whose
+    // sea .seamless manifest names the continent) the tile table is both WDTs: every tile the sea has is read from
+    // the sea's directory (byte copies of continent tiles, or ocean replacing tiles the client cannot load), the rest
+    // from the continent's. Both maps build the same table, so a handoff between them keeps the loaded terrain
+    // (SeamlessRetarget). s_unionSibling is the other map's ID, or -1 without a union. Both maps light with the
+    // continent's Light.dbc entries (s_unionContinent): the sea maps have none, and the fallback's blue fog changed
+    // at every handoff.
+    static int32_t s_unionSibling;
+    static int32_t s_unionContinent;
+    static char s_unionDir[2][64]; // [0] continent, [1] sea
+    static uint8_t s_unionSea[4096];
     // Spike: until this OsGetAsyncTimeMs() time, PreUpdateAreas does not block on in-view tile reads.
     static uint32_t s_noBlockUntil;
     static char s_loadProfile[768];
@@ -278,6 +289,8 @@ class CMap {
     static void Load(const char* mapName, int32_t zoneID);
     static void LoadTex();
     static void LoadWdt();
+    static void LoadUnion();
+    static bool SeamlessRetarget(const char* mapName, int32_t zoneID);
     static CTexture* LoadTexture(const char* fileName);
     static int32_t SafeOpen(const char* fileName, SFileImpl** file);
     static int32_t SafeRead(const char* fileName, SFileImpl* file, void* buffer, uint32_t size);

@@ -57,9 +57,8 @@ static CVar* OceanMapsCVar() {
     return s_maps;
 }
 
-// True when the current map is an ocean map; sibling = its sibling map ID, or -1.
-static bool OceanMap(int32_t* sibling) {
-    uint32_t map = ClntObjMgrGetMapID();
+// True when `map` is an ocean map; sibling = its sibling map ID, or -1.
+static bool OceanMapEntry(uint32_t map, int32_t* sibling) {
     const char* text = OceanMapsCVar()->m_stringValue.m_str;
     char* end;
 
@@ -78,6 +77,15 @@ static bool OceanMap(int32_t* sibling) {
     }
 
     return false;
+}
+
+static bool OceanMap(int32_t* sibling) {
+    return OceanMapEntry(ClntObjMgrGetMapID(), sibling);
+}
+
+int32_t SeamlessOceanSibling(uint32_t map) {
+    int32_t sibling = -1;
+    return OceanMapEntry(map, &sibling) ? sibling : -1;
 }
 
 // Whether the sibling map's WDT has a tile in the cell (its MAIN flags, read once per sibling).
