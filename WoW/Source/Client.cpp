@@ -1048,10 +1048,17 @@ static bool SoftSwapPrepareAdopt(const char* destination) {
         || ReadSeamlessManifest(CMap::mapName, destination, CMap::s_softSwapKeep);
 }
 
+// A seamless frame change (sea <-> sea) arrives at the opposite edge of the tile grid, so the old frame's areas can
+// stay (adopt, keep all) and are purged as out of range over the next frames instead of all in the swap frame.
+static bool s_softSwapFrameChange;
+
 static bool SoftSwapRun(const MapRec* map, C3Vector position, bool full, bool noWait, bool adopt, const char* label) {
     CGPlayer_C* player = ClntObjMgrGetActivePlayerObj();
 
-    if (adopt && !SoftSwapPrepareAdopt(map->m_directory)) {
+    if (adopt && s_softSwapFrameChange) {
+        CMap::s_softSwapKeepAll = true;
+        noWait = true;
+    } else if (adopt && !SoftSwapPrepareAdopt(map->m_directory)) {
         // No shared tiles: still seamless, just streamed.
         SoftSwapLog("softswap adopt: no manifest links the two terrain directories; streaming instead");
         adopt = false;
@@ -1222,8 +1229,28 @@ static uint8_t s_seamlessMode;
 static std::vector<uint64_t> s_seamlessKeep; // objects the server sends again on the new map under the same GUIDs
 
 // Mode 2 (relocate): the server moved the player, its ship and crew to mapId without a teleport
-// (Map::SeamlessTransfer). Only the terrain and map id change here: no object wipe, no movement reset, no ack;
-// objects left behind arrive as normal out-of-range updates.
+// (Map::SeamlessTransfer), shifted by (dx, dy) between coordinate frames. Only the terrain, the map id and (for a
+// frame change) the travellers' positions change here: no object wipe, no movement reset, no ack; objects left
+// behind arrive as normal out-of-range updates.
+static std::vector<uint64_t> s_relocateKeep; // the others travelling with the player (ship, crew, pets)
+static float s_relocateDx;
+static float s_relocateDy;
+
+// Moves the player, the travellers and the camera into the new frame. Passengers ride their transport.
+static uint32_t SeamlessShiftTravellers(CGPlayer_C* player, float dx, float dy) {
+    uint32_t shifted = player->m_movement->SeamlessShift(dx, dy) ? 1 : 0;
+
+    for (uint64_t guid : s_relocateKeep) {
+        auto unit = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(WOWGUID{ guid }, TYPEMASK_UNIT, __FILE__, __LINE__));
+        shifted += unit && unit->m_movement && unit->m_movement->SeamlessShift(dx, dy);
+    }
+
+    CGCamera* camera = CGWorldFrame::GetActiveCamera();
+    camera->m_position.x += dx;
+    camera->m_position.y += dy;
+    return shifted;
+}
+
 static int32_t SeamlessRelocate(const void* data, void* param) {
     const uint32_t mapId = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(param));
     MapRec* map = g_mapDB.GetRecord(mapId);
@@ -1231,7 +1258,22 @@ static int32_t SeamlessRelocate(const void* data, void* param) {
 
     auto start = std::chrono::steady_clock::now();
 
-    if (map && CMap::SeamlessRetarget(map->m_directory, static_cast<int32_t>(mapId))) {
+    if (map && player && (s_relocateDx != 0.0f || s_relocateDy != 0.0f)) {
+        // Frame change: the destination terrain streams in around the shifted position, then everyone moves there
+        // in the same frame.
+        C3Vector at = player->GetPosition();
+        at.x += s_relocateDx;
+        at.y += s_relocateDy;
+        s_softSwapFrameChange = true;
+        SoftSwapRun(map, at, false, true, true, "relocate+shift");
+        s_softSwapFrameChange = false;
+        uint32_t shifted = SeamlessShiftTravellers(player, s_relocateDx, s_relocateDy);
+        char line[160];
+        auto took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
+        SStrPrintf(line, sizeof(line), "  shifted %u units by %.1f %.1f (with swap %.1f ms)", shifted, s_relocateDx,
+            s_relocateDy, took.count());
+        SoftSwapLog(line);
+    } else if (map && CMap::SeamlessRetarget(map->m_directory, static_cast<int32_t>(mapId))) {
         // Frame union: the loaded terrain already is the destination's; only the map identity changes.
         sExtensionMgr->OnMapLoaded(mapId, map->m_directory);
         char line[128];
@@ -1263,6 +1305,14 @@ static int32_t Packet_SMSG_ESTERIA_SEAMLESS_TRANSFER(void* param, NETMESSAGE msg
         msg->Get(guid);
     }
 
+    float dx = 0.0f;
+    float dy = 0.0f;
+
+    if (mode == 2) {
+        msg->Get(dx);
+        msg->Get(dy);
+    }
+
     if (!msg->IsRead() || !g_mapDB.GetRecord(mapId) || mode > 2) {
         ConsoleWrite("Bad SMSG_ESTERIA_SEAMLESS_TRANSFER\n", DEFAULT_COLOR);
         s_seamlessMap = SEAMLESS_NONE;
@@ -1271,6 +1321,11 @@ static int32_t Packet_SMSG_ESTERIA_SEAMLESS_TRANSFER(void* param, NETMESSAGE msg
 
     if (mode == 2) {
         // Relocate: the server already moved us (no NEW_WORLD or ack follows); swap terrain outside packet dispatch.
+        // Objects created before that runs are already in the new frame, so only the listed travellers shift.
+        s_relocateKeep.swap(s_seamlessKeep);
+        s_seamlessKeep.clear();
+        s_relocateDx = dx;
+        s_relocateDy = dy;
         EventSetTimer(0, SeamlessRelocate, reinterpret_cast<void*>(static_cast<uintptr_t>(mapId)));
         return 1;
     }

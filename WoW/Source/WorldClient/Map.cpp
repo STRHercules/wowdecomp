@@ -2084,6 +2084,9 @@ void CMap::PreUpdateAreas(bool addToScene) {
     }
 
     CMapBaseObjLink* link = CMap::s_unk_ADFBEC.Head();
+    // Not in the original: at most a few out-of-range areas are purged per update (~1-3 ms each), so a seamless
+    // frame change that keeps the old frame's areas frees them over several frames instead of in one.
+    int32_t purged = 0;
 
     while (link) {
         CMapArea* area = static_cast<CMapArea*>(link->m_owner);
@@ -2094,9 +2097,10 @@ void CMap::PreUpdateAreas(bool addToScene) {
             entries[entryCount].m_dist = NTempest::DistanceSquared(area->m_bounds, pos);
             entries[entryCount].m_area = area;
             entryCount++;
-        } else if (!area->m_asyncObject || !area->m_asyncObject->m_isCurrent) {
+        } else if (purged < 3 && (!area->m_asyncObject || !area->m_asyncObject->m_isCurrent)) {
             CMap::FreeBaseObjLink(link);
             CMap::PurgeArea(area);
+            purged++;
         }
 
         link = next;

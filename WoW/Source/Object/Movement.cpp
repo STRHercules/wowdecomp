@@ -5602,6 +5602,28 @@ void CMovement_C::Teleport(WOWGUID transport, const C3Vector& position, float fa
     this->m_flags2 &= 0xE3FF;
 }
 
+bool CMovement_C::SeamlessShift(float dx, float dy) {
+    if (this->m_transportGuid) {
+        return false;
+    }
+
+    // A server spline is in the old frame; the server sends the unit's next one in the new frame.
+    if (this->IsOnSpline()) {
+        this->RemoveSpline();
+    }
+
+    for (C3Vector* point : { &this->m_position, &this->m_anchorPos, &this->m_interpolationPos }) {
+        point->x += dx;
+        point->y += dy;
+    }
+
+    C3Vector world = this->GetPosition(this->m_position);
+    this->ValidateWorldPosition(world);
+    MovementUpdateCameraYaw(*this->m_ownerGuid, WOWGUID{ this->m_unit->GetCameraRelativeTo() });
+    MovementUpdateWorld(*this->m_ownerGuid, world, 0); // the terrain swap already streams the area in; no blocking
+    return true;
+}
+
 // VERIFY: 930c3840 manual
 // OFFSET: 0x006EB730
 int32_t CMovement_C::UpdateStatusInternal(uint32_t time, const CMovementStatus& status, int32_t& timeOffset, int32_t local, int32_t force) {
