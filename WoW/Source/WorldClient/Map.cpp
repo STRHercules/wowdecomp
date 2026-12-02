@@ -6172,6 +6172,9 @@ void CMap::Unload() {
             link = next;
         }
 
+        // The destination's WDL replaces this one; Load only fills the areas its file has, so without this the
+        // old map's horizon silhouettes stay wherever the new one has none (and the old WDL leaks).
+        CMap::s_lowDetail.Unload();
         DayNight::UnloadMap();
         CMap::bActive = 0;
         CMap::ProfileMark("u.adopt");
