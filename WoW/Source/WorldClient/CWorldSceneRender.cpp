@@ -52,7 +52,7 @@
 //    sibling has a tile for (SeamlessOceanBlocks, from CMovement_C::CollideRequestMove).
 static CVar* OceanMapsCVar() {
     static CVar* s_maps = CVar::Register("oceanMaps", "Seamless ocean maps (sea level z 0) as map[:sibling]: horizon "
-        "water where they have no tile, and no moving into cells neither map has", 0, "0:1461 1:1462 571 1461:0 1462:1",
+        "water where they have no tile, and no moving into cells neither map has", 0, "0:1461 1:1462 571:1463 1461:0 1462:1 1463:571",
         nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
     return s_maps;
 }
