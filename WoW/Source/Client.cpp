@@ -1100,6 +1100,43 @@ static bool SoftSwapRun(const MapRec* map, C3Vector position, bool full, bool no
 
 static int32_t SoftSwapStep(const void* data, void* param);
 
+// Packets handled since the last sample tick (NetClient::ProcessMessage times each while sampling), so a slow tick
+// can say whether message handling filled it.
+extern void (*g_netMessageProfile)(uint16_t msgId, uint32_t size, double ms);
+struct SoftSwapPacket {
+    uint16_t msgId;
+    uint32_t size;
+    double ms;
+};
+static std::vector<SoftSwapPacket> s_softSwapPackets;
+static std::chrono::steady_clock::time_point s_softSwapSampleStart;
+
+static void SoftSwapProfilePacket(uint16_t msgId, uint32_t size, double ms) {
+    s_softSwapPackets.push_back({ msgId, size, ms });
+}
+
+static void SoftSwapLogSlowTick(double gap, std::chrono::steady_clock::time_point now) {
+    double total = 0.0;
+
+    for (const SoftSwapPacket& packet : s_softSwapPackets) {
+        total += packet.ms;
+    }
+
+    char line[1024];
+    int length = SStrPrintf(line, sizeof(line), "  slow tick %.1f ms at +%.0f ms: %u packets, %.1f ms in handlers;",
+        gap, std::chrono::duration<double, std::milli>(now - s_softSwapSampleStart).count(),
+        static_cast<uint32_t>(s_softSwapPackets.size()), total);
+
+    for (const SoftSwapPacket& packet : s_softSwapPackets) {
+        if (packet.ms >= 1.0 && length < static_cast<int>(sizeof(line)) - 48) {
+            length += SStrPrintf(line + length, sizeof(line) - length, " 0x%03X(%u B) %.1f ms", packet.msgId,
+                packet.size, packet.ms);
+        }
+    }
+
+    SoftSwapLog(line);
+}
+
 static int32_t SoftSwapSample(const void* data, void* param) {
     auto now = std::chrono::steady_clock::now();
     double gap = std::chrono::duration<double, std::milli>(now - s_softSwapLastFrame).count();
@@ -1109,10 +1146,18 @@ static int32_t SoftSwapSample(const void* data, void* param) {
     s_softSwapMidFrames += gap > 33.0;
     s_softSwapWorstGap = gap > s_softSwapWorstGap ? gap : s_softSwapWorstGap;
 
+    if (gap > 50.0) {
+        SoftSwapLogSlowTick(gap, now);
+    }
+
+    s_softSwapPackets.clear();
+
     if (now < s_softSwapSampleEnd) {
         EventSetTimer(1, SoftSwapSample, nullptr);
         return 1;
     }
+
+    g_netMessageProfile = nullptr;
 
     char line[160];
     SStrPrintf(line, sizeof(line), "  next 3 s: %u ticks, worst gap %.1f ms, %u gaps > 33 ms, %u gaps > 50 ms",
@@ -1131,6 +1176,9 @@ static void SoftSwapStartSample() {
     s_softSwapSampleEnd = s_softSwapLastFrame + std::chrono::seconds(3);
     s_softSwapWorstGap = 0.0;
     s_softSwapFrames = s_softSwapSlowFrames = s_softSwapMidFrames = 0;
+    s_softSwapSampleStart = s_softSwapLastFrame;
+    s_softSwapPackets.clear();
+    g_netMessageProfile = SoftSwapProfilePacket;
     EventSetTimer(1, SoftSwapSample, nullptr);
 }
 

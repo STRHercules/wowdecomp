@@ -1,4 +1,5 @@
 #include "NetClient.h"
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -271,11 +272,29 @@ void NetClient::ResetHandler(NETMESSAGE msgId) {
 
 // VERIFY: 59f00590 auto
 // OFFSET: 0x00631FE0
+// Not in the original: seamless-ocean profiling (Client.cpp sets it while it samples a handoff).
+void (*g_netMessageProfile)(uint16_t msgId, uint32_t size, double ms);
+static uint16_t s_profiledMsgId;
+
 int32_t NetClient::ProcessMessage(uint32_t timeReceived, CDataStore* msg, int32_t unused_a4) {
+    if (g_netMessageProfile) {
+        uint32_t size = msg->m_size;
+        auto start = std::chrono::steady_clock::now();
+        int32_t result = this->ProcessMessageTimed(timeReceived, msg);
+        g_netMessageProfile(s_profiledMsgId, size,
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        return result;
+    }
+
+    return this->ProcessMessageTimed(timeReceived, msg);
+}
+
+int32_t NetClient::ProcessMessageTimed(uint32_t timeReceived, CDataStore* msg) {
     s_stats[4]++;
 
     uint16_t msgId;
     msg->Get(msgId);
+    s_profiledMsgId = msgId;
     this->ValidateMessageId(msgId);
 
     // Not in the original: every incoming message passes here with the cursor at its payload;

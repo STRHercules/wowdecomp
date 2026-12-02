@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <ctime>
@@ -1487,12 +1489,54 @@ static void ObjDelete(CGObject_C* object) {
     s_curMgr->m_lazyCleanupFifo[object->m_typeId - 1].LinkToTail(object);
 }
 
+// Not in the original: seamless-ocean profiling. While Client.cpp samples a handoff (g_netMessageProfile set),
+// update blocks slower than 5 ms are logged to Logs\SoftSwap.log with their pass, type and GUID.
+extern void (*g_netMessageProfile)(uint16_t msgId, uint32_t size, double ms);
+
+struct ObjectUpdateBlockTimer {
+    CDataStore* m_msg;
+    const char* m_pass;
+    uint8_t m_type;
+    uint64_t m_guid = 0;
+    std::chrono::steady_clock::time_point m_start;
+
+    ObjectUpdateBlockTimer(CDataStore* msg, const char* pass, uint8_t type) : m_msg(msg), m_pass(pass), m_type(type) {
+        if (!g_netMessageProfile || type == 4 || type == 5) {
+            return;
+        }
+
+        uint32_t read = msg->m_read;
+        SmartGUID guid;
+        *msg >> guid;
+        m_guid = guid.m_guid;
+        msg->m_read = read;
+        m_start = std::chrono::steady_clock::now();
+    }
+
+    ~ObjectUpdateBlockTimer() {
+        if (!m_guid) {
+            return;
+        }
+
+        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - m_start).count();
+
+        if (ms >= 5.0) {
+            if (FILE* log = fopen("Logs\\SoftSwap.log", "a")) {
+                fprintf(log, "    update block %s type %u guid 0x%016llX: %.1f ms\n", m_pass, m_type,
+                    static_cast<unsigned long long>(m_guid), ms);
+                fclose(log);
+            }
+        }
+    }
+};
+
 // VERIFY: 1ddf9f77 auto
 // OFFSET: 0x004D7050
 static int32_t ObjectUpdateFirstPass(uint32_t index, CDataStore* msg, uint32_t time, uint32_t count) {
     for (; index < count; index++) {
         uint8_t type;
         msg->Get(type);
+        ObjectUpdateBlockTimer timer(msg, "first", type);
 
         switch (type) {
             case 0: {
@@ -1540,6 +1584,7 @@ static int32_t ObjectUpdateSecondPass(CDataStore* msg, uint32_t time, uint32_t c
     for (uint32_t i = 0; i < count; i++) {
         uint8_t type;
         msg->Get(type);
+        ObjectUpdateBlockTimer timer(msg, "second", type);
 
         switch (type) {
             case 0: {
