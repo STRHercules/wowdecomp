@@ -4,6 +4,7 @@
 #include <cstring>
 #include <new>
 #include "Engine/Source/BlizzardCore/EmbeddedFiles.h"
+#include "Engine/Source/Base/SwapProfile.h"
 #include "Engine/Source/BlizzardCore/SFile2-Core.h"
 #include "Engine/Source/BlizzardCore/Source/Packages/Mopaq/IOMpqUnit.h"
 #include "Engine/Source/BlizzardCore/Source/Packages/Mopaq/SFile.h"
@@ -1138,6 +1139,7 @@ int32_t STORMAPI SFile::FileExistsEx(const char* name, uint32_t flags) {
 // VERIFY: 8c71c618 manual
 // OFFSET: 0x00424B50
 int32_t STORMAPI SFile::OpenEx(SArchive* archive, const char* name, uint32_t flags, SFileImpl** result) {
+    SwapProfile::Scope profile(SwapProfile::FILES, name);
     Blizzard::File::SetLastErrorStack(nullptr);
     if (!archive) {
         if (const auto bytes = VirtualAssets::Read(name)) {

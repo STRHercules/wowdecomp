@@ -3,6 +3,7 @@
 #include <new>
 #include <algorithm>
 #include <cmath>
+#include "Engine/Source/Base/SwapProfile.h"
 #include "Engine/Source/BlizzardCore/SFile2-Core.h"
 #include "Engine/Source/BlizzardCore/Source/Packages/Streaming/Streaming.h"
 #include "Engine/Source/Base/Handle.h"
@@ -761,6 +762,7 @@ int32_t World::SceneCamLiquidStatus(float* depth) {
 // VERIFY: ac1fbe8d auto
 // OFFSET: 0x0077EFF0
 void CWorld::Render(const C3Vector& cameraPos, float time) {
+    SwapProfile::Scope profile(SwapProfile::RENDER);
     CWorldScene::Render(cameraPos, time);
     CheckAndSendBotDetected();
 }
@@ -1495,6 +1497,7 @@ void World::UnloadMap() {
 // VERIFY: 940255f7 manual
 // OFFSET: 0x007831A0
 void CWorld::Update(C3Vector* camPos, C3Vector* camTarget, C3Vector* position) {
+    SwapProfile::Scope profile(SwapProfile::WORLD);
     CWorld::UpdateTextureCacheBudget();
 
     profTimes[profIdx] = FrameTime::s_tickTimeSec;

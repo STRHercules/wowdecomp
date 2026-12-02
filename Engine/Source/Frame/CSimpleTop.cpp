@@ -1,3 +1,4 @@
+#include "Engine/Source/Base/SwapProfile.h"
 #include "Engine/Source/Frame/CSimpleTop.h"
 #include <cmath>
 #include <cstring>
@@ -865,6 +866,7 @@ int32_t CSimpleTop::StartMoveOrResizeFrame(const CMouseEvent& evt, MOVERESIZE_RE
 // VERIFY: 09bbf45a auto
 // OFFSET: 0x00495320
 void CSimpleTop::OnLayerUpdate(float elapsedSec) {
+    SwapProfile::Scope profile(SwapProfile::UI);
     CSimpleFrame* frame;
 
     while ((frame = this->m_destroyed.Head()) != nullptr) {

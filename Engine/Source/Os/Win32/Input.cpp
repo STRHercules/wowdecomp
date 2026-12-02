@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <imm.h>
 #include <malloc.h>
+#include <cstdio>
+#include "Engine/Source/Base/SwapProfile.h"
 #include "Engine/Source/Event/Types.h"
 #include "Engine/Source/Os/Gui.h"
 #include "Engine/Source/Os/Input.h"
@@ -1245,6 +1247,14 @@ int32_t OsInputGet(OSINPUT* id, int32_t* param0, int32_t* param1, int32_t* param
                 *id = OS_INPUT_SHUTDOWN;
                 return 1;
             }
+
+            char msgName[16] = "";
+
+            if (SwapProfile::on) {
+                snprintf(msgName, sizeof(msgName), "0x%04X", msg.message);
+            }
+
+            SwapProfile::Scope profile(SwapProfile::MESSAGE, msgName);
 
             if (OsGuiProcessMessage(&msg) || s_queueHead != s_queueTail) {
                 break;

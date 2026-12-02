@@ -8,6 +8,7 @@
 #include "Client.h"
 #include "Engine/Source/Base/Base.h"
 #include "Engine/Source/Base/CmdLine.h"
+#include "Engine/Source/Base/SwapProfile.h"
 #include "Engine/Source/BlizzardCore/OggDecompress.h"
 #include "Engine/Source/BlizzardCore/SFile2-Core.h"
 #include "Engine/Source/BlizzardCore/Source/Packages/Streaming/Manifests.h"
@@ -969,7 +970,7 @@ static void SoftSwapLog(const char* text) {
     }
 }
 
-static void SoftSwapStartSample();
+static void SoftSwapStartSample(int32_t seconds = 3);
 static bool SoftSwapRun(const MapRec* map, C3Vector position, bool full, bool noWait, bool adopt, const char* label);
 
 static int32_t CCommand_SoftSwap(const char* command, const char* arguments) {
@@ -978,8 +979,11 @@ static int32_t CCommand_SoftSwap(const char* command, const char* arguments) {
     SStrTokenize(&arguments, token, sizeof(token), whitespace, nullptr);
 
     if (SStrCmpI(token, "sample", STORM_MAX_STR) == 0) {
+        // "softswap sample 300" profiles every slow tick for 300 s, handoff or not.
+        SStrTokenize(&arguments, token, sizeof(token), whitespace, nullptr);
+        int32_t seconds = token[0] ? SStrToInt(token) : 3;
         SoftSwapLog("softswap sample (no swap, baseline)");
-        SoftSwapStartSample();
+        SoftSwapStartSample(seconds > 0 ? seconds : 3);
         return 1;
     }
 
@@ -1129,15 +1133,32 @@ static void SoftSwapLogSlowTick(double gap, std::chrono::steady_clock::time_poin
         total += packet.ms;
     }
 
-    char line[1024];
+    char line[2048];
     int length = SStrPrintf(line, sizeof(line), "  slow tick %.1f ms at +%.0f ms: %u packets, %.1f ms in handlers;",
         gap, std::chrono::duration<double, std::milli>(now - s_softSwapSampleStart).count(),
         static_cast<uint32_t>(s_softSwapPackets.size()), total);
+
+    if (CGPlayer_C* player = ClntObjMgrGetActivePlayerObj()) {
+        C3Vector at = player->GetPosition();
+        length += SStrPrintf(line + length, sizeof(line) - length, " at %.0f %.0f;", at.x, at.y);
+    }
 
     for (const SoftSwapPacket& packet : s_softSwapPackets) {
         if (packet.ms >= 1.0 && length < static_cast<int>(sizeof(line)) - 48) {
             length += SStrPrintf(line + length, sizeof(line) - length, " 0x%03X(%u B) %.1f ms", packet.msgId,
                 packet.size, packet.ms);
+        }
+    }
+
+    for (int32_t phase = 0; phase < SwapProfile::COUNT; phase++) {
+        if (SwapProfile::ms[phase] >= 0.5 && length < static_cast<int>(sizeof(line)) - 64) {
+            length += SStrPrintf(line + length, sizeof(line) - length, " %s %.1f (%u)", SwapProfile::names[phase],
+                SwapProfile::ms[phase], SwapProfile::calls[phase]);
+        }
+
+        if (SwapProfile::slowName[phase][0] && length < static_cast<int>(sizeof(line)) - 200) {
+            length += SStrPrintf(line + length, sizeof(line) - length, " [slowest %s %.1f ms]",
+                SwapProfile::slowName[phase], SwapProfile::slowMs[phase]);
         }
     }
 
@@ -1158,6 +1179,7 @@ static int32_t SoftSwapSample(const void* data, void* param) {
     }
 
     s_softSwapPackets.clear();
+    SwapProfile::Reset();
 
     if (now < s_softSwapSampleEnd) {
         EventSetTimer(1, SoftSwapSample, nullptr);
@@ -1165,9 +1187,10 @@ static int32_t SoftSwapSample(const void* data, void* param) {
     }
 
     g_netMessageProfile = nullptr;
+    SwapProfile::on = false;
 
     char line[160];
-    SStrPrintf(line, sizeof(line), "  next 3 s: %u ticks, worst gap %.1f ms, %u gaps > 33 ms, %u gaps > 50 ms",
+    SStrPrintf(line, sizeof(line), "  sample: %u ticks, worst gap %.1f ms, %u gaps > 33 ms, %u gaps > 50 ms",
         s_softSwapFrames, s_softSwapWorstGap, s_softSwapMidFrames, s_softSwapSlowFrames);
     SoftSwapLog(line);
 
@@ -1178,14 +1201,23 @@ static int32_t SoftSwapSample(const void* data, void* param) {
     return 1;
 }
 
-static void SoftSwapStartSample() {
+static void SoftSwapStartSample(int32_t seconds) {
+    auto end = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+
+    if (SwapProfile::on) { // a sample is running: extend it, its timer chain keeps going
+        s_softSwapSampleEnd = end > s_softSwapSampleEnd ? end : s_softSwapSampleEnd;
+        return;
+    }
+
     s_softSwapLastFrame = std::chrono::steady_clock::now();
-    s_softSwapSampleEnd = s_softSwapLastFrame + std::chrono::seconds(3);
+    s_softSwapSampleEnd = end;
     s_softSwapWorstGap = 0.0;
     s_softSwapFrames = s_softSwapSlowFrames = s_softSwapMidFrames = 0;
     s_softSwapSampleStart = s_softSwapLastFrame;
     s_softSwapPackets.clear();
     g_netMessageProfile = SoftSwapProfilePacket;
+    SwapProfile::Reset();
+    SwapProfile::on = true;
     EventSetTimer(1, SoftSwapSample, nullptr);
 }
 

@@ -1,6 +1,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdlib>
+#include "Engine/Source/Base/SwapProfile.h"
 #include "Engine/Source/Gx/Buffer.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
 #include "Engine/Source/Gx/CGxPool.h"
@@ -1166,6 +1167,7 @@ void GxuFlushDrawList(EGxuDrawListCategory category, const C3Vector& viewPos) {
 // VERIFY: 456ff928 auto
 // OFFSET: 0x00682A00
 void GxScenePresent() {
+    SwapProfile::Scope profile(SwapProfile::PRESENT);
     C3Vector viewPos(0.0f, 0.0f, 0.0f);
     GxuFlushDrawList(GxuCat_2, viewPos);
     g_theGxDevicePtr->ScenePresent();

@@ -1,6 +1,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include "Engine/Source/Base/SwapProfile.h"
 #include "Engine/Source/Base/Prop.h"
 #include "Engine/Source/Event/EvtContext.h"
 #include "Engine/Source/Event/EvtInput.h"
@@ -607,10 +608,16 @@ int32_t SchedulerThreadProcProcess(uint32_t hThread, int32_t* watchdogStarted) {
         context->m_schedLastIdle = currTime;
 
         IEvtDispatchUpdate(context, currTime, elapsedSec);
-        IEvtTimerDispatch(context);
+        bool isMain = hThread == Event::s_mainThread;
+
+        {
+            SwapProfile::Scope profile(SwapProfile::TIMERS, nullptr, isMain);
+            IEvtTimerDispatch(context);
+        }
 
         if (context->m_schedFlags & 2) {
             int32_t shutdown = 0;
+            SwapProfile::Scope profile(SwapProfile::INPUT, nullptr, isMain);
             IEvtInputProcess(context, &shutdown);
 
             if (shutdown) {
@@ -619,10 +626,22 @@ int32_t SchedulerThreadProcProcess(uint32_t hThread, int32_t* watchdogStarted) {
             }
         }
 
-        SynthesizePoll(context);
-        IEvtQueueDispatchAll(context);
-        SynthesizeIdle(context, currTime, elapsedSec);
-        SynthesizePaint(context);
+        {
+            SwapProfile::Scope profile(SwapProfile::POLL, nullptr, isMain);
+            SynthesizePoll(context);
+        }
+        {
+            SwapProfile::Scope profile(SwapProfile::QUEUE, nullptr, isMain);
+            IEvtQueueDispatchAll(context);
+        }
+        {
+            SwapProfile::Scope profile(SwapProfile::IDLE, nullptr, isMain);
+            SynthesizeIdle(context, currTime, elapsedSec);
+        }
+        {
+            SwapProfile::Scope profile(SwapProfile::PAINT, nullptr, isMain);
+            SynthesizePaint(context);
+        }
     }
 
     if (hThread == Event::s_mainThread) {
