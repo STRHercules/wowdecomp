@@ -1,0 +1,5 @@
+## Interface: 30300
+## Title: Esteria Legacy
+## Notes: Your account-wide Legacy talent trees. Opens from the Legacy micro button or /legacy.
+esteria_style.lua
+EsteriaLegacy.lua

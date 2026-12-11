@@ -10,6 +10,7 @@
 #include "Engine/Source/lua-5.1/src/lua.h"
 #include "Engine/Source/Storm/H/storm.h"
 #include "WoW/Common/ComponentCore/CharacterComponent.h"
+#include "WoW/Common/ComponentCore/EsteriaAppearance.h"
 #include "WoW/Source/DB/DBClient/DBClient.h"
 #include "WoW/Source/DB/Rec/AreaTableRec.h"
 #include "WoW/Source/DB/Rec/ChrClassesRec.h"
@@ -388,8 +389,30 @@ static int32_t Script_MoveCharacter(lua_State* L) {
     return 2;
 }
 
+// GetLegacyGlueData() -> text: the account's Legacy lines from the last character list ("" when the realm sent none).
+static int32_t Script_GetLegacyGlueData(lua_State* L) {
+    lua_pushstring(L, EsteriaLegacyBlob());
+    return 1;
+}
+
+// LegacyGlueLearn(nodeId): learns one rank through a character-list refresh; the answer arrives with the new list.
+static int32_t Script_LegacyGlueLearn(lua_State* L) {
+    if (!lua_isnumber(L, 1)) {
+        luaL_error(L, "Usage: LegacyGlueLearn(nodeId)");
+        return 0;
+    }
+    const double node = lua_tonumber(L, 1);
+    if (node < 1 || node > 65535) {
+        return 0;
+    }
+    EsteriaLegacySetPendingLearn(static_cast<uint16_t>(node));
+    return Script_GetCharacterListUpdate(L);
+}
+
 // STATIC: 0x00AC4378
 static FrameScript_Method s_scriptFunctions[] = {
+    { "GetLegacyGlueData", &Script_GetLegacyGlueData },
+    { "LegacyGlueLearn", &Script_LegacyGlueLearn },
     { "MoveCharacter", &Script_MoveCharacter },
     { "SetCharSelectModelFrame", &Script_SetCharSelectModelFrame },
     { "SetCharSelectBackground", &Script_SetCharSelectBackground },

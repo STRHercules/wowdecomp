@@ -1,4 +1,6 @@
-"""Appends the character select skin (select_skin.lua) to the client's GlueXML CharacterSelect.lua.
+"""Appends the character select skin (select_skin.lua) and the Legacy window (Addons/EsteriaLegacy, with the style
+kit) to the client's GlueXML CharacterSelect.lua. The Legacy window needs a Wow.exe with GetLegacyGlueData /
+LegacyGlueLearn; on an older exe it stays off (no button).
 
 Default is a dry run that writes the patched files to --stage. With --apply it rewrites Data\\patch-Z.MPQ and
 Data\\enUS\\patch-enUS-Z.MPQ (close the game first). --restore puts the stock files saved in
@@ -20,6 +22,8 @@ ENTRY = "Interface" + chr(92) + "GlueXML" + chr(92) + "CharacterSelect.lua"
 ARCHIVES = (Path("Data") / "patch-Z.MPQ", Path("Data") / "Patch-ZzzzzzzzEthereal.MPQ", Path("Data") / "enUS" / "patch-enUS-Z.MPQ")
 MARKER = "-- Character select skin (wowdecomp)"
 SKIN = HERE / "select_skin.lua"
+STYLE = HERE / "esteria_style.lua"
+LEGACY = HERE.parents[2] / "Addons" / "EsteriaLegacy" / "EsteriaLegacy.lua"
 STOCK = HERE / "backup" / "charselect-stock"
 
 
@@ -29,7 +33,12 @@ def patch(text):
     if MARKER in text:
         text = text[:text.index(MARKER)].rstrip("\n") + "\n"
     skin = SKIN.read_text(encoding="utf-8").replace("\r\n", "\n")
-    return (text + "\n" + skin).replace("\n", nl)
+    # Each in its own function: CharacterSelect.lua's main chunk is near Lua's 200-locals limit.
+    legacy = ("\n-- Esteria Legacy (wowdecomp Addons/EsteriaLegacy)\n"
+              + STYLE.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip() + "\n"
+              + "if type(GetLegacyGlueData) == \"function\" then (function()\n"
+              + LEGACY.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip() + "\nend)(); end\n")
+    return (text + "\n" + skin.rstrip("\n") + "\n" + legacy).replace("\n", nl)
 
 
 def main():
@@ -45,7 +54,9 @@ def main():
     sys.path.insert(0, str(args.tools))
     from cars_mount_pack import DLL_DEFAULT, H, Storm  # noqa: E402
 
-    storm = Storm(DLL_DEFAULT)
+    # the repo's own StormLib; cars_mount_pack's default points at a download that may be gone
+    dll = HERE.parents[1] / "MountStudio" / "runtime" / "backend" / "StormLib.dll"
+    storm = Storm(dll if dll.exists() else DLL_DEFAULT)
     args.stage.mkdir(parents=True, exist_ok=True)
     patched = {}
     for relative in ARCHIVES:

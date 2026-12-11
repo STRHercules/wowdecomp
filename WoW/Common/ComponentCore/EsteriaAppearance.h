@@ -8,6 +8,13 @@ class CCharacterComponent;
 class CDataStore;
 struct lua_State;
 
+// Legacy (EsteriaWoW mod-esteria-legacy) at character select. The realm appends the account's Legacy to
+// SMSG_CHAR_ENUM as text lines + u32 length + 'LGE1'; a talent learned there rides the next CMSG_CHAR_ENUM as
+// u16 node + 'LGB1'. The glue window (Addons/EsteriaLegacy) reads the lines with GetLegacyGlueData().
+const char* EsteriaLegacyBlob();
+void EsteriaLegacySetPendingLearn(uint16_t node);
+void EsteriaLegacyEnumFooter(CDataStore* packet);
+
 // Esteria custom-race appearance (port of EsteriaAppearance.dll). Catalogs are read from the exe directory.
 // Applies the catalog's geosets and replaceable textures; returns true if the race is handled.
 bool EsteriaGeometry(CCharacterComponent* character);

@@ -2239,7 +2239,29 @@ bool EsteriaKeepsAppearance(uint32_t race) {
     return !Disabled() && ExtendedRace(race);
 }
 
+static std::string g_legacyBlob;
+static uint16_t g_legacyLearn = 0;
+static constexpr uint32_t LegacyBlobMagic = 0x3145474C;   // "LGE1"
+static constexpr uint32_t LegacyLearnMagic = 0x3142474C;  // "LGB1"
+
+const char* EsteriaLegacyBlob() { return g_legacyBlob.c_str(); }
+
+void EsteriaLegacySetPendingLearn(uint16_t node) { g_legacyLearn = node; }
+
+void EsteriaLegacyEnumFooter(CDataStore* packet) {
+    if (!packet || !g_legacyLearn) {
+        return;
+    }
+    packet->Put(static_cast<uint8_t>(g_legacyLearn));
+    packet->Put(static_cast<uint8_t>(g_legacyLearn >> 8));
+    for (uint32_t shift = 0; shift < 32; shift += 8) {
+        packet->Put(static_cast<uint8_t>(LegacyLearnMagic >> shift));
+    }
+    g_legacyLearn = 0;
+}
+
 void EsteriaEnumExtra(CDataStore* packet) {
+    g_legacyBlob.clear();
     g_roster.clear();
     g_wings.clear();
     BodyShape::Roster().clear();
@@ -2256,8 +2278,18 @@ void EsteriaEnumExtra(CDataStore* packet) {
 
     uint8_t* bytes = packet->m_data;
     uint32_t size = length - base;
-    for (uint32_t tail = 0; tail < 6 && size >= 8; tail++) {
+    for (uint32_t tail = 0; tail < 8 && size >= 8; tail++) {
         uint32_t magic = *reinterpret_cast<uint32_t*>(bytes + size - 4);
+        if (magic == LegacyBlobMagic) {   // variable length, appended last by the realm
+            uint32_t length = *reinterpret_cast<uint32_t*>(bytes + size - 8);
+            if (length > size - 8) {
+                break;
+            }
+            g_legacyBlob.assign(reinterpret_cast<const char*>(bytes + size - 8 - length), length);
+            size -= 8 + length;
+            packet->m_size = base + size;
+            continue;
+        }
         uint32_t stride = magic == 0x31455848 ? 9 : magic == 0x32455848 ? 16 : magic == 0x31475743 ? 12
             : magic == CharacterBodyShape::EnumMagic ? CharacterBodyShape::EnumStride
             : magic == CharacterRetailLook::EnumMagic || magic == CharacterRetailLook::ParkedMagic ? CharacterRetailLook::EnumStride : 0;

@@ -425,6 +425,7 @@ void RealmConnection::HandleAuthChallenge(AuthenticationChallenge* challenge) {
 void RealmConnection::RequestCharacterEnum() {
     CDataStore msg;
     msg.Put(static_cast<uint32_t>(CMSG_ENUM_CHARACTERS));
+    EsteriaLegacyEnumFooter(&msg);   // a Legacy talent learned at character select, if any
     msg.Finalize();
     this->Send(&msg);
 }

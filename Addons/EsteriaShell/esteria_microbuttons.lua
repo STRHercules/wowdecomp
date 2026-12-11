@@ -1,4 +1,4 @@
--- Esteria's own buttons on DragonUI's micro strip (Collections, Speedflying talents, Paths of Fate, Incarnations, Radio,
+-- Esteria's own buttons on DragonUI's micro strip (Collections, Speedflying talents, Paths of Fate, Legacy, Incarnations, Radio,
 -- Neighborhood, Battlemon), and the Talents
 -- button turned into Character Advancement. Loaded from modules.xml before micromenu.lua, which captures its
 -- button list in a file-scope local, so the buttons have to exist by the time it runs (as Pets & Mounts does).
@@ -25,6 +25,12 @@ local SPECS = {
         stem = 'Fate', sheet = SHEETS .. 'esteria-fate',
         title = 'Paths of Fate', text = 'Spend perk points on the paths your character walks.',
         click = 'EsteriaPerks_MicroClick',
+    },
+    {
+        -- The account-wide Legacy talent trees (Addons/EsteriaLegacy defines EsteriaLegacy_MicroClick).
+        stem = 'Legacy', sheet = SHEETS .. 'esteria-legacy',
+        title = 'Legacy', text = 'Account-wide talents every character on your account earns and shares.',
+        click = 'EsteriaLegacy_MicroClick',
     },
     {
         stem = 'Radio', sheet = 'Interface\\AddOns\\EverlookBroadcasting\\Textures\\radio-micro.blp',
