@@ -32,7 +32,7 @@ hoodTitle:SetPoint("TOPLEFT", hoodIcon, "TOPRIGHT", 10, -2); hoodTitle:SetWidth(
 local hoodBody = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 hoodBody:SetPoint("TOPLEFT", hoodTitle, "BOTTOMLEFT", 0, -4); hoodBody:SetWidth(W - 210); hoodBody:SetJustifyH("LEFT")
 local travel = CreateFrame("Button", "EsteriaHousingNeighborhoodTravel", f, "UIPanelButtonTemplate")
-travel:SetSize(100, 22); travel:SetPoint("TOPRIGHT", -20, -58)
+travel:SetSize(110, 20); travel:SetPoint("TOPRIGHT", -20, -46)
 travel:SetScript("OnEnter", function(self)
   if not info then return end
   GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -42,7 +42,7 @@ end)
 travel:SetScript("OnLeave", function() GameTooltip:Hide() end)
 -- every character owns a garrison (mod-esteria-garrison grants it at login); this opens its landing page
 local garrison = CreateFrame("Button", "EsteriaHousingNeighborhoodGarrison", f, "UIPanelButtonTemplate")
-garrison:SetSize(100, 20); garrison:SetPoint("TOP", travel, "BOTTOM", 0, -4); garrison:SetText("Garrison")
+garrison:SetSize(110, 20); garrison:SetPoint("TOP", travel, "BOTTOM", 0, -2); garrison:SetText("Garrison")
 garrison:SetScript("OnClick", function()
   local open = SlashCmdList["ESTERIA_GARRISON_LANDING"]
   if open then f:Hide(); open() else UIErrorsFrame:AddMessage("The Esteria Garrison addon is not loaded.", 1, 0.3, 0.3) end
@@ -53,6 +53,16 @@ garrison:SetScript("OnEnter", function(self)
   GameTooltip:Show()
 end)
 garrison:SetScript("OnLeave", function() GameTooltip:Hide() end)
+-- the account's house out in the world (WorldHome.lua)
+local worldHome = CreateFrame("Button", "EsteriaHousingNeighborhoodWorldHome", f, "UIPanelButtonTemplate")
+worldHome:SetSize(110, 20); worldHome:SetPoint("TOP", garrison, "BOTTOM", 0, -2); worldHome:SetText("World Home")
+worldHome:SetScript("OnClick", function() if H.OpenWorldHome then f:Hide(); H.OpenWorldHome() end end)
+worldHome:SetScript("OnEnter", function(self)
+  GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+  GameTooltip:AddLine("Your World Home"); GameTooltip:AddLine("Place a house anywhere in Azeroth and keep up its upkeep.", 1, 1, 1, true)
+  GameTooltip:Show()
+end)
+worldHome:SetScript("OnLeave", function() GameTooltip:Hide() end)
 -- why travel is greyed, or the server's last word: one line under the name, cut short rather than wrapped
 local reason = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 reason:SetPoint("TOPLEFT", hoodIcon, "BOTTOMLEFT", 0, -6); reason:SetSize(W - 40, 12); reason:SetJustifyH("LEFT")
@@ -104,7 +114,29 @@ for i = 1, ROWS do
   row.extra = CreateFrame("Button", "EsteriaHousingNeighborhoodExtra" .. i, row, "UIPanelButtonTemplate")
   row.extra:SetSize(76, 22); row.extra:SetPoint("RIGHT", row.go, "LEFT", -4, 0)
   row.extra:SetScript("OnClick", function() if row.onExtra then row.onExtra(row.extra) end end)
+  -- a section header: a gold title over a thin line, no buttons
+  row.rule = row:CreateTexture(nil, "ARTWORK"); row.rule:SetHeight(1); row.rule:SetTexture(0.55, 0.42, 0.25, 0.9)
+  row.rule:SetPoint("BOTTOMLEFT", 4, 4); row.rule:SetPoint("BOTTOMRIGHT", -4, 4)
   rows[i] = row
+end
+
+-- The window grows sideways (never past MAX_W) until every listed line fits beside its buttons; it only grows while
+-- open, so changing tabs doesn't make it jump, and closing it brings it back to W.
+local MAX_W = 760
+local measure = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); measure:Hide()
+local function FitWidth(list)
+  local want = f:IsShown() and math.max(W, f:GetWidth()) or W
+  for _, item in ipairs(list) do
+    for line in (item.text or ""):gmatch("[^\n]+") do
+      measure:SetText(line)
+      -- icon 36, gap 8, Options and Go 148, edges 4 + the inset's 44
+      want = math.max(want, math.ceil(measure:GetStringWidth()) + 36 + 8 + (item.extra and 148 or 72) + 4 + 44)
+    end
+  end
+  want = math.min(want, MAX_W)
+  f:SetWidth(want)
+  -- the label ends where Options begins (no Options: where Go begins)
+  for _, row in ipairs(rows) do row:SetWidth(want - 44); row.label:SetWidth(want - 44 - 36 - 8 - 152) end
 end
 
 local prev = CreateFrame("Button", "EsteriaHousingNeighborhoodPrev", f, "UIPanelButtonTemplate")
@@ -344,13 +376,20 @@ local function ListFor(blocked)
       out[#out + 1] = { icon = PLOT_LOOK[p.status].icon, text = text, go = { "Go", GoPlot(info.id, p.plot), not blocked } }
     end
   elseif tab == "homes" then
+    -- the world home (WorldHome.lua) goes under its own header, after the neighborhood houses
+    local wh = H.worldHome
+    local worldHouse = wh and wh.state ~= 0 and wh.state ~= 3 and wh.house or 0
+    local world
     for _, h in ipairs(info.homes) do
-      local where = h.hood > 0 and string.format("Plot %d, %s", h.plot, h.hoodName) or "|cffc0c0c0Saved, on no plot|r"
+      local isWorld = h.house == worldHouse
+      local where = isWorld and (wh.unit > 0 and string.format("Apartment %d, %s", wh.unit, wh.zone) or "World home, " .. wh.zone)
+        or h.hood > 0 and string.format("Plot %d, %s", h.plot, h.hoodName) or "|cffc0c0c0Saved, on no plot|r"
       local home = H.homeChoice and H.homeChoice.house == h.house and (H.homeChoice.hood == h.hood or H.homeChoice.hood == 0)
-      out[#out + 1] = { icon = "housefinder_main-icon",
+      local item = { icon = "housefinder_main-icon",
         text = string.format("|cff40ff40House %d|r  |cffffd100%s|r%s\n|cffb0b0b0%s, %d/%d decor, visitors: %s|r", h.house, where,
           home and "  |cff80c0ff(Home)|r" or "", Plural(h.rooms, "room"), h.placed, h.maxDecor, VisitorText(h.access)),
-        go = h.hood > 0 and { "Go", GoPlot(h.hood, h.plot), not blocked }
+        go = isWorld and { "Go", function() H.GoWorldHome() end, not blocked }
+          or h.hood > 0 and { "Go", GoPlot(h.hood, h.plot), not blocked }
           or { "Enter", function() EsteriaHousing_EnterHouse(h.house) end, not blocked },
         -- who may visit, and whether Teleport: Home and Portal: Home lead here
         extra = { "Options", function(b)
@@ -359,6 +398,11 @@ local function ListFor(blocked)
             { text = "Teleport: Home leads here", checked = home, func = function()
               EsteriaHousing_Commerce(table.concat({ "adv", "home", h.house, h.hood }, "\t")) end } }, menu, b, 0, 0, "MENU")
         end } }
+      if isWorld then world = item else out[#out + 1] = item end
+    end
+    if world then
+      out[#out + 1] = { header = true, text = "In the World" }
+      out[#out + 1] = world
     end
   elseif tab == "hoods" then
     for _, n in ipairs(info.hoods) do
@@ -461,6 +505,7 @@ function Redraw()
   end
 
   listed = ListFor(blocked)
+  FitWidth(listed)
   local top = tab == "manage" and MANAGE_LIST_TOP or LIST_TOP
   local shown = tab == "manage" and ROWS - 4 or ROWS
   local pages = math.max(1, math.ceil(#listed / shown))
@@ -468,7 +513,12 @@ function Redraw()
   for i, row in ipairs(rows) do
     local item = i <= shown and listed[page * shown + i]
     row:ClearAllPoints(); row:SetPoint("TOP", 0, top - (i - 1) * ROW_H)
-    if item then
+    if item and item.header then
+      row.icon:Hide(); row.go:Hide(); row.extra:Hide(); row.bg:Hide(); row.rule:Show()
+      row.label:SetText("|cffffd100" .. item.text .. "|r")
+      row:Show()
+    elseif item then
+      row.icon:Show(); row.go:Show(); row.bg:Show(); row.rule:Hide()
       H.Atlas(row.icon, item.icon)
       row.label:SetText(item.text)
       row.go:SetText(item.go[1]); row.onGo = item.go[2]; SetEnabled(row.go, item.go[3])
@@ -528,10 +578,12 @@ f:SetScript("OnShow", function()
   if EsteriaHousing_Commerce then EsteriaHousing_Commerce("adv\thomeget") end -- where Teleport: Home leads (Adventure.lua)
   button:SetButtonState("PUSHED", 1)
   EsteriaHousing_RequestNeighborhood()
+  if H.AskWorldHome then H.AskWorldHome() end -- which house stands out in the world, for My Homes
   Redraw()
 end)
 f:SetScript("OnHide", function()
   PlaySound("igCharacterInfoClose")
+  f:SetWidth(W)
   button:SetButtonState("NORMAL")
   CloseDropDownMenus()
 end)

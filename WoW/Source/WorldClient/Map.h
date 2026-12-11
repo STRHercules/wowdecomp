@@ -431,6 +431,9 @@ class CMap {
     static CFacet* BuildImpassableFacets(World::FacetData* facets, C3Vector* up, C3Vector* edge, C3Vector* normal, C3Vector* origin);
     static void CreateImpassableFacets(CMapChunk* chunk, CAaBox* box, World::FacetData* facets);
     static bool CreateFlightBoundsFacets(int32_t areaX, int32_t areaY, CAaBox* box, World::FacetData* facets);
+    // Esteria: extra collision triangles for a query box (Extensions/Foundation's house skirts); added after the
+    // map objects, so terrain and models gather as before.
+    static void (*s_extraFacets)(const CAaBox& box, World::FacetData* facets);
     static void AppendMapObjFacets(CMapDoodadDef* def, CAaBox* box, World::FacetData* facets);
     static bool GetDoodadDefFacets(TSList<CMapBaseObjLink, TSGetExplicitLink<CMapBaseObjLink> >* linkList, CAaBox* box, World::FacetData* facets, uint32_t flags);
     static int32_t GetFlightBounds(const C3Vector& pos, float* height, int32_t which);

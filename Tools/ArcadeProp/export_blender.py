@@ -2,6 +2,7 @@
 with its own UV atlas and the original colour baked onto it, plus a small collision hull. Dumps JSON + PNG for build.py.
 
     blender -b --factory-startup --python export_blender.py -- <in.glb> <out.json> <out.png> [start_tris] [tex_size]
+    blender -b --factory-startup --python export_blender.py -- <in.glb> <out.json> - [collision_tris]   (hull only)
 
 Why bake (2026-11-23): Meshy's UV layout is thousands of tiny islands. Decimating 1-2M triangles down to ~70k drags
 those seams around (smeared text, streaks across the atlas) and the seam duplicates eat the vertex budget (0.93
@@ -22,6 +23,8 @@ source, out, out_png = args[0], args[1], args[2]
 target = int(args[3]) if len(args) > 3 else 120000
 size = int(args[4]) if len(args) > 4 else 2048
 VERTEX_LIMIT, COLLISION_TRIS = 65000, 400
+
+hull_only = out_png == "-"  # build.py reads the visual mesh from the .glb itself; only the collision hull is needed
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=source)
@@ -96,6 +99,14 @@ def corners(mesh):
             indices.append(index_of[key])
     return vertices, normals, uvs, indices
 
+
+if hull_only:
+    hull = decimated(int(args[3]) if len(args) > 3 else COLLISION_TRIS, normals=False)
+    with open(out, "w") as f:
+        json.dump({"collision_vertices": [tuple(v.co) for v in hull.data.vertices],
+                   "collision_indices": [i for p in hull.data.polygons for i in p.vertices]}, f)
+    print(f"collision {len(hull.data.polygons)} tris -> {out}")
+    sys.exit(0)
 
 while True:
     low = decimated(target)

@@ -81,7 +81,19 @@ PROPS = {
     # Battlemon (EsteriaWoW mod-battlemon src/BattlemonHousing.cpp): heals the party; category 8 = Collections tab.
     "BattlemonHealingMachine": dict(display=3610020, name="Healing Machine", height=1.4, entry=9506303, decor=40403,
                                     model_id=14, script="go_battlemon_healing_machine", category=8, folder="Battlemon"),
+    # House exteriors (EsteriaWoW mod-esteria-housing): each is a house style (housing_exterior_style) of one piece, its
+    # door part of the model. Sized by `width` (side to side) or `height`, in yards. The front door mat lies `mat` yards
+    # out from the model's front. door=True: the whole model is the front door (type 10, the front door script), as the
+    # vault seal is; sink lowers it into the ground.
+    "BlueHearthInn": dict(display=3610021, name="Blue Hearth Inn", width=22, entry=9610601, style=90012, folder="Houses"),
+    "LionheartManor": dict(display=3610022, name="Lionheart Manor", width=24, entry=9610602, style=90022, folder="Houses"),
+    "LioncrestManor": dict(display=3610023, name="Lioncrest Manor", width=22, entry=9610603, style=90032, folder="Houses"),
+    "LioncrestInn": dict(display=3610024, name="Lioncrest Inn (Apartments)", height=26, entry=9610604, style=90042, folder="Houses"),
+    "RunicClockworkSeal": dict(display=3610025, name="Runic Clockwork Seal (Vault)", width=8, entry=9610605, style=90052,
+                               folder="Houses", door=True, sink=1.0),
 }
+HOUSE_MAT_YD = 0.7  # the mat's centre in front of the door
+FRONT_DOOR_SCRIPT = "go_esteria_housing_front_door"
 
 
 def paths(slug):
@@ -164,7 +176,95 @@ def q(s):
     return "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
-def sql(slug, low, high):
+def door_spot(V):
+    """A house's front door on its centre line, as (door x, landing z): where the steps end (the first height whose
+    frontmost point is near the deepest), the deepest surface up to 2.2 yd above that, the top of the floor before it."""
+    s = V[np.abs(V[:, 1]) < 0.5]
+    bins = {}
+    for zb in np.arange(0, 6, 0.2):
+        b = s[(s[:, 2] >= zb) & (s[:, 2] < zb + 0.2)]
+        if len(b) > 20:
+            bins[round(float(zb), 1)] = float(b[:, 0].max())
+    zd = min(z for z, x in bins.items() if x <= min(bins.values()) + 0.6)
+    xd = min(x for z, x in bins.items() if zd <= z <= zd + 2.2)
+    land = s[(s[:, 0] > xd + 0.3) & (s[:, 0] < xd + 1.5) & (s[:, 2] < zd + 0.3)]
+    return xd, float(land[:, 2].max()) if len(land) else zd
+
+
+FOUNDATION_TEXTURE = r"DUNGEONS\TEXTURES\BRICK\MM_GREYSTONE_06.BLP"  # grey blocks, like the houses' own plinths
+FOUNDATION_TOP = 0.25  # the skirt starts this far up the model, so no seam shows under its plinth
+
+
+def footprint(V, cell=0.2, base=1.0, tolerance=0.12, pad=0):
+    """A house's ground outline in model space: the bottom `base` yd of the mesh rasterised onto a `cell` grid, gaps
+    closed, grown `pad` cells and holes filled, its outer boundary traced counter-clockwise and simplified to
+    `tolerance` yd. The client (Extensions/Foundation) hangs a stone skirt from it down to the terrain."""
+    pts = V[V[:, 2] < base][:, :2]
+    low = pts.min(0) - 3 * cell
+    ij = np.floor((pts - low) / cell).astype(int)
+    grid = np.zeros(ij.max(0) + 4, bool)
+    grid[ij[:, 0], ij[:, 1]] = True
+
+    def shift(g, grow):
+        out = g.copy()
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            moved = np.roll(np.roll(g, dx, 0), dy, 1)
+            out = out | moved if grow else out & moved
+        return out
+    for _ in range(2):
+        grid = shift(grid, True)
+    for _ in range(2):
+        grid = shift(grid, False)
+    for _ in range(pad):
+        grid = shift(grid, True)
+    outside = np.zeros_like(grid)  # holes: whatever the border can't reach is inside
+    stack = [(0, 0)]
+    while stack:
+        i, j = stack.pop()
+        if 0 <= i < grid.shape[0] and 0 <= j < grid.shape[1] and not outside[i, j] and not grid[i, j]:
+            outside[i, j] = True
+            stack += [(i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)]
+    grid = ~outside
+    # boundary edges, each with the house on its left; corners are grid points (i, j)
+    nxt = {}
+    for i, j in zip(*np.nonzero(grid)):
+        if not grid[i, j - 1]: nxt[(i, j)] = (i + 1, j)
+        if not grid[i + 1, j]: nxt[(i + 1, j)] = (i + 1, j + 1)
+        if not grid[i, j + 1]: nxt[(i + 1, j + 1)] = (i, j + 1)
+        if not grid[i - 1, j]: nxt[(i, j + 1)] = (i, j)
+    loops = []
+    while nxt:
+        start = next(iter(nxt))
+        loop, at = [start], nxt.pop(start)
+        while at != start and at in nxt:
+            loop.append(at)
+            at = nxt.pop(at)
+        loops.append(np.array(loop, float) * cell + low)
+    area = lambda l: 0.5 * np.sum(l[:, 0] * np.roll(l[:, 1], -1) - np.roll(l[:, 0], -1) * l[:, 1])
+    ring = max(loops, key=area)
+
+    def simplify(points):  # Douglas-Peucker on an open run
+        if len(points) < 3:
+            return points
+        a, b = points[0], points[-1]
+        d = b - a
+        n = np.hypot(*d) or 1.0
+        dist = np.abs(d[0] * (points[:, 1] - a[1]) - d[1] * (points[:, 0] - a[0])) / n
+        k = int(dist.argmax())
+        if dist[k] <= tolerance:
+            return np.array([a, b])
+        return np.vstack([simplify(points[:k + 1])[:-1], simplify(points[k:])])
+    far = int(np.hypot(*(ring - ring[0]).T).argmax())  # split the ring at its two farthest points
+    out = np.vstack([simplify(ring[:far + 1])[:-1], simplify(np.vstack([ring[far:], ring[:1]]))[:-1]])
+    assert area(out) > 0 and len(out) >= 3
+    return out
+
+
+def foundation_text(outline):
+    return f"texture {FOUNDATION_TEXTURE}\ntop {FOUNDATION_TOP}\n" + "".join(f"{x:.3f} {y:.3f}\n" for x, y in outline)
+
+
+def sql(slug, low, high, door_at=(0.0, 0.0)):
     p = PROPS[slug]
     model = paths(slug)[0]
     out = [f"-- {p['name']} (wowdecomp Tools/ArcadeProp/build.py)",
@@ -186,6 +286,21 @@ def sql(slug, low, high):
                 f"INSERT INTO `gossip_menu_option` (`MenuID`, `OptionID`, `OptionIcon`, `OptionText`, `OptionType`, `OptionNpcFlag`, "
                 f"`ActionMenuID`) VALUES ({MENU_ID}, 0, 0, 'Insert a coin.', 1, 1, {MENU_ID + 1}), "
                 f"({MENU_ID + 1}, 0, 0, 'Try again.', 1, 1, {MENU_ID});"]
+    elif "style" in p:
+        door = p.get("door", False)
+        out += [f"DELETE FROM `gameobject_template` WHERE `entry` = {p['entry']};",
+                f"INSERT INTO `gameobject_template` (`entry`, `type`, `displayId`, `name`, `IconName`, `size`, `ScriptName`) "
+                f"VALUES ({p['entry']}, {10 if door else 5}, {p['display']}, {q(p['name'])}, '', 1, "
+                f"{q(FRONT_DOOR_SCRIPT if door else '')});",
+                f"DELETE FROM `housing_exterior_style` WHERE `style` = {p['style']};",
+                f"INSERT INTO `housing_exterior_style` (`style`, `name`) VALUES ({p['style']}, {q(p['name'])});",
+                f"DELETE FROM `housing_exterior_piece` WHERE `style` = {p['style']};",
+                # the model, then where its door is: entry 0 = no door piece (the model has its own); door: the model
+                # itself, so no mat either (Exterior() skips the mat when a piece is clickable)
+                f"INSERT INTO `housing_exterior_piece` (`style`, `role`, `gameobject_entry`, `pos_x`, `pos_y`, `pos_z`, `rot_deg`, "
+                f"`mat_x`, `mat_z`) VALUES ({p['style']}, 'base', {p['entry']}, 0, 0, {-p.get('sink', 0):.3f}, 0, 0, 0), "
+                f"({p['style']}, 'door_hook', 0, {0 if door else door_at[0]:.3f}, 0, {0 if door else door_at[1] - p.get('sink', 0):.3f}, 0, "
+                f"{0 if door else HOUSE_MAT_YD}, 0);"]
     elif p.get("game_cabinet"):
         pass  # gameobject, cabinet row and decor come from Tools/Arcade/pack.py
     elif "skin" in p:
@@ -357,7 +472,7 @@ def main():
 
     raw = wow_axes(Vb)
     low, high = raw.min(0), raw.max(0)
-    scale = p["height"] / (high[2] - low[2])
+    scale = p["width"] / (high[1] - low[1]) if "width" in p else p["height"] / (high[2] - low[2])
     offset = np.array([(low[0] + high[0]) / 2 * scale, (low[1] + high[1]) / 2 * scale, low[2] * scale])
     V = raw * scale - offset
     N = wow_axes(Nb)
@@ -393,6 +508,8 @@ def main():
     used = np.unique(np.concatenate([g.ravel() for _, g in groups]))
     low, high = V[used].min(0).tolist(), V[used].max(0).tolist()
     files = {model_path: model, model_path[:-3] + "00.skin": skin, texture_name: texture_bytes(png)}
+    if p.get("folder") == "Houses" and not p.get("door"):  # the vault sits in the ground: no skirt
+        files[model_path[:-3] + ".foundation"] = foundation_text(footprint(V)).encode()
     (out / "files.json").write_text(json.dumps({k: (out.resolve() / "patch-root" / k.replace("\\", "/")).as_posix() for k in files}))
     for name, data in files.items():
         dest = out / "patch-root" / name.replace("\\", "/")
@@ -406,7 +523,7 @@ def main():
         (vmap / "temp_gameobject_models").write_bytes(b"VMAP048\0" + struct.pack("<IBI", p["display"], 0, len(plain)) + plain)
         (vmap / plain.decode()).write_bytes(raw_vmap(hull, hull_indices))
     (out / "gameobjectdisplayinfo-row.dbc").write_bytes(display_row(p["display"], model_path, low, high))
-    (out / "prop.sql").write_text(sql(slug, low, high))
+    (out / "prop.sql").write_text(sql(slug, low, high, door_spot(V) if p.get("folder") == "Houses" and not p.get("door") else (0.0, 0.0)))
     print(json.dumps({"slug": slug, "verts": int(struct.unpack_from("<I", model, 60)[0]), "tris": int(sum(len(g) for _, g in groups)),
                       "sections": sections, "wide": wide, "collision_tris": len(hull_indices) // 3,
                       "size": [round(high[k] - low[k], 3) for k in range(3)], "model_mb": round(len(model) / 2**20, 1),

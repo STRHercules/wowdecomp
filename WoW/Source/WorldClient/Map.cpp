@@ -4980,6 +4980,9 @@ bool CMap::CreateFlightBoundsFacets(int32_t areaX, int32_t areaY, CAaBox* box, W
     return true;
 }
 
+// Not in the original binary (Esteria): see Map.h.
+void (*CMap::s_extraFacets)(const CAaBox& box, World::FacetData* facets) = nullptr;
+
 // VERIFY: f40f6721 manual
 // OFFSET: 0x007A5F20
 bool CMap::GetFacets(CAaBox* a1, CAaBox* a2, World::FacetData* a3, uint32_t a4, uint32_t* a5) {
@@ -4989,6 +4992,10 @@ bool CMap::GetFacets(CAaBox* a1, CAaBox* a2, World::FacetData* a3, uint32_t a4, 
 
     if (!CMap::GetMapObjFacets(a1, a2, a3, a4, a5)) {
         return false;
+    }
+
+    if (CMap::s_extraFacets) {
+        CMap::s_extraFacets(*a2, a3);
     }
 
     if (CMap::bDungeon) {

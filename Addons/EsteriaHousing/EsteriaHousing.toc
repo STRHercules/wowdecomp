@@ -14,3 +14,6 @@ Commerce.lua
 Adventure.lua
 Collections.lua
 Household.lua
+WorldHome.lua
+MinimapHomes.lua
+ApartmentGM.lua
