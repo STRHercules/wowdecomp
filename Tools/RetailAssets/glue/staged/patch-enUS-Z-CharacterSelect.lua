@@ -2334,11 +2334,12 @@ local function buildCanvas(tree)
     local function cx(i) return math.floor(LEFT + colW * (i + 0.5)) end
 
     -- sort the tree's nodes into root, branch -> tier -> list
+    -- The root gates both trees, so both draw it: one talent, learned from either tab.
     local root, grid = nil, {}
     for _, n in pairs(nodes) do
-        if n.tree == tree then
-            if n.branch == ROOT then root = root or n
-            elseif n.branch < cols then
+        if n.branch == ROOT then root = root or n
+        elseif n.tree == tree then
+            if n.branch < cols then
                 grid[n.branch] = grid[n.branch] or {}
                 grid[n.branch][n.tier] = grid[n.branch][n.tier] or {}
                 table.insert(grid[n.branch][n.tier], n)
@@ -2638,7 +2639,9 @@ end
 -- -----------------------------------------------------------------------------------------------------------------
 -- celebrations: the learn burst, the rank-up banner and the toast when the window is closed
 -- -----------------------------------------------------------------------------------------------------------------
-local function buttonFor(id)
+local function buttonFor(id)   -- the open tab's button first: the root is drawn on both
+    local open = canvases[tab]
+    if open then for _, b in ipairs(open.buttons) do if b.node.id == id then return b, open end end end
     for _, canvas in pairs(canvases) do
         for _, b in ipairs(canvas.buttons) do if b.node.id == id then return b, canvas end end
     end
@@ -3072,14 +3075,21 @@ if SlashCmdList then
     SlashCmdList.ESTERIALEGACY = EsteriaLegacy_Toggle
 end
 
--- Character select: a Legacy button beside Options (the select skin re-anchors Options every tick; this follows it).
+-- Character select: a Legacy button over Back and Options (the select skin re-anchors them every tick; this follows).
 if GLUE then
     local function glueButton()
         local options = OptionsButton2
         if not options or CharacterSelectLegacyButton then return end
         local b = CreateFrame("Button", "CharacterSelectLegacyButton", options:GetParent(), "GlueButtonTemplateBlue")
-        b:SetSize(options:GetWidth(), options:GetHeight())
-        b:SetPoint("BOTTOMLEFT", options, "BOTTOMRIGHT", -14, 0)
+        b:SetHeight(options:GetHeight())
+        local back = CharacterSelectBackButton
+        if back then   -- a full-width row inside the left panel, over Back and Options (they follow ECS's re-layout)
+            b:SetPoint("BOTTOMLEFT", back, "TOPLEFT", 0, -8)
+            b:SetPoint("BOTTOMRIGHT", options, "TOPRIGHT", 0, -8)
+        else
+            b:SetWidth(options:GetWidth())
+            b:SetPoint("BOTTOMLEFT", options, "BOTTOMRIGHT", -14, 0)
+        end
         b:SetText("Legacy")
         b:SetScript("OnClick", function() PlaySound("gsTitleOptionOK"); EsteriaLegacy_Toggle() end)
     end

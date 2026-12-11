@@ -131,13 +131,13 @@ function click(b) b.scripts.OnClick(b, "LeftButton") end
     lua.execute(r'msg("E\t101\t0")')
     assert lua.eval('lastError') == "You don't have enough gold to reset that tree."
 
-    # The PvP tab shows its own (still empty) tree.
+    # The PvP tab shows the shared root, learned already, above its own (here empty) branches.
     lua.execute('click(labelled("PvP Tree"))')
     for _ in range(10):
         lua.execute('tick(0.05)')
-    note = lua.eval('(function() for _, f in ipairs(texts) do local s = rawget(f, "text"); '
-                    'if type(s) == "string" and s:find("opens in a later update") then return s end end end)()')
-    assert note, "the empty PvP tree explains itself"
+    shown = lua.eval('(function() local t = {} for _, f in ipairs(frames) do local nd = rawget(f, "node") '
+                     'if nd and nd.id == 1 then t[#t + 1] = f.badge.text.text end end return table.concat(t, " ") end)()')
+    assert shown == "1/1 1/1", f"both trees draw the learned root ({shown})"
 
     # Closed window: a rank-up raises the toast instead.
     lua.execute(r'EsteriaLegacy_Toggle(); msg("R\t7")')
