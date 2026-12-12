@@ -14,6 +14,7 @@ Commerce.lua
 Adventure.lua
 Collections.lua
 Household.lua
+Styles.lua
 WorldHome.lua
 MinimapHomes.lua
 ApartmentGM.lua

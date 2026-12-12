@@ -27,6 +27,7 @@ local style = 0 -- house style to build it in: 0 the house's own look
 -- scale (0: the house's own size). Before placing these ride on Preview/Place; a standing home answers with its own.
 local nudge = { dx = 0, dy = 0, dz = 0, turn = 0, scale = 0 }
 local skirt = 0 -- foundation style ("whskirt" index) before placing; a standing home keeps its own (home.skirt)
+local foundation -- foundation on/off before placing; nil: as the house's look starts (none under StarCraft II buildings)
 local REACH = 15
 local quiet = false -- the next answer was asked for without opening this window
 
@@ -87,7 +88,9 @@ houseButton:SetScript("OnClick", function(self)
   for _, h in ipairs(houses) do order[#order + 1] = h.id end
   for i, id in ipairs(order) do if id == choice then at = i end end
   choice = order[at % #order + 1]
+  foundation = nil
   self:SetText(HouseName(choice))
+  H.RedrawWorldHome()
 end)
 houseButton:SetScript("OnEnter", function(self)
   GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -104,24 +107,39 @@ local function StyleName(id)
   return "Style " .. id
 end
 styleButton:SetScript("OnClick", function(self)
-  local order, at = { 0 }, 1
-  for _, st in ipairs(styles) do order[#order + 1] = st.id end
-  for i, id in ipairs(order) do if id == style then at = i end end
-  style = order[at % #order + 1]
-  self:SetText(StyleName(style))
+  local own = 92 -- what a new house starts as: Human House (Small)
+  for _, h in ipairs(houses) do if h.id == choice then own = h.style end end
+  H.OpenStyles({ styles = styles, picked = style, own = own, pick = function(id)
+    style = id
+    foundation = nil
+    self:SetText(StyleName(style))
+    H.RedrawWorldHome()
+  end })
 end)
 styleButton:SetScript("OnEnter", function(self)
   GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
   GameTooltip:AddLine("House style")
-  GameTooltip:AddLine("Its own look keeps the look of the house's plot (a new house: the small human house). Any other style builds it in that style.", 1, 1, 1, true)
+  GameTooltip:AddLine("Its own look keeps the look of the house's plot (a new house: the small human house). Any other style builds it in that style. Click to browse them all in 3D.", 1, 1, 1, true)
   GameTooltip:Show()
 end)
 styleButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 -- Placement: the plot window's keys. Before placing they move the preview; a standing home moves (every rule checked).
 local function F(v) return string.format("%.2f", v) end
-local function PlaceArgs() return F(nudge.dx), F(nudge.dy), F(nudge.dz), F(nudge.turn), F(nudge.scale), tostring(skirt) end
+local function PlaceArgs() return F(nudge.dx), F(nudge.dy), F(nudge.dz), F(nudge.turn), F(nudge.scale), tostring(skirt),
+  foundation == nil and "" or foundation and "1" or "0" end
 local function SendPreview() Send("preview", tostring(choice), tostring(style), PlaceArgs()) end
 local function Standing() return home and (home.state == STANDING or home.state == LOCKED) and home.unit == 0 end
+-- is there a foundation: a standing home's own, else the owner's pick, else what the chosen look starts with
+local function Foundation()
+  if Standing() then return home.foundation end
+  if foundation ~= nil then return foundation end
+  for _, look in ipairs(style ~= 0 and styles or houses) do
+    if look.id == (style ~= 0 and style or choice) then return look.foundation end
+  end
+  return true
+end
+-- an island in mid-air (the Floating styles): no foundation
+local function Floating() return H.styleCategory[Standing() and home.style or style] == "Floating" end
 local function Nudge(north, west, turn, up, grow)
   local n = Standing() and home.look or nudge
   -- fine steps: 0.2 yd and 4 degrees, Shift a quarter of that (0.05 yd, 1 degree, size 0.01)
@@ -141,10 +159,12 @@ local values, placeRows = {}, {}
 local function PlaceRow(label, keys)
   local line = K.Line(box, 1, -8, label)
   local last
+  line.keys = {}
   for _, spec in ipairs(keys) do
     local b = H.PlotKey("WH" .. spec[1], line, spec[2], spec[3], spec[4], spec[5])
     if last then b:SetPoint("LEFT", last, "RIGHT", 4, 0) else b:SetPoint("LEFT", 92, 0) end
     last = b
+    line.keys[#line.keys + 1] = b
   end
   local value = line:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   value:SetPoint("RIGHT", -10, 0); value:SetJustifyH("RIGHT")
@@ -166,16 +186,32 @@ PlaceRow("Rotation", {
 PlaceRow("Size", {
   { "Smaller", "-", function() Nudge(0, 0, 0, 0, -1) end, "Make the house smaller" },
   { "Bigger", "+", function() Nudge(0, 0, 0, 0, 1) end, "Make the house bigger" } })
--- the stone the foundation skirt shows where the ground drops away under the house
+-- the foundation: on or off, and the stone it shows where the ground drops away under the house
 local function CycleSkirt(step)
   if #skirts == 0 then return end
   local at = ((Standing() and home.skirt or skirt) + step) % #skirts
   if Standing() then Send("skirt", tostring(at))
   else skirt = at; H.RedrawWorldHome(); SendPreview() end
 end
-PlaceRow("Foundation", {
+local skirtLine = PlaceRow("Foundation", {
   { "SkirtPrev", "housing-hotkey-icon-arrow-left", function() CycleSkirt(-1) end, "Previous foundation stone" },
   { "SkirtNext", "housing-hotkey-icon-arrow-right", function() CycleSkirt(1) end, "Next foundation stone" } })
+local skirtPrev, skirtNext = skirtLine.keys[1], skirtLine.keys[2]
+local skirtCheck = CreateFrame("CheckButton", nil, skirtLine, "UICheckButtonTemplate")
+skirtCheck:SetSize(24, 24); skirtCheck:SetPoint("LEFT", 90, 0)
+skirtPrev:ClearAllPoints(); skirtPrev:SetPoint("LEFT", skirtCheck, "RIGHT", 4, 0)
+skirtCheck:SetScript("OnClick", function()
+  local on = not Foundation()
+  if Standing() then Send("foundation", on and "1" or "0")
+  else foundation = on; H.RedrawWorldHome(); SendPreview() end
+end)
+skirtCheck:SetScript("OnEnter", function(self)
+  GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+  GameTooltip:AddLine("Foundation")
+  GameTooltip:AddLine("A stone base under the house, reaching down to the ground where it drops away. Unchecked, the house stands straight on the ground.", 1, 1, 1, true)
+  GameTooltip:Show()
+end)
+skirtCheck:SetScript("OnLeave", function() GameTooltip:Hide() end)
 local resetLine = K.Line(box, 1, -8, "Back to the first spot")
 placeRows[#placeRows + 1] = resetLine
 local reset = K.Button(resetLine, "Reset", 76); reset:SetPoint("RIGHT", -4, 0)
@@ -183,6 +219,7 @@ reset:SetScript("OnClick", function()
   if Standing() then Send("adjust", "0", "0", "0", "0", F(home.look.scale > 0 and home.look.scale or 1))
   else nudge = { dx = 0, dy = 0, dz = 0, turn = 0, scale = 0 }; H.RedrawWorldHome(); SendPreview() end
 end)
+local hint = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 function H.RedrawWorldHome()
   local n = Standing() and home.look or nudge
   values[1]:SetText(string.format("%.2f N  %.2f W", n.dx, n.dy))
@@ -190,14 +227,19 @@ function H.RedrawWorldHome()
   values[3]:SetText(string.format("%g\194\176", n.turn))
   values[4]:SetText(n.scale > 0 and string.format("x%.2f", n.scale) or "Its own")
   local sk = skirts[(Standing() and home.skirt or skirt) + 1]
-  values[5]:SetText(sk and sk.name or "")
+  local floating = Floating()
+  local on = Foundation() and not floating
+  values[5]:SetText(floating and "Floating" or not on and "None" or sk and sk.name or "")
+  Show(skirtCheck, not floating)
+  hint:SetText(floating and "Built in front of you at your own height: fly to where you want it, or stand where the door should face. Water and steep ground below don't matter. Not over cities, or near flight masters or entrances."
+    or "Stand where the front door should face: the house is built in front of you, then the keys move it. Not in cities, or near quest givers, vendors, flight masters or entrances. Or rent a unit at an apartment building's door.")
+  skirtCheck:SetChecked(on)
+  Show(skirtPrev, on); Show(skirtNext, on)
 end
 -- K.Line places a row by number; the window moves the placement rows under whichever rows show
 local function RowAt(line, i) line:ClearAllPoints(); line:SetPoint("TOPLEFT", 6, -8 - (i - 1) * (LINE_H + 2)); line:SetPoint("RIGHT", -6, 0) end
 
-local hint = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 hint:SetPoint("TOPLEFT", resetLine, "BOTTOMLEFT", 4, -6); hint:SetPoint("RIGHT", -10, 0); hint:SetJustifyH("LEFT")
-hint:SetText("Stand where the front door should face: the house is built in front of you, then the keys move it. Not in cities, or near quest givers, vendors, flight masters or entrances. Or rent a unit at an apartment building's door.")
 local preview = K.Button(box, "Preview", 110); preview:SetPoint("TOPLEFT", resetLine, "BOTTOMLEFT", 30, -50)
 preview:SetScript("OnClick", SendPreview)
 local place = K.Button(box, "Place here", 150); place:SetPoint("LEFT", preview, "RIGHT", 12, 0)
@@ -269,16 +311,20 @@ listener:SetScript("OnEvent", function()
       home = { state = Num(f[2]), house = Num(f[3]), zone = f[4] or "", coffer = Num(f[5]), weekCost = Num(f[6]),
         dueIn = Num(f[7]), owed = Num(f[8]), owedWeeks = Num(f[9]), packWeeks = Num(f[10]), condition = Num(f[11]),
         placePrice = Num(f[12]), room = Num(f[13]), message = f[14] or "", unit = Num(f[15]), building = f[16] or "",
-        look = { dx = Num(f[17]), dy = Num(f[18]), dz = Num(f[19]), turn = Num(f[20]), scale = Num(f[21]) }, skirt = Num(f[22]), gm = Num(f[23]) == 1 }
-    elseif f[1] == "whhouse" then houses[#houses + 1] = { id = Num(f[2]), label = f[3] or "" }
+        look = { dx = Num(f[17]), dy = Num(f[18]), dz = Num(f[19]), turn = Num(f[20]), scale = Num(f[21]) }, skirt = Num(f[22]), gm = Num(f[23]) == 1,
+        foundation = f[24] ~= "0", style = Num(f[25]) }
+    elseif f[1] == "whhouse" then houses[#houses + 1] = { id = Num(f[2]), label = f[3] or "", foundation = f[4] ~= "0", style = Num(f[5]) }
     elseif f[1] == "whskirt" then skirts[Num(f[2]) + 1] = { name = f[3] or "" }
-    elseif f[1] == "whstyle" then styles[#styles + 1] = { id = Num(f[2]), name = f[3] or "" }
+    elseif f[1] == "whstyle" then
+      styles[#styles + 1] = { id = Num(f[2]), name = f[3] or "", foundation = f[4] ~= "0" }
+      if (f[5] or "") ~= "" then H.styleCategory[Num(f[2])] = f[5] end
     elseif f[1] == "whmat" then materials[#materials + 1] = { item = Num(f[2]), points = Num(f[3]), count = Num(f[4]), name = f[5] or "" }
     end
   end
   -- a packed-up home goes back up as the house it held, unless another was picked
   if home.state == PACKED and choice == 0 then choice = home.house end
   H.worldHome = home
+  H.RedrawStyles()
   if H.RedrawNeighborhood then H.RedrawNeighborhood() end
   -- asked by the Neighborhood window (or a Go): no window, only the server's word if any
   if quiet and not W:IsShown() then

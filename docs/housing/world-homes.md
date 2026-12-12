@@ -53,10 +53,99 @@ is part of the model and the front door mat lies 1 yd in front of it. They are o
 | 90032 | Lioncrest Manor | 22 yd wide | 3610023 / 9610603 |
 | 90042 | Lioncrest Inn (Apartments) | 26 yd tall | 3610024 / 9610604 |
 | 90052 | Runic Clockwork Seal (Vault) | 8 yd across, sunk 1 yd | 3610025 / 9610605 |
+| 90062 | Stonebound Gate | 8 yd wide | 3610026 / 9610606 |
+| 90072 | Terran Command Center | 22 yd wide | 3610027 / 9610607 |
+| 90082 | Terran Barracks | 18.6 yd wide | 3610028 / 9610608 |
+| 90092 | Terran Starport | 18.4 yd wide | 3610029 / 9610609 |
+| 90102 | Terran Supply Depot | 15.9 yd wide | 3610030 / 9610610 |
+| 90112 | Terran Factory | 17 yd wide | 3610031 / 9610611 |
+| 90122 | Terran Bunker | 11.1 yd wide | 3610032 / 9610612 |
+| 90132 | Protoss Nexus | 23.4 yd wide | 3610033 / 9610613 |
+| 90142 | Protoss Gateway | 21.8 yd wide | 3610034 / 9610614 |
+| 90152 | Zerg Hatchery | 24.6 yd wide | 3610035 / 9610615 |
+| 90162 | Zerg Spawning Pool | 16.5 yd wide | 3610036 / 9610616 |
+| 90172 | Zerg Spire | 11.1 yd wide | 3610037 / 9610617 |
+| 90182 | Terran Orbital Command | 22 yd wide | 3610038 / 9610618 |
+| 90192 | Terran Planetary Fortress | 25 yd wide | 3610039 / 9610619 |
+| 90202 | Terran Engineering Bay | 18.4 yd wide | 3610040 / 9610620 |
+| 90212 | Terran Armory | 13.4 yd wide | 3610041 / 9610621 |
+| 90222 | Terran Fusion Core | 16.6 yd wide | 3610042 / 9610622 |
+| 90232 | Terran Ghost Academy | 13.4 yd wide | 3610043 / 9610623 |
+| 90242 | Terran Refinery | 19.8 yd wide | 3610044 / 9610624 |
+| 90252 | Terran Missile Turret | 5.6 yd wide | 3610045 / 9610625 |
+| 90262 | Terran Sensor Tower | 6 yd wide | 3610046 / 9610626 |
+| 90272 | Terran Tech Lab | 11.9 yd wide | 3610047 / 9610627 |
+| 90282 | Terran Reactor | 12.4 yd wide | 3610048 / 9610628 |
+| 90292 | Terran Tech Reactor | 11.5 yd wide | 3610049 / 9610629 |
+| 90302 | Terran Merc Compound | 16 yd wide | 3610050 / 9610630 |
+| 90312 | Terran Science Facility | 17 yd wide | 3610051 / 9610631 |
+| 90322 | Terran Hive Mind Emulator | 9.8 yd wide | 3610052 / 9610632 |
+| 90332 | Terran Perdition Turret | 7.3 yd wide | 3610053 / 9610633 |
+| 90342 | Terran Auto-Turret | 6.4 yd wide | 3610054 / 9610634 |
+| 90352 | Rustic Cottage Farm | island, 48 yd wide | 3610055 / 9610635 |
+| 90362 | Lunar Sanctuary | island, 48 yd wide | 3610056 / 9610636 |
+| 90372 | Alliance Floating Manor | island, 48 yd wide | 3610057 / 9610637 |
+| 90382 | Floating Island Estate | island, 48 yd wide | 3610058 / 9610638 |
 
-The vault seal is itself the front door (gameobject type 10 with the front door script): click anywhere on it to go in.
+The vault seal and the Stonebound Gate are themselves the front door (gameobject type 10 with the front door script):
+click anywhere on them to go in.
 SQL: `mod-esteria-housing/sql/world/housing_glb_houses_world.sql` (re-apply after regenerating `housing_world.sql`, which
 clears the exterior tables). Art: `Patch-ZzzzzzzzzzzEsteriaArcade.MPQ` in the Dev client.
+
+## The style browser
+
+`Addons/EsteriaHousing/Styles.lua`: the Style button of the World Home window and of the neighborhood Plot window opens every
+style as a tile with its 3D model (it turns under the mouse), under tabs by category, nine to a page, sorted by name.
+
+- The category is `housing_exterior_style.category` (Vanilla by default, StarCraft, Custom, Floating), sent as the last field of
+  `whstyle`. A new value is a new tab; nothing else needs changing.
+- A tile shows `World\Esteria\Houses\Preview\<style>.m2`, a small still model with its own small textures, cut off at the ground. build.py writes
+  it for the StarCraft II buildings; `Tools/ArcadeProp/previews.py` puts the stock houses together from their WMO pieces (with
+  one of their doors) and thins out the .glb ones; install.py packs its output as `previews=<out_dir>`. A style without one
+  shows its name only.
+
+## Floating islands
+
+The styles of the category `Floating` are a house on an island. The server treats them apart (`Floating(style)`):
+
+- They are placed at the player's own height, flying or standing, the rim 4 yd in front of them. Water, slopes and missing
+  ground don't matter; only land rising more than 4 yd over the lawn refuses them. Cities, spacing to other homes, flight
+  masters and entrances count at any height; creatures and objects only from 20 yd below the lawn to 35 yd above it.
+- The way up is flying (the owner also has Go). World homes only: neighborhood plots don't offer them.
+- `sink` in build.py is the height of the lawn, the model's origin in the game. No foundation.
+- Nobody falls: whoever logs in on an island, leaves its house or uses Go hangs at their height for 8 seconds (gravity off) while the
+  client loads it, with Slow Fall on top. Who stands on one that is packed up, moved or a preview that ends gets Slow Fall
+  (`SettleTick`).
+- They keep every triangle of their source (1.8 to 4.4 million). Collision is a 24,000 triangle copy:
+  `export_blender.py <glb> <hull.json> - 24000`.
+
+## StarCraft II buildings
+
+`Tools/ArcadeProp/sc2_house.py` reads an `.m3` from the installed game and hands `build.py` the building as it stands, at
+its original triangle count:
+
+    python Tools/ArcadeProp/build.py CommandCenter "E:/Blizzard/StarCraft II" - <out_dir>
+    python Tools/ArcadeProp/install.py CommandCenter=<out_dir>
+
+- It needs `sc2fetch` (`Extensions/ASECM3/tools/sc2fetch`, path in `SC2FETCH`) and the ASECM3 inspectors in
+  `build/asec-m3`.
+- A new building is one `sc2(...)` line in `build.py`: the model, the mesh regions that are the building itself (one `.m3`
+  also holds its upgrades, scaffolding and effects), its width (4.34 yd to a StarCraft unit keeps them in proportion),
+  where the mat's door is, measured from the model, and `gain` (the game lights its dark textures harder than WoW does).
+  `turn` brings a side door to the front (the Bunker), `team` is the team colour (blue; purple for Zerg).
+- Kept: the diffuse with the team colour baked in, the insignia decal, the glowing parts and one looping animation. Not
+  kept: normal maps, specular light and particles. Collision is the building's own mesh at rest, so moving parts don't push.
+- `sequence` is the animation it loops: `Stand`, or `Stand Work` (producing a unit) for the Terran ones whose `Stand` is
+  still, `Stand Attached Work` for the add-ons. The Command Center only pulses its lights; the Bunker, the Sensor Tower and
+  the turrets have no idle animation in the game either. The bones are
+  sampled 15 times a second (7 for loops over 10 s, 60 for those under 2.5 s) as whole transforms on a global loop, so they run whatever state the
+  gameobject is in. build.py stops if a key is more than 0.05 yd from the game's pose.
+- They start without a foundation (`housing_exterior_style.foundation` = 0). Switched on, it is one convex pad,
+  which reaches under the door mat too.
+- Every structure a Terran can build in multiplayer is here, with the campaign's Merc Compound, Science Facility, Tech
+  Reactor, Hive Mind Emulator and Perdition Turret. Skins, scenery and mission props are not.
+- `install.py` keeps its backups in `E:/EsteriaBackups` (`PROP_BACKUPS`): the art archive is 2 GB, built there and
+  then swapped in, so the client's drive only needs room for what it grows by.
 
 ## Foundations
 
@@ -65,7 +154,7 @@ A house on uneven ground gets a stone skirt from its base down into the terrain,
 walls and cap join the client's movement collision (`CMap::s_extraFacets`, local player only; the server and creatures
 don't know the skirt).
 
-- `Tools/ArcadeProp/build.py` writes `<model>.foundation` beside each GLB house's model (not the vault): the ground
+- `Tools/ArcadeProp/build.py` writes `<model>.foundation` beside each GLB house's model (not the sunken vault): the ground
   outline of the bottom yard of the mesh, traced and simplified, with a texture (`MM_GREYSTONE_06`) and how far up the
   model the skirt starts (0.25 yd). install.py packs it with the model.
 - Stock houses (retail WMO `base` pieces in exterior.tsv) get theirs from `Tools/ArcadeProp/stock_foundations.py`: it
@@ -78,6 +167,11 @@ don't know the skirt).
   terrain under it sampled a yard apart, and the wall reaches 0.6 yd below the ground. It is rebuilt when the house
   moves and retried while the terrain under it is still streaming in.
 - It is shaded with the zone's current light and fogged by distance, like the scene around it.
+- The owner switches it on or off (the checkbox in the World Home window's Foundation row; verb `foundation 0|1`, and the
+  last field of `preview`/`place`). Until they pick, the style decides: `housing_exterior_style.foundation`, 1 for all but
+  the StarCraft II buildings; neighborhood plots always follow the style. Off is bit 0x80 of `housing_world_home.skirt` and
+  art kit 255, under which the client neither draws the skirt nor makes it solid; a door mat that would lie on it is laid
+  on the terrain instead.
 - The owner picks the stone (World Home window, Foundation row; free on a standing home, verb `skirt`). The server keeps
   it in `housing_world_home.skirt` and sends it as every piece's art kit, 200 + index (no GameObjectArtKit row, so the
   client does nothing else with it). `World\Esteria\Houses\Foundation.styles` (`Tools/ArcadeProp/Foundation.styles`)

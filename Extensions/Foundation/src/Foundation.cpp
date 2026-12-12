@@ -7,7 +7,8 @@
 // and is rebuilt whenever the house moves (its world matrix changes) or terrain under it was not streamed in yet.
 // A cap over the outline closes it from above. The owner picks the stone: the server sends a style as the house's art
 // kit (200 + index, never a GameObjectArtKit row) and "World\Esteria\Houses\Foundation.styles" lists one texture per
-// style, in the server's order (mod-esteria-housing SkirtNames); any other art kit keeps the outline's own texture. Nothing is sent by the server; the walls and cap join the client's own
+// style, in the server's order (mod-esteria-housing SkirtNames); kNoSkirtArtKit hides the skirt and
+// any other art kit keeps the outline's own texture. Nothing is sent by the server; the walls and cap join the client's own
 // collision (CMap::s_extraFacets), so the local player walks into them as into the house.
 
 #include <cmath>
@@ -91,6 +92,7 @@ std::vector<uint16_t> EarClip(const std::vector<C2Vector>& p) {
 }
 
 constexpr uint8_t kStyleArtKit = 200;
+constexpr uint8_t kNoSkirtArtKit = 255;  // the owner wants no foundation (mod-esteria-housing NoSkirtArtKit)
 constexpr const char* kStylesFile = "World\\Esteria\\Houses\\Foundation.styles";
 
 struct Style {
@@ -383,6 +385,11 @@ void Update() {
         if (!skirt.outline)
             continue;
         skirt.artKit = uint8_t(go->m_gameObject->m_artKit);
+        if (skirt.artKit == kNoSkirtArtKit) {
+            skirt.index.clear();  // neither drawn nor solid
+            skirt.built = false;
+            continue;
+        }
         // built as CGGameObject_C::UpdateWorldObject builds m_matrix: a WMO gameobject never runs that, its m_matrix stays zero
         C44Matrix matrix;
         matrix.Identity();

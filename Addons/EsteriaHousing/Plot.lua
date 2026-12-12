@@ -135,12 +135,7 @@ local styleLine = Line(stylePage, 1, -10, "Style")
 local styleButton = DropButton("EsteriaHousingPlotStyle", styleLine, IW - 112, 22)
 styleButton:SetPoint("RIGHT", -4, 0)
 styleButton:SetScript("OnClick", function()
-  local items = { { text = "House Style", isTitle = true, notCheckable = true } }
-  for _, st in ipairs(plot and plot.styles or {}) do
-    items[#items + 1] = { text = st.name, checked = st.id == plot.style,
-      func = function() EsteriaHousing_SetPlotStyle(st.id) end }
-  end
-  EasyMenu(items, styleMenu, styleButton, 0, 0, "MENU")
+  H.OpenStyles({ styles = plot and plot.styles or {}, picked = plot and plot.style, pick = EsteriaHousing_SetPlotStyle })
 end)
 
 -- the parts: one dropdown each; a shape with colours opens them (retail names a variant "Shape - Colour")

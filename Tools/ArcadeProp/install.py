@@ -1,6 +1,6 @@
 """Install build.py outputs into the Dev client and the housing stage realm. Backs up everything it replaces.
 
-    python install.py <slug>=<out_dir> [<slug>=<out_dir> ...]
+    python install.py <slug>=<out_dir> [<slug>=<out_dir> ...] [previews=<out_dir>]      previews: previews.py's, art only
 
 1. <client>/Data/Patch-ZzzzzzzzzzzEsteriaArcade.MPQ (art): the archive's current files plus these props', read back.
 2. Each display row into the active supplemental gameobjectdisplayinfo.dbc (RetailCasc.ini `tables=`), replacing by ID.
@@ -20,7 +20,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 CLIENT = Path("G:/3.3.5a - Dev")
 ARCHIVE = CLIENT / "Data/Patch-ZzzzzzzzzzzEsteriaArcade.MPQ"
-BACKUP = CLIENT / "_backups" / ("props-" + time.strftime("%Y%m%d-%H%M%S"))
+BACKUP = Path(os.environ.get("PROP_BACKUPS", "E:/EsteriaBackups")) / ("props-" + time.strftime("%Y%m%d-%H%M%S"))
 VOLUME = "esteriawow_ac-client-data"
 os.environ["MSYS_NO_PATHCONV"] = "1"
 sys.path.insert(0, str(Path(__file__).parent))
@@ -64,6 +64,7 @@ def dtree_entries(data):
 
 def main():
     builds = {a.split("=", 1)[0]: Path(a.split("=", 1)[1]) for a in sys.argv[1:]}
+    previews = builds.pop("previews", None)
     assert builds and all(s in PROPS for s in builds), list(builds)
     BACKUP.mkdir(parents=True)
 
@@ -80,13 +81,22 @@ def main():
                     files[name] = storm.read(handle, name)
         finally:
             storm.dll.SFileCloseArchive(handle)
-        shutil.copy2(ARCHIVE, BACKUP / ARCHIVE.name)
-    for out in builds.values():
+    for out in [*builds.values(), *([previews] if previews else [])]:
         files.update({k: Path(v).read_bytes() for k, v in json.loads((out / "files.json").read_text()).items()})
-    fresh = ARCHIVE.with_name(ARCHIVE.stem + "-new.MPQ")  # built beside the live one, swapped in once complete
-    fresh.unlink(missing_ok=True)
-    storm.create_archive(fresh, files)
-    os.replace(fresh, ARCHIVE)
+    fresh = BACKUP / (ARCHIVE.stem + "-new.MPQ")  # the client's drive has no room for two; swapped in once complete
+    try:
+        storm.create_archive(fresh, files)
+    except OSError:  # a full disk
+        fresh.unlink(missing_ok=True)
+        raise
+    if ARCHIVE.exists():
+        shutil.move(ARCHIVE, BACKUP / ARCHIVE.name)  # off the client's drive: the archive is gigabytes
+    try:
+        shutil.move(fresh, ARCHIVE)
+    except OSError:  # never leave the client with a half archive, or none
+        if (BACKUP / ARCHIVE.name).exists():
+            shutil.copy2(BACKUP / ARCHIVE.name, ARCHIVE)
+        raise
     handle = storm.open_archive(ARCHIVE)
     try:
         for name, data in files.items():

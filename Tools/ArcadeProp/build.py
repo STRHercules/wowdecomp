@@ -2,6 +2,7 @@
 input, client display row, SQL. One entry per model in PROPS.
 
     python build.py <slug> <source.glb> <hull.json> <out_dir>
+    python build.py <slug> "<StarCraft II folder>" - <out_dir>      a prop with an `sc2` entry (sc2_house.py)
 
 The model goes in untouched: Meshy's own vertices, UVs and texture (1-2M triangles). Its skin is "wide" (more than
 65535 vertices, Engine/Source/Model2/M2Data.h M2SkinIsWide): sections of at most 21845 triangles, their vertices back to
@@ -16,11 +17,13 @@ import json
 import math
 import struct
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "Tools/FortniteCosmetics"))
 from convert_backpacks import texture_bytes  # noqa: E402
+from elemental_swords import rgba_blp  # noqa: E402
 from journey_shield import append_array  # noqa: E402
 import numpy as np  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
@@ -91,7 +94,65 @@ PROPS = {
     "LioncrestInn": dict(display=3610024, name="Lioncrest Inn (Apartments)", height=26, entry=9610604, style=90042, folder="Houses"),
     "RunicClockworkSeal": dict(display=3610025, name="Runic Clockwork Seal (Vault)", width=8, entry=9610605, style=90052,
                                folder="Houses", door=True, sink=1.0),
+    "StoneboundGate": dict(display=3610026, name="Stonebound Gate", width=8, entry=9610606, style=90062, folder="Houses", door=True),
+    # Floating islands: `sink` is their lawn, which ends up at the height they are placed at; door_at as sc2()'s
+    "RusticCottageFarm": dict(display=3610055, name="Rustic Cottage Farm", width=48, entry=9610635, style=90352, folder="Houses",
+                              floating=True, sink=6.78, door_at=(-7.6, 7.54, -5.7)),
+    "LunarSanctuary": dict(display=3610056, name="Lunar Sanctuary", width=48, entry=9610636, style=90362, folder="Houses",
+                           floating=True, sink=9.04, door_at=(-5.5, 9.85, -2.1)),
+    "AllianceFloatingManor": dict(display=3610057, name="Alliance Floating Manor", width=48, entry=9610637, style=90372,
+                                  folder="Houses", floating=True, sink=10.76, door_at=(-6.7, 11.9, -0.5)),
+    "FloatingIslandEstate": dict(display=3610058, name="Floating Island Estate", width=48, entry=9610638, style=90382,
+                                 folder="Houses", floating=True, sink=17.6, door_at=(-6.5, 18.6, -3.7)),
 }
+
+
+def sc2(n, slug, name, file, regions, width, door_at, gain, **more):
+    """A StarCraft II building (sc2_house.py): `file` under assets\\buildings, the mesh `regions` that are the building
+    itself (the others are its upgrades, scaffolding and effects) and where the mat's door is (out from the middle, up and,
+    when it isn't in the middle, to the side), in yards. `sequence` is the animation it plays in a loop (Stand). The pad its owner may put under it reaches under the mat
+    too; it starts without one."""
+    PROPS[slug] = dict(display=3610027 + n, name=name, width=width, entry=9610607 + n, style=90072 + 10 * n, folder="Houses", pad=True,
+                       door_at=door_at, sc2=dict(model=f"buildings\\{file}\\{file.split(chr(92))[1]}.m3", regions=regions, gain=gain, **more))
+
+
+ZERG_PURPLE = (84, 0, 129)
+ON_PAD = 0.27  # a mat lying on the pad (FOUNDATION_TOP)
+# widths keep the game's own proportions: 4.34 yd to its unit, which makes the Command Center 22 yd
+sc2(0, "CommandCenter", "Terran Command Center", r"terran\commandcenter", [1], 22, (4.7, 2.31), 2.0, sequence="Stand Work")
+sc2(1, "Barracks", "Terran Barracks", r"terran\barracks", [0], 18.6, (5.8, ON_PAD), 2.0, sequence="Stand Work")
+sc2(2, "Starport", "Terran Starport", r"terran\starport", [0, 1], 18.4, (3.9, ON_PAD), 2.0, sequence="Stand Work")
+sc2(3, "SupplyDepot", "Terran Supply Depot", r"terran\supplydepot", [1], 15.9, (5.3, 0.95), 2.0)
+sc2(4, "Factory", "Terran Factory", r"terran\factory", [0], 17, (2.3, 2.55), 2.0, sequence="Stand Work")
+sc2(5, "Bunker", "Terran Bunker", r"terran\bunker", [0, 1], 11.1, (6.9, ON_PAD), 2.0, turn=1)  # its doors are on its sides
+sc2(6, "Nexus", "Protoss Nexus", r"protoss\nexus", [0, 1, 2], 23.4, (11.7, ON_PAD), 1.2)
+sc2(7, "Gateway", "Protoss Gateway", r"protoss\gateway", [1, 4, 6], 21.8, (10.5, ON_PAD), 1.2)
+sc2(8, "Hatchery", "Zerg Hatchery", r"zerg\hatchery", [1], 24.6, (12.1, ON_PAD), 2.0, team=ZERG_PURPLE)
+sc2(9, "SpawningPool", "Zerg Spawning Pool", r"zerg\spawningpool", [0, 1], 16.5, (5.2, ON_PAD), 2.0, team=ZERG_PURPLE)
+sc2(10, "Spire", "Zerg Spire", r"zerg\spire", [0], 11.1, (5.3, ON_PAD), 2.0, team=ZERG_PURPLE)
+# the rest of what a Terran can build, the campaign's Merc Compound, Science Facility, Tech Reactor, Hive Mind Emulator and
+# Perdition Turret included; the Orbital Command and the Planetary Fortress are upgrades inside the Command Center's model
+ATTACHED = "Stand Attached Work"  # unfolded, as it stands beside a building
+for n, row in enumerate((
+        ("OrbitalCommand", "Orbital Command", "commandcenter", [1, 4, 5], 22, (4.7, 2.31), "Stand B"),
+        ("PlanetaryFortress", "Planetary Fortress", "commandcenter", [1, 4], 25, (4.7, 2.31), "Stand A"),
+        ("EngineeringBay", "Engineering Bay", "engineeringbay", [0], 18.4, (7.5, ON_PAD), "Stand Work"),
+        ("Armory", "Armory", "armory", [0], 13.4, (5.1, ON_PAD), "Stand Work"),
+        ("FusionCore", "Fusion Core", "fusioncore", [0, 1], 16.6, (9.6, ON_PAD), "Stand"),
+        ("GhostAcademy", "Ghost Academy", "ghostacademy", [0], 13.4, (7.25, ON_PAD), "Stand"),
+        ("Refinery", "Refinery", "refinery", [0], 19.8, (7.7, ON_PAD), "Work D"),
+        ("MissileTurret", "Missile Turret", "missileturret", [0], 5.6, (2.6, ON_PAD), "Stand"),
+        ("SensorTower", "Sensor Tower", "sensortower", [0], 6, (2.45, ON_PAD), "Stand"),
+        ("TechLab", "Tech Lab", "techlab", [0], 11.9, (4.1, ON_PAD, 2.65), ATTACHED),
+        ("Reactor", "Reactor", "reactor", [0], 12.4, (3.5, ON_PAD, 2.4), ATTACHED),
+        ("TechReactor", "Tech Reactor", "techreactor", [0, 1], 11.5, (2.6, ON_PAD, 1.55), ATTACHED),
+        ("MercCompound", "Merc Compound", "merccompound", [0, 1, 2, 3], 16, (8.1, ON_PAD), "Stand"),
+        ("ScienceFacility", "Science Facility", "sciencefacility", [0, 1], 17, (8.3, ON_PAD), "Stand Work"),
+        ("HiveMindEmulator", "Hive Mind Emulator", "hivemindemulator", [0], 9.8, (4.1, ON_PAD), "Stand"),
+        ("PerditionTurret", "Perdition Turret", "perditionturret", [0], 7.3, (2.65, ON_PAD), "Stand"),
+        ("AutoTurret", "Auto-Turret", "autoturret", [0, 1], 6.4, (3.2, ON_PAD), "Stand")), 11):
+    slug, name, file, regions, width, door_at, sequence = row
+    sc2(n, slug, f"Terran {name}", f"terran\\{file}", regions, width, door_at, 2.0, sequence=sequence)
 HOUSE_MAT_YD = 0.7  # the mat's centre in front of the door
 FRONT_DOOR_SCRIPT = "go_esteria_housing_front_door"
 
@@ -195,6 +256,23 @@ FOUNDATION_TEXTURE = r"DUNGEONS\TEXTURES\BRICK\MM_GREYSTONE_06.BLP"  # grey bloc
 FOUNDATION_TOP = 0.25  # the skirt starts this far up the model, so no seam shows under its plinth
 
 
+def pad_outline(V, mat, side=0.0, base=1.0):
+    """The convex outline around everything in the bottom `base` yd and the door mat (`mat` yd out, `side` yd to the left), counter-clockwise: one
+    pad under separate feet. What lies deep underground doesn't widen it."""
+    low = V[(V[:, 2] < base) & (V[:, 2] > -0.5)][:, :2]
+    pts = sorted(map(tuple, np.unique(np.vstack([low, [(mat + 0.8, side - 1.2), (mat + 0.8, side + 1.2)]]).round(2), axis=0)))
+
+    def chain(points):
+        out = []
+        for p in points:
+            while len(out) > 1 and ((out[-1][0] - out[-2][0]) * (p[1] - out[-2][1])
+                                    - (out[-1][1] - out[-2][1]) * (p[0] - out[-2][0])) <= 0:
+                out.pop()
+            out.append(p)
+        return out[:-1]
+    return np.array(chain(pts) + chain(pts[::-1]))
+
+
 def footprint(V, cell=0.2, base=1.0, tolerance=0.12, pad=0):
     """A house's ground outline in model space: the bottom `base` yd of the mesh rasterised onto a `cell` grid, gaps
     closed, grown `pad` cells and holes filled, its outer boundary traced counter-clockwise and simplified to
@@ -288,18 +366,21 @@ def sql(slug, low, high, door_at=(0.0, 0.0)):
                 f"({MENU_ID + 1}, 0, 0, 'Try again.', 1, 1, {MENU_ID});"]
     elif "style" in p:
         door = p.get("door", False)
+        side = door_at[2] if len(door_at) > 2 else 0
+        sc2 = "sc2" in p
         out += [f"DELETE FROM `gameobject_template` WHERE `entry` = {p['entry']};",
                 f"INSERT INTO `gameobject_template` (`entry`, `type`, `displayId`, `name`, `IconName`, `size`, `ScriptName`) "
                 f"VALUES ({p['entry']}, {10 if door else 5}, {p['display']}, {q(p['name'])}, '', 1, "
                 f"{q(FRONT_DOOR_SCRIPT if door else '')});",
                 f"DELETE FROM `housing_exterior_style` WHERE `style` = {p['style']};",
-                f"INSERT INTO `housing_exterior_style` (`style`, `name`) VALUES ({p['style']}, {q(p['name'])});",
+                f"INSERT INTO `housing_exterior_style` (`style`, `name`, `foundation`, `category`) "
+                f"VALUES ({p['style']}, {q(p['name'])}, {0 if sc2 or p.get('floating') else 1}, '{'StarCraft' if sc2 else 'Floating' if p.get('floating') else 'Custom'}');",
                 f"DELETE FROM `housing_exterior_piece` WHERE `style` = {p['style']};",
                 # the model, then where its door is: entry 0 = no door piece (the model has its own); door: the model
                 # itself, so no mat either (Exterior() skips the mat when a piece is clickable)
                 f"INSERT INTO `housing_exterior_piece` (`style`, `role`, `gameobject_entry`, `pos_x`, `pos_y`, `pos_z`, `rot_deg`, "
                 f"`mat_x`, `mat_z`) VALUES ({p['style']}, 'base', {p['entry']}, 0, 0, {-p.get('sink', 0):.3f}, 0, 0, 0), "
-                f"({p['style']}, 'door_hook', 0, {0 if door else door_at[0]:.3f}, 0, {0 if door else door_at[1] - p.get('sink', 0):.3f}, 0, "
+                f"({p['style']}, 'door_hook', 0, {0 if door else door_at[0]:.3f}, {side:g}, {0 if door else door_at[1] - p.get('sink', 0):.3f}, 0, "
                 f"{0 if door else HOUSE_MAT_YD}, 0);"]
     elif p.get("game_cabinet"):
         pass  # gameobject, cabinet row and decor come from Tools/Arcade/pack.py
@@ -378,9 +459,95 @@ def morton_order(V, tris):
 SECTION_TRIS = 65535 // 3  # a section's index count is 16-bit, so each section also has at most 65535 vertices
 
 
-def write_wide_model(name, V, N, UV, groups, textures):
-    """groups: (texture index, triangles) in draw order. Returns the M2 and its skin; the skin is wide when it has more
-    than 65535 vertices (Engine M2Data.h M2SkinIsWide), else the classic layout (sections still back to back)."""
+def rig(motion, linear, scale, offset):
+    """read_m3's motion as M2 bones. linear: its axes -> WoW's; a model point is linear @ p * scale - offset. Each bone
+    carries its whole transform (no parents), so it can be keyed as translation, rotation and scale about a pivot in the
+    middle of what it moves. Bones that never move and share a matrix share a bone.
+    -> dict(V, N, weights, bones per vertex; bone records [(pivot, T, R, S per time)]; times, ms), or None when nothing moves"""
+    parts = motion["parts"]
+    P, N, weights, source = (np.concatenate([part[k] for part in parts]) for k in ("P", "N", "weights", "bones"))
+    M = motion["skin"]
+    used = np.unique(source[weights > 0])
+    moves = [b for b in used if np.abs(M[:, b] - M[0, b]).max() > 1e-4]
+    if not moves:
+        return None
+    V = P @ linear.T * scale - offset
+    total = weights.sum(1, keepdims=True)
+    assert (total > 0).all()
+    weights = np.round(weights * 255 / total).astype(int)
+    weights[np.arange(len(weights)), weights.argmax(1)] += 255 - weights.sum(1)
+    records, index, still = [], {}, {}
+    for b in used:
+        if b not in moves:
+            key = M[0, b].round(5).tobytes()
+            if key in still:
+                index[b] = still[key]
+                continue
+            still[key] = len(records)
+        index[b] = len(records)
+        A = linear @ M[:, b, :3, :3] @ linear.T
+        t = M[:, b, :3, 3] @ linear.T * scale + A @ offset - offset
+        pivot = V[((source == b) & (weights > 0)).any(1)].mean(0)
+        S = np.linalg.norm(A, axis=1)  # column lengths: M2 scales first, then turns
+        R = np.empty((len(A), 4))
+        last = np.array([0.0, 0, 0, 1])
+        for k, a in enumerate(A):
+            if np.linalg.det(a) < 0:
+                S[k, 0] *= -1
+            if S[k].min() > 1e-5 or S[k].max() < -1e-5 or np.abs(S[k]).min() > 1e-5:
+                last = quaternion(a / S[k], last)
+            R[k] = last  # squashed to nothing: any turn will do, the last one keeps it smooth
+        records.append((pivot, A @ pivot + t - pivot, R, S))
+    bones = np.vectorize(lambda b: index.get(b, 0))(source)
+    out = dict(V=V, N=N @ linear.T, weights=weights, bones=np.where(weights > 0, bones, 0), records=records,
+               times=motion["times"], ms=motion["ms"])
+    # the keys against the game's own skinning, at every sample
+    worst = 0
+    for k in range(len(M)):
+        want = np.einsum("vj,vjab,vb->va", weights / 255, M[k][source][:, :, :3], np.c_[P, np.ones(len(P))]) @ linear.T * scale - offset
+        worst = max(worst, np.abs(pose(out, k) - want).max())
+    print(f"{len(records)} bones, {len(M)} keys, at most {worst:.4f} yd from the game's pose", file=sys.stderr)
+    assert worst < 0.05, "a bone shears: translation, rotation and scale cannot carry it"
+    return out
+
+
+def quaternion(m, near):
+    """Rotation matrix -> x y z w, on the same side as `near`."""
+    k = np.array([[m[0, 0] - m[1, 1] - m[2, 2], 0, 0, 0], [m[0, 1] + m[1, 0], m[1, 1] - m[0, 0] - m[2, 2], 0, 0],
+                  [m[0, 2] + m[2, 0], m[1, 2] + m[2, 1], m[2, 2] - m[0, 0] - m[1, 1], 0],
+                  [m[2, 1] - m[1, 2], m[0, 2] - m[2, 0], m[1, 0] - m[0, 1], m[0, 0] + m[1, 1] + m[2, 2]]])
+    quat = np.linalg.eigh(k)[1][:, -1]
+    return -quat if quat @ near < 0 else quat
+
+
+def pose(rigged, k):
+    """The rigged vertices at key k, as the client works them out."""
+    out = np.zeros_like(rigged["V"])
+    for i, (pivot, T, R, S) in enumerate(rigged["records"]):
+        x, y, z, w = R[k]
+        turn = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                         [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                         [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+        share = np.where(rigged["bones"] == i, rigged["weights"], 0).sum(1, keepdims=True) / 255
+        out += share * (((rigged["V"] - pivot) * S[k]) @ turn.T + pivot + T[k])
+    return out
+
+
+def looped_track(model, at, times, values):
+    """An M2Track at `at` on global loop 0, linear; one key when the value never changes."""
+    if all(v == values[0] for v in values):
+        times, values = times[:1], values[:1]
+    struct.pack_into("<HH", model, at, 1 if len(values) > 1 else 0, 0)
+    for field, data in ((4, [struct.pack("<I", int(t)) for t in times]), (12, values)):
+        append_array(model, at + field, 1, bytes(8))
+        append_array(model, struct.unpack_from("<I", model, at + field + 4)[0], len(data), b"".join(data))
+
+
+def write_wide_model(name, V, N, UV, groups, textures, materials=None, wraps=None, rigged=None, glow=None):
+    """groups: (texture index, triangles) in draw order. materials: (render flags, blend mode), wraps: texture flags, both
+    per texture. Returns the M2 and its skin; the skin is wide when it has more
+    than 65535 vertices (Engine M2Data.h M2SkinIsWide), else the classic layout (sections still back to back). rigged: the
+    mesh as rig() gives it, V and N being its pose at rest. glow: (ms, times, one brightness curve or None per texture)."""
     sections = []  # (texture, global vertex ids, local indices)
     for texture, tris in groups:
         for at in range(0, len(tris), SECTION_TRIS):
@@ -397,9 +564,16 @@ def write_wide_model(name, V, N, UV, groups, textures):
     buf = np.zeros(total, vertex)
     buf["pos"], buf["normal"], buf["uv"], buf["uv2"] = V[order], N[order], UV[order], UV[order]
     buf["weights"][:, 0] = 255
+    extent = V[order]
+    if rigged:
+        assert len(rigged["records"]) <= 64 and not wide, "more bones than one draw's palette holds"
+        for field, values in (("pos", "V"), ("normal", "N"), ("weights", "weights"), ("bones", "bones")):
+            buf[field] = rigged[values][order]
+        extent = np.concatenate([pose(rigged, k)[order] for k in range(len(rigged["times"]))])
+    records = rigged["records"] if rigged else [None]
 
-    low, high = V[order].min(0), V[order].max(0)
-    radius = float(np.sqrt((V[order] ** 2).sum(1)).max())
+    low, high = extent.min(0), extent.max(0)
+    radius = float(np.sqrt((extent ** 2).sum(1)).max())
     bounds = struct.pack("<7f", *low, *high, radius)
     count = len(textures)
     model, skin = bytearray(304), bytearray(48)
@@ -414,27 +588,48 @@ def write_wide_model(name, V, N, UV, groups, textures):
     struct.pack_into("<HH", sequence, 60, 65535, 0)
     append_array(model, 28, 1, sequence)
     append_array(model, 36, 1, struct.pack("<H", 0))
-    bone = bytearray(88)
-    struct.pack_into("<iIHHI", bone, 0, -1, 0, 65535, 0, 0)
-    for offset in (16, 36, 56):
-        struct.pack_into("<HH", bone, offset, 0, 65535)
-    append_array(model, 44, 1, bone)
+    if rigged or glow:  # a global loop: it runs whatever state the gameobject is in
+        append_array(model, 20, 1, struct.pack("<I", rigged["ms"] if rigged else glow[0]))
+    bones = bytearray()
+    for record in records:
+        bone = bytearray(88)
+        struct.pack_into("<iIHHI", bone, 0, -1, 0x200 if record else 0, 65535, 0, 0)
+        for offset in (16, 36, 56):
+            struct.pack_into("<HH", bone, offset, 0, 65535)
+        if record:
+            struct.pack_into("<3f", bone, 76, *record[0])
+        bones += bone
+    append_array(model, 44, len(records), bones)
+    for i, record in enumerate(records if rigged else []):
+        at = struct.unpack_from("<I", model, 48)[0] + 88 * i
+        floats = lambda a: [struct.pack("<3f", *v) for v in a.round(5)]
+        looped_track(model, at + 16, rigged["times"], floats(record[1]))
+        looped_track(model, at + 36, rigged["times"], [struct.pack("<4H", *((v + 1) * 32767).round().astype(int).clip(0, 65535)) for v in record[2]])
+        looped_track(model, at + 56, rigged["times"], floats(record[3]))
     append_array(model, 60, total, buf.tobytes())
     struct.pack_into("<I", model, 68, 1)
-    append_array(model, 80, count, b"".join(struct.pack("<II8x", kind, 0) for kind, _ in textures))
+    append_array(model, 80, count, b"".join(struct.pack("<II8x", kind, wrap) for (kind, _), wrap in
+                                                      zip(textures, wraps or [0] * count)))
     table = struct.unpack_from("<I", model, 84)[0]
     for i, (_, path) in enumerate(textures):
         value = path.encode() + b"\0"
         append_array(model, table + 16 * i + 8, len(value), value)
-    append_array(model, 88, 1, struct.pack("<HH4I", 0, 65535, 0, 0, 0, 0))
+    curves = [c for c in glow[2] if c is not None] if glow else []  # the first is everything that doesn't pulse
+    append_array(model, 88, 1 + len(curves), struct.pack("<HH4I", 0, 65535, 0, 0, 0, 0) * (1 + len(curves)))
     track = struct.unpack_from("<I", model, 92)[0]
+    for i, curve in enumerate(curves, 1):
+        looped_track(model, track + 20 * i, glow[1], [struct.pack("<h", int(v * 32767)) for v in curve])
+    weight_of = [0] * count
+    for i, texture in enumerate([k for k in range(count) if glow and glow[2][k] is not None], 1):
+        weight_of[texture] = i
     for field, fmt, value in ((4, "I", 0), (12, "h", 32767)):
         append_array(model, track + field, 1, bytes(8))
         outer = struct.unpack_from("<I", model, track + field + 4)[0]
         append_array(model, outer, 1, struct.pack("<" + fmt, value))
     # materials: the screen's (texture type SCREEN_TYPE) is unlit and two-sided, the rest opaque defaults
-    append_array(model, 112, count, b"".join(struct.pack("<HH", 0x05 if kind == SCREEN_TYPE else 0, 0) for kind, _ in textures))
-    for header, values in ((120, [0]), (128, list(range(count))), (136, [0] * count), (144, [0] * count), (152, [65535] * count)):
+    materials = materials or [(0x05 if kind == SCREEN_TYPE else 0, 0) for kind, _ in textures]
+    append_array(model, 112, count, b"".join(struct.pack("<HH", *m) for m in materials))
+    for header, values in ((120, list(range(len(records)))), (128, list(range(count))), (136, [0] * count), (144, weight_of), (152, [65535] * count)):
         append_array(model, header, len(values), struct.pack("<" + "H" * len(values), *values))
 
     skin[:4] = b"SKIN"
@@ -443,23 +638,41 @@ def write_wide_model(name, V, N, UV, groups, textures):
                               zip(sections, np.cumsum([0] + [len(ids) for _, ids, _ in sections[:-1]]))])
     assert indices.max() <= 0xFFFF
     append_array(skin, 12, len(indices), indices.astype("<u2").tobytes())
-    append_array(skin, 20, total, bytes(4 * total))
-    records, batches = [], []
+    append_array(skin, 20, total, buf["bones"].tobytes())
+    sections_out, batches = [], []
     first_vertex = first_index = 0
     for i, (texture, ids, local) in enumerate(sections):
         pts = V[ids]
         centre = (pts.min(0) + pts.max(0)) / 2
         sort_radius = float(np.sqrt(((pts - centre) ** 2).sum(1)).max())
         # id's high word: the index start's high bits (M2WideIndexStart); vertex start keeps its low 16 bits
-        records.append(struct.pack("<I8H7f", 1502 | (first_index >> 16 << 16), first_vertex & 0xFFFF if wide else first_vertex,
-                                   len(ids), first_index & 0xFFFF, len(local), 1, 0, 1, 0, *centre, *centre, sort_radius))
+        sections_out.append(struct.pack("<I8H7f", 1502 | (first_index >> 16 << 16), first_vertex & 0xFFFF if wide else first_vertex,
+                                   len(ids), first_index & 0xFFFF, len(local), len(records), 0, 4 if rigged else 1, 0, *centre, *centre, sort_radius))
         batches.append(struct.pack("<BB11H", 0, 0, 0, i, i, 65535, texture, 0, 1, texture, texture, texture, texture))
         first_vertex += len(ids)
         first_index += len(local)
-    append_array(skin, 28, len(records), b"".join(records))
+    append_array(skin, 28, len(sections_out), b"".join(sections_out))
     append_array(skin, 36, len(batches), b"".join(batches))
-    struct.pack_into("<I", skin, 44, 1)
+    struct.pack_into("<I", skin, 44, len(records))
     return bytes(model), bytes(skin), len(sections), wide
+
+
+def preview(style, V, N, UV, groups, pictures, looks):
+    """A house style's small model for the World Home window's tiles: World\\Esteria\\Houses\\Preview\\<style>.m2, standing
+    still, cut off at the ground. pictures: an image per texture index, looks: its (render flags, blend mode).
+    -> {file: bytes}"""
+    V = np.column_stack([V[:, :2], np.maximum(V[:, 2], -0.1)])
+    groups = [(t, tris[(V[tris][:, :, 2] > -0.1).any(1)]) for t, tris in groups]
+    groups = [(t, tris) for t, tris in groups if len(tris)]
+    path = f"World\\Esteria\\Houses\\Preview\\{style}"
+    names = [f"{path}_{i}.blp" for i in range(len(pictures))]
+    model, skin, _, _ = write_wide_model(str(style), V, N, UV, groups, [(0, n) for n in names], looks, [3] * len(names))
+    textures = {}
+    for name, picture, (_, blend) in zip(names, pictures, looks):
+        with tempfile.TemporaryDirectory() as folder:  # only what is cut out or blended needs its alpha, uncompressed
+            picture.convert("RGB").save(Path(folder) / "t.png")
+            textures[name] = rgba_blp(picture.convert("RGBA")) if blend in (1, 2) else texture_bytes(Path(folder) / "t.png")
+    return {path + ".m2": model, path + "00.skin": skin, **textures}
 
 
 def main():
@@ -467,11 +680,24 @@ def main():
     p = PROPS[slug]
     assert "screen" not in p or p["screen"], f"{slug}: screen not fitted yet"
     model_path, texture_name = paths(slug)
-    Vb, Nb, UV, tris, image = read_glb(source)
-    hull_dump = json.loads(hull_path.read_text())
+    parts = []  # a StarCraft II building's (kind, positions, normals, triangles, UVs, image, wrap), bodies first
+    if "sc2" in p:
+        from sc2_house import read_m3
+        parts, motion = read_m3(p["sc2"], source, out / "sc2")
+        starts = np.cumsum([0] + [len(part[1]) for part in parts])
+        Vb, Nb, UV = (np.concatenate([part[k] for part in parts]) for k in (1, 2, 4))
+        bodies = [part[3] + at for part, at in zip(parts, starts) if part[0] == "body"]
+        tris, image = bodies[0], parts[0][5]
+        solid = np.concatenate(bodies)
+        hull_dump = {"collision_vertices": Vb[:solid.max() + 1], "collision_indices": solid.ravel().tolist()}  # small enough as it is
+    else:
+        Vb, Nb, UV, tris, image = read_glb(source)
+        hull_dump = json.loads(hull_path.read_text())
 
     raw = wow_axes(Vb)
     low, high = raw.min(0), raw.max(0)
+    if parts:
+        low[2] = 0  # it stands on its own zero; the ramp's tip reaches below it
     scale = p["width"] / (high[1] - low[1]) if "width" in p else p["height"] / (high[2] - low[2])
     offset = np.array([(low[0] + high[0]) / 2 * scale, (low[1] + high[1]) / 2 * scale, low[2] * scale])
     V = raw * scale - offset
@@ -496,7 +722,31 @@ def main():
         UV = np.vstack([UV, [(0, 1), (1, 1), (1, 0), (0, 0)]]).astype(np.float32)
         groups.append((1, np.array([[base, base + 1, base + 2], [base, base + 2, base + 3]])))
         textures.append((SCREEN_TYPE, texture_name[:-4] + "Screen.blp"))  # path unused for a replaceable slot
-    model, skin, sections, wide = write_wide_model(slug, V, N, UV, groups, textures)
+    materials, extra = None, {}
+    if parts:
+        # a decal is blended over the body and a glow added to it, unlit; neither writes depth
+        look = {"body": (0, 0), "decal": (0x10, 2), "glow": (0x11, 4)}
+        materials = [look[part[0]] for part in parts]
+        out.mkdir(parents=True, exist_ok=True)
+        for i, (kind, _, _, part_tris, _, picture, _) in enumerate(parts[1:], 1):
+            groups.append((i, part_tris + starts[i]))
+            same = sum(part[0] == kind for part in parts[:i])
+            textures.append((0, f"{texture_name[:-4]}{kind.title()}{same or ''}.blp"))
+            if kind == "glow":  # opaque: added, so black shows nothing
+                picture.save(out / "glow.png")
+                extra[textures[-1][1]] = texture_bytes(out / "glow.png")
+            else:
+                extra[textures[-1][1]] = rgba_blp(picture.convert("RGBA"))
+    rigged = glow = None
+    if parts:
+        rigged = rig(motion, np.array([[0.0, -1, 0], [1, 0, 0], [0, 0, 1]]), scale, offset)  # wow_axes
+        # a light that pulses: its texture is the brightest moment
+        curves = [c / c.max() if c is not None and np.ptp(c) > 0.01 else None for c in motion["glow"]]
+        glow = (motion["ms"], motion["times"], curves) if any(c is not None for c in curves) else None
+    if parts:
+        extra |= preview(p["style"], V, N, UV, groups, [part[5].resize((512, 512), Image.LANCZOS) for part in parts], materials)
+    model, skin, sections, wide = write_wide_model(slug, V, N, UV, groups, textures, materials, [part[6] for part in parts],
+                                                   rigged, glow)
     if p.get("collide", True):
         model = collision(model, hull, hull_indices)
 
@@ -507,9 +757,9 @@ def main():
     image.save(png)
     used = np.unique(np.concatenate([g.ravel() for _, g in groups]))
     low, high = V[used].min(0).tolist(), V[used].max(0).tolist()
-    files = {model_path: model, model_path[:-3] + "00.skin": skin, texture_name: texture_bytes(png)}
-    if p.get("folder") == "Houses" and not p.get("door"):  # the vault sits in the ground: no skirt
-        files[model_path[:-3] + ".foundation"] = foundation_text(footprint(V)).encode()
+    files = {model_path: model, model_path[:-3] + "00.skin": skin, texture_name: rgba_blp(image.convert("RGBA")) if parts else texture_bytes(png), **extra}
+    if p.get("folder") == "Houses" and not p.get("sink"):  # the vault sits in the ground and the islands in the air: no skirt
+        files[model_path[:-3] + ".foundation"] = foundation_text(pad_outline(V, p["door_at"][0] + HOUSE_MAT_YD, *p["door_at"][2:]) if p.get("pad") else footprint(V)).encode()
     (out / "files.json").write_text(json.dumps({k: (out.resolve() / "patch-root" / k.replace("\\", "/")).as_posix() for k in files}))
     for name, data in files.items():
         dest = out / "patch-root" / name.replace("\\", "/")
@@ -523,9 +773,10 @@ def main():
         (vmap / "temp_gameobject_models").write_bytes(b"VMAP048\0" + struct.pack("<IBI", p["display"], 0, len(plain)) + plain)
         (vmap / plain.decode()).write_bytes(raw_vmap(hull, hull_indices))
     (out / "gameobjectdisplayinfo-row.dbc").write_bytes(display_row(p["display"], model_path, low, high))
-    (out / "prop.sql").write_text(sql(slug, low, high, door_spot(V) if p.get("folder") == "Houses" and not p.get("door") else (0.0, 0.0)))
+    needs_spot = p.get("folder") == "Houses" and not p.get("door")
+    (out / "prop.sql").write_text(sql(slug, low, high, p.get("door_at") or (door_spot(V) if needs_spot else (0.0, 0.0))))
     print(json.dumps({"slug": slug, "verts": int(struct.unpack_from("<I", model, 60)[0]), "tris": int(sum(len(g) for _, g in groups)),
-                      "sections": sections, "wide": wide, "collision_tris": len(hull_indices) // 3,
+                      "sections": sections, "wide": wide, "bones": len(rigged["records"]) if rigged else 1, "pulses": sum(c is not None for c in glow[2]) if glow else 0, "collision_tris": len(hull_indices) // 3,
                       "size": [round(high[k] - low[k], 3) for k in range(3)], "model_mb": round(len(model) / 2**20, 1),
                       "skin_mb": round(len(skin) / 2**20, 1)}))
 

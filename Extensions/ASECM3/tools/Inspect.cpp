@@ -241,7 +241,9 @@ int main(int argc,char** argv) {
             for (const auto& section:doc.Sections()) if (!section.layout) { if (comma) std::cout<<','; comma=true; std::cout<<Quote(section.tag+" v"+std::to_string(section.version)); }
             std::cout<<"],\"regions\":["; comma=false;
             for (const auto& division:model.divisions) for (const auto& region:division.regions) {
-                if (comma) std::cout<<','; comma=true; std::cout<<"{\"vertices\":"<<region.vertexCount<<",\"indices\":"<<region.indexCount<<'}';
+                if (comma) std::cout<<','; comma=true; std::cout<<"{\"vertices\":"<<region.vertexCount<<",\"indices\":"<<region.indexCount<<",\"firstVertex\":"<<region.firstVertex;
+                if(geometry){std::cout<<",\"bones\":[";for(uint32_t j=0;j<region.boneLookupCount;++j){if(j)std::cout<<',';std::cout<<model.bonePalette.at(size_t(region.firstBoneLookup)+j);}std::cout<<']';}
+                std::cout<<'}';
             }
             std::cout<<"],\"nativeLayers\":[";bool nativeComma=false;
             const auto materials=ASECM3::DecodeMaterials(doc,model);
