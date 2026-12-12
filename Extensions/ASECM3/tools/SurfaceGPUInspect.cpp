@@ -35,16 +35,16 @@ int main(){
   for(unsigned i=0;i<13;++i){Check(device->SetSamplerState(i,D3DSAMP_MINFILTER,D3DTEXF_POINT));Check(device->SetSamplerState(i,D3DSAMP_MAGFILTER,D3DTEXF_POINT));Check(device->SetSamplerState(i,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP));Check(device->SetSamplerState(i,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP));}
   Vertex vertices[6]={};const float points[12]={-1,-1,-1,1,1,1,-1,-1,1,1,1,-1};for(int i=0;i<6;++i){vertices[i].p[0]=points[i*2];vertices[i].p[1]=points[i*2+1];vertices[i].n[2]=1;vertices[i].tangent[0]=1;vertices[i].sign=1;vertices[i].color=0xffffffff;const float uv[]={.25f,.25f,.75f,.25f,.25f,.75f,.75f,.75f};std::memcpy(vertices[i].uv,uv,sizeof(uv));}
   unsigned cases=0;float maxError=0;
-  auto run=[&](const char* name,const std::array<float,372>& constants,std::array<int,4> expected){
+  auto run=[&](const char* name,const std::array<float,400>& constants,std::array<int,4> expected){
    for(unsigned indexed=0;indexed<2;++indexed){
    const Vertex shared[]={vertices[0],vertices[1],vertices[2],vertices[5]};const uint16_t sharedIndices[]={0,1,2,0,2,3};
    if(std::memcmp(&vertices[0],&vertices[3],sizeof(Vertex))||std::memcmp(&vertices[2],&vertices[4],sizeof(Vertex)))throw std::runtime_error("Indexed fixture contains inconsistent shared attributes");
-   Check(device->SetPixelShaderConstantF(0,constants.data(),93));Check(device->Clear(0,nullptr,D3DCLEAR_TARGET,0xffff00ff,1,0));Check(device->BeginScene());if(indexed)Check(device->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST,0,4,2,sharedIndices,D3DFMT_INDEX16,shared,sizeof(Vertex)));else Check(device->DrawPrimitiveUP(D3DPT_TRIANGLELIST,2,vertices,sizeof(Vertex)));Check(device->EndScene());Check(device->GetRenderTargetData(target.p,capture.p));Check(capture->LockRect(&lock,nullptr,D3DLOCK_READONLY));DWORD pixel=*reinterpret_cast<DWORD*>(static_cast<char*>(lock.pBits)+8*lock.Pitch+8*4);Check(capture->UnlockRect());const int got[]={int((pixel>>16)&255),int((pixel>>8)&255),int(pixel&255),int(pixel>>24)};
+   Check(device->SetPixelShaderConstantF(16,constants.data(),100));Check(device->Clear(0,nullptr,D3DCLEAR_TARGET,0xffff00ff,1,0));Check(device->BeginScene());if(indexed)Check(device->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST,0,4,2,sharedIndices,D3DFMT_INDEX16,shared,sizeof(Vertex)));else Check(device->DrawPrimitiveUP(D3DPT_TRIANGLELIST,2,vertices,sizeof(Vertex)));Check(device->EndScene());Check(device->GetRenderTargetData(target.p,capture.p));Check(capture->LockRect(&lock,nullptr,D3DLOCK_READONLY));DWORD pixel=*reinterpret_cast<DWORD*>(static_cast<char*>(lock.pBits)+8*lock.Pitch+8*4);Check(capture->UnlockRect());const int got[]={int((pixel>>16)&255),int((pixel>>8)&255),int(pixel&255),int(pixel>>24)};
    for(unsigned i=0;i<4;++i){const int error=std::abs(got[i]-expected[i]);maxError=std::max(maxError,float(error));if(error>2)throw std::runtime_error(std::string(name)+" channel "+std::to_string(i)+" got "+std::to_string(got[i])+" expected "+std::to_string(expected[i]));}++cases;
    }
   };
-  auto initial=[](){std::array<float,372> c{};c[0]=1;c[3]=1;c[8]=.2f;c[9]=.4f;c[10]=.8f;return c;};
-  auto layer=[](std::array<float,372>& c,unsigned slot,std::array<float,4> color,int channels=1){const unsigned b=16+slot*20;c[b]=1;c[b+2]=float(channels);for(unsigned i=0;i<4;++i)c[b+4+i]=color[i];c[b+8]=1;c[b+10]=1;c[b+12]=c[b+13]=c[b+16]=1;};
+  auto initial=[](){std::array<float,400> c{};c[0]=1;c[3]=1;c[8]=.2f;c[9]=.4f;c[10]=.8f;for(unsigned i=0;i<12;++i)c[377+i*2]=1;return c;};
+  auto layer=[](std::array<float,400>& c,unsigned slot,std::array<float,4> color,int channels=1){const unsigned b=16+slot*20;c[b]=1;c[b+2]=float(channels);for(unsigned i=0;i<4;++i)c[b+4+i]=color[i];c[b+8]=1;c[b+10]=1;c[b+12]=c[b+13]=c[b+16]=1;};
   auto c=initial();layer(c,0,{.2f,.4f,.6f,1});run("constant",c,{51,102,153,255});
   c=initial();layer(c,0,{.2f,.4f,.6f,1});layer(c,1,{1,0,0,.5f});run("decal",c,{153,51,77,255});
   c=initial();layer(c,0,{.2f,.4f,.6f,1});layer(c,2,{.1f,.2f,.1f,1});c[4]=2;run("emissive-add",c,{77,153,179,255});
@@ -52,7 +52,13 @@ int main(){
   c=initial();layer(c,0,{.2f,.4f,.6f,1});layer(c,4,{1,1,1,0});run("zero-opacity",c,{255,0,255,255});
   c=initial();layer(c,0,{.2f,.4f,.6f,1});layer(c,4,{1,1,1,.25f});c[2]=.25f;run("threshold-equality",c,{255,0,255,255});
   for(unsigned channel=0;channel<6;++channel){c=initial();layer(c,0,{.2f,.4f,.6f,.8f},channel);const int scalar=channel==2?204:channel==3?51:channel==4?102:153;run("channels",c,channel<2?std::array<int,4>{51,102,153,255}:std::array<int,4>{scalar,scalar,scalar,255});}
-  c=initial();layer(c,0,{.5f,.5f,.5f,0});c[6]=1;run("team",c,{26,51,102,255});
+  c=initial();layer(c,0,{.5f,.5f,.5f,0});c[6]=1;run("team",c,{51,102,204,255});
+  // SC2 CombineLayerColor emissive ops (Blizzard-Shaders reference): Add weights by alpha, Mod ignores the HDR multiplier,
+  // a Mod after an additive layer joins the accumulator, team ops add alpha*team.
+  c=initial();layer(c,0,{.2f,.4f,.6f,1});layer(c,2,{.4f,.4f,.4f,.5f});c[4]=2;c[3]=2;run("emissive-add-alpha-hdr",c,{153,204,255,255});
+  c=initial();layer(c,0,{.2f,.4f,.6f,1});layer(c,2,{.5f,.5f,.5f,1});c[4]=0;c[3]=4;run("emissive-mod-unscaled",c,{26,51,77,255});
+  c=initial();layer(c,0,{.2f,.2f,.2f,1});layer(c,2,{.4f,.4f,.4f,1});layer(c,3,{.5f,.5f,.5f,1});c[4]=2;c[5]=0;run("emissive2-mod-joins-accumulator",c,{102,102,102,255});
+  c=initial();layer(c,0,{0,0,0,1});layer(c,2,{1,1,1,.5f});c[4]=4;run("emissive-team-emissive-add",c,{26,51,102,255});c[4]=5;run("emissive-team-diffuse-add",c,{26,51,102,255});
   Check(device->SetTexture(0,texture.p));for(unsigned uv=0;uv<4;++uv){c=initial();layer(c,0,{1,1,1,1});c[17]=1;c[19]=float(uv);const std::array<int,4> expected[]={{{255,0,0,255}},{{0,255,0,255}},{{0,0,255,255}},{{255,255,255,255}}};run("source-uv",c,expected[uv]);}
   for(auto& v:vertices)v.color=D3DCOLOR_ARGB(128,64,128,192);
   c=initial();layer(c,0,{1,1,1,1});run("vertex-flags-off",c,{255,255,255,255});
@@ -88,7 +94,9 @@ int main(){
    const double ln=std::sqrt(.35*.35+.45*.45+.82*.82),lx=.35/ln,ly=.45/ln,lz=.82/ln;
    const double vx=side?-1/std::sqrt(2.0):0,vz=side?1/std::sqrt(2.0):1;
    const double hn=std::sqrt((lx+vx)*(lx+vx)+ly*ly+(lz+vz)*(lz+vz)),ndh=(lz+vz)/hn;
-   const double response=lit&&mode!=9?hdr*std::pow(ndh,std::max(1e-4,double(exponent)*gloss))*lz:0;
+   if(mode==1)c[93*4+2]=1; // fake energy-conserving specular dims power 32 by the SC2 quadratic
+   const double dim=mode==1?std::clamp(-0.000004444*32*32+0.004333*32+0.0020834,0.0,1.0):1;
+   const double response=lit&&mode!=9?dim*hdr*std::pow(ndh,std::max(1e-4,double(exponent)*gloss*gloss)):0; // SC2: gloss squared, no N.L scale
    const double base=.1*(lit?.3+.7*lz:1);const double tint[]={scalar?.4:.2,scalar?.4:.1,scalar?.4:.05};
    std::array<int,4> expected{0,0,0,255};for(unsigned i=0;i<3;++i)expected[i]=int(std::lround(std::clamp(base+tint[i]*brightness*response,0.0,1.0)*255));
    run("specular-gloss",c,expected);
@@ -96,6 +104,13 @@ int main(){
   for(unsigned i=0;i<6;++i){vertices[i].p[0]=points[i*2];vertices[i].p[2]=-1000;vertices[i].n[0]=vertices[i].n[1]=0;vertices[i].n[2]=1;}
   identity[12]=0;Check(device->SetVertexShaderConstantF(0,identity,4));
   Check(device->SetTexture(11,nullptr));Check(device->SetTexture(12,nullptr));
+  // SC2 per-layer Fresnel on an emissive layer: the quad faces the camera, so standard fades it out, inverted keeps it.
+  c=initial();layer(c,0,{.2f,.2f,.2f,1});layer(c,2,{.4f,.4f,.4f,1});c[4]=2;c[16+2*20+19]=2;
+  c[16+2*20+18]=1;run("emissive-fresnel-facing",c,{51,51,51,255});c[16+2*20+18]=2;run("emissive-fresnel-inverted-facing",c,{153,153,153,255});
+  c[16+2*20+18]=1;c[380]=.5f;run("emissive-fresnel-bias",c,{77,77,77,255});c[380]=0; // the term scales alpha too: .2+.4*.5*.5
+  for(auto& v:vertices)v.n[2]=-1; // back-facing normal: abs() mirrors it, do_not_mirror (type+2) saturates to full Fresnel
+  run("emissive-fresnel-mirrored",c,{51,51,51,255});c[16+2*20+18]=3;run("emissive-fresnel-do-not-mirror",c,{153,153,153,255});
+  for(auto& v:vertices)v.n[2]=1;
   for(unsigned mode=0;mode<9;++mode){
    c=initial();layer(c,0,{.1f,.1f,.1f,1});layer(c,11,{.2f,.4f,.6f,.5f});c[276]=float(mode<4?mode:2);c[277]=mode==8?2.0f:1.0f;
    double mask[3]={1,1,1};double fresnel=1;
@@ -112,7 +127,15 @@ int main(){
   // Distinct cube-face colors verify sampler target and reflection direction.
   c=initial();layer(c,0,{.8f,.4f,.2f,1});layer(c,7,{.25f,.25f,.25f,1});
   c[24]=2;c[25]=.1f;c[27]=1;
-  run("MADD-channel-clamp-before-AO",c,{64,57,32,255});
+  run("MADD-channel-clamp-unlit-ignores-AO",c,{255,230,128,255});
+  {
+   const double lz=.82/std::sqrt(.35*.35+.45*.45+.82*.82);const auto grey=[](double v){const int g=int(std::lround(std::clamp(v,0.0,1.0)*255));return std::array<int,4>{g,g,g,255};};
+   c=initial();layer(c,0,{.5f,.5f,.5f,1});layer(c,7,{1,1,1,.25f});c[1]=1;run("AO-scales-ambient-only",c,grey(.5*(.3*.25+.7*lz)));
+   c=initial();layer(c,0,{.5f,.5f,.5f,1});c[1]=1;c[93*4]=1;run("double-lambert",c,grey(.5*(.3+.7*std::abs(2*lz-1))));
+   c=initial();layer(c,0,{.5f,.5f,.5f,1});layer(c,6,{.25f,.5f,.75f,1});c[1]=1;run("lightmap-replaces-light",c,{64,128,191,255});
+   c=initial();layer(c,0,{.5f,.5f,.5f,1});layer(c,2,{1,.2f,.2f,1});c[4]=2;c[3]=4;run("emissive-peak-tone-curve",c,{255,116,116,255});c[93*4+3]=1;run("bloom-replay-excess-quarter",c,{223,19,19,255});c[93*4+3]=0;
+   c[93*4+1]=1;run("clamp-output",c,{255,255,255,255});
+  }
   Com<IDirect3DPixelShader9> cubePS;Check(device->CreatePixelShader(reinterpret_cast<const DWORD*>(surfacePSCube),&cubePS));
   Com<IDirect3DCubeTexture9> cube;Check(device->CreateCubeTexture(2,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&cube,nullptr));
   const DWORD faceColors[]={0xffff0000,0xff00ff00,0xff0000ff,0xffffff00,0xffff00ff,0xff00ffff};

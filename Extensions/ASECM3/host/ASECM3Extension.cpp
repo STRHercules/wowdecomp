@@ -2,6 +2,7 @@
 // extension cannot reach (model name substitution, element queue, draw dispatch, bounds) are direct calls
 // in Unit_C.cpp, M2Scene.cpp, CM2SceneRender.cpp and M2Model.cpp.
 #include "Engine/Source/Os/TimeManager.h"
+#include "Extensions/ASECM3/client/GxBloom.h"
 #include "Extensions/ASECM3/client/UnitWorldBinding.h"
 #include "WoW/Source/Extension/ExtensionMgr.h"
 #include "WoW/Source/Object/ObjectClient/Unit_C.h"
@@ -23,14 +24,23 @@ class ASECM3RenderScript : public RenderScript {
     public:
     ASECM3RenderScript() : RenderScript("ASECM3RenderScript") {}
 
-    void OnFrameBegin(float) override { ASECM3::Client::UpdateWorldBindings(OsGetAsyncTimeMs()); }
+    void OnFrameBegin(float) override {
+        ASECM3::Client::BloomReset();
+        ASECM3::Client::UpdateWorldBindings(OsGetAsyncTimeMs());
+    }
+
+    // The world's target and depth are still bound here, after its last draw.
+    void OnWorldComposite() override { ASECM3::Client::BloomComposite(); }
 };
 
 class ASECM3WorldScript : public WorldScript {
     public:
     ASECM3WorldScript() : WorldScript("ASECM3WorldScript") {}
 
-    void OnMapUnload() override { ASECM3::Client::ResetWorldBindings(); }
+    void OnMapUnload() override {
+        ASECM3::Client::BloomReset();
+        ASECM3::Client::ResetWorldBindings();
+    }
 };
 
 class ASECM3LuaScript : public LuaScript {

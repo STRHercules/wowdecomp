@@ -3473,6 +3473,7 @@ EsteriaCollectionsMounts = {
     {kind="mount",spell=991571,name="Tinkertrot",icon="Interface\\Icons\\inv_mechagnomestrider",mountType="Ground",item=439040,sourceName="Tinkertrot"},
     {kind="mount",spell=1110330,name="Celestial Glitterplume",icon="Interface\\Icons\\inv_mount_arcaneraven_frost",mountType="Ground",item=236415,sourceName="Celestial Glitterplume"},
     {kind="mount",spell=1120804,name="Silvershine Sentinel",icon="Interface\\Icons\\inv_mechanicaltiger_grey",mountType="Ground",item=428236,sourceName="Reins of Silvershine Sentinel"},
+    {kind="mount",spell=914700,name="Lionheart Limousine",icon="Interface\\Icons\\Esteria_LionheartLimousine",mountType="Ground",model="Creature\\EsteriaLimousine\\LionheartLimousine.m2",creatureDisplay=914700},
 }
 EsteriaCollectionsHearths = {
     {kind="hearth",id=6948,item=6948,spell=8690,name="Hearthstone",icon="Interface\\Icons\\INV_Misc_Rune_01",model="Spells\\Nature_PreCast_Low_Hand.m2"},

@@ -304,6 +304,55 @@ unlit behavior and camera-at-vertex fallback. Source-model visual acceptance,
 world lighting, environment/parallax/fresnel, MADD, effects and animation layering
 remain unfinished. Earlier sections record their feature state at that build.
 
+## SC2 reference formulas (Blizzard-Shaders port)
+
+Specular, team color and emissive now follow FernandoS27/Blizzard-Shaders' Slang
+reimplementation of the SC2 Model shader (BSD-3-Clause, see NOTICE.md), which is
+behaviourally checked against retail bytecode for SC2 build 41359:
+
+- Specular power is `specularity * gloss^2`. The Blinn term is
+  `saturate(pow(saturate(N.H), power) * sign(N.L))`: N.L gates the sign but no
+  longer scales the highlight.
+- RGBA diffuse with team color is `lerp(team, diffuse, alpha)`: alpha 0 shows
+  pure team color instead of tinting the texture.
+- Emissive Mod/Mod2x/Lerp blend into the color in place without the HDR
+  multiplier. Add (weighted by alpha), team-emissive add and team-diffuse add
+  (mode 5, now accepted) accumulate, and the HDR multiplier scales the sum. A Mod
+  second emissive after an additive first joins the accumulator. Emissive now
+  runs before the environment layer, as in SC2.
+
+- The AO layer's alpha scales ambient and point light only, never the key light,
+  and unlit materials ignore it.
+- A lightmap layer replaces the diffuse light with `2 * lightmap.rgb` and removes
+  specular.
+- Material flags (row c109): double Lambert (0x80000) uses `2*N.L-1`,
+  clamp_output (0x40000000) saturates the final color, and simulate_roughness
+  (0x800, read as SC2's fake energy-conserving specular) dims specular by
+  `saturate(-0.000004444p^2 + 0.004333p + 0.0020834)`, p = power clamped to 1..512.
+- Layer Fresnel: `f = pow(max(1 - |N.E|, 1e-4), exponent)`, inverted before
+  `saturate(f * fresnel_max_offset + fresnel_min)` (ranges in c110..c115). The
+  term scales alpha as well as color. fresnel_do_not_mirror (0x20000) uses
+  `saturate(-N.E)` in place of the absolute value. The Fresnel transform flags
+  (0x4000/0x8000/0x10000) are still rejected: how the matrix is built is unknown.
+
+Not ported yet: the team-color intensity exponents (assumed 1), separate
+diffuse/emissive team colors, team-colored specular, the Fresnel transform, SC2's
+light setups, parallax, and volume and reflection materials. The surface GPU
+fixture writes its constants from c16 and covers 202 cases.
+
+## HDR bloom (Vulkan only)
+
+The world target is 8-bit, so the surface shader keeps the hue of light above 1 by
+scaling by its peak and whitens hot cores by `0.5*(peak-1)/(peak+3)`. Each world
+draw with an emissive layer (Opaque, Alpha or Add blends) is also recorded by
+GxSurface. At `RenderScript::OnWorldComposite`, client/GxBloom.cpp saves the
+world, clears it, and replays the records with c109.w set. The shader then
+outputs `max(rgb-1,0)*(1-fog)*alpha/4`, depth-tested against the finished world.
+That light is copied out at half size and the world restored. It is blurred at
+half and quarter size and added back (shaders/Bloom.frag, built by
+tools/generate_bloom_shader.py into client/BloomShaders.generated.inc). The cvar
+`m3Bloom` (default 1, 0 off, up to 4) sets the strength.
+
 ## Environment maps and masks
 
 The standard surface adapter now binds cube environments through a dedicated

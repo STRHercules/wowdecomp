@@ -1,0 +1,31 @@
+{
+  "archive": "R:\\Users\\Zach\\Documents\\GitHub\\wowdecomp\\state\\legacy-micro-20261211-153608\\Patch-ZzzzzzzzzzzzzzzLegacy.MPQ",
+  "archive_sha256": "96ca153233ea9af2ed23c252d4216b7ef126893bf8774d0700f4c8542e9984c1",
+  "before": {
+    "Interface\\AddOns\\DragonUI\\modules\\micromenu.lua": {
+      "archive": "G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzzzLegacy.MPQ",
+      "sha256": "f1c75bfa2809f40f92e028583c974ea0b7845a2115f2ec2fad88e20b878af1d6"
+    },
+    "Interface\\AddOns\\DragonUI\\modules\\esteria_microbuttons.lua": {
+      "archive": "G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzzzLegacy.MPQ",
+      "sha256": "91872c391b28814f6e44575e46cabd228c692bf77cece8def669ee6b54517e8c"
+    }
+  },
+  "entries": {
+    "Interface\\AddOns\\DragonUI\\modules\\micromenu.lua": "f1c75bfa2809f40f92e028583c974ea0b7845a2115f2ec2fad88e20b878af1d6",
+    "Interface\\AddOns\\DragonUI\\modules\\esteria_microbuttons.lua": "91872c391b28814f6e44575e46cabd228c692bf77cece8def669ee6b54517e8c",
+    "Interface\\AddOns\\DragonUI\\Textures\\Micromenu\\esteria-legacy.tga": "7e8e74d016051b5aa9c0489c4e6bfb37ad9d916d40b1b21b1f6bcd60e4267a74",
+    "Interface\\AddOns\\EsteriaLegacy\\EsteriaLegacy.toc": "cfa75bcf95d14e3a02ae28b3b4ac514dc16052cb140489f3948b8d14ed7f07eb",
+    "Interface\\AddOns\\EsteriaLegacy\\EsteriaLegacy.lua": "f41b56ef5181567943e4b5d392ab5a476326450819bd66c2bbef71c39496abaf",
+    "Interface\\AddOns\\EsteriaLegacy\\esteria_style.lua": "7fcd1039bf8bbecf83665cda3e7e5bfea5ee0515507b3745698bc911b9886156"
+  },
+  "scope": "Legacy window and its button on the DragonUI micro strip",
+  "validation": [
+    "Lua 5.1 compilation of the packaged Lua",
+    "MPQ entry readback"
+  ],
+  "live_acceptance": false,
+  "previous_overlay": "R:\\Users\\Zach\\Documents\\GitHub\\wowdecomp\\state\\legacy-micro-20261211-153608\\previous-Patch-ZzzzzzzzzzzzzzzLegacy.MPQ",
+  "installed_archive": "G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzzzLegacy.MPQ",
+  "rollback": "With the client closed, copy previous_overlay over G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzzzLegacy.MPQ."
+}

@@ -16,6 +16,9 @@ class GxSurface final {
     CGxShader* m_distortionVertex=nullptr;
     CGxShader* m_distortionPixel=nullptr;
     CGxTex* m_screen=nullptr;
+    void* m_sceneDepth=nullptr; // GxEffects::Texture: the world's depth for the SC2 distortion depth fix (Vulkan only)
+    uint32_t m_sceneDepthWidth=0,m_sceneDepthHeight=0;
+    bool m_sceneDepthReady=false;
     uint32_t m_screenWidth=0,m_screenHeight=0,m_screenTexWidth=0,m_screenTexHeight=0;
     uint64_t m_distortionDraws=0,m_distortionCopies=0;
     int32_t m_copyFrame=-1,m_copyLeft=0,m_copyTop=0,m_copyRight=0,m_copyBottom=0;

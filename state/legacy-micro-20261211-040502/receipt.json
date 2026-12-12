@@ -1,0 +1,30 @@
+{
+  "archive": "R:\\Users\\Zach\\Documents\\GitHub\\wowdecomp\\state\\legacy-micro-20261211-040502\\Patch-ZzzzzzzzzzzzzzzLegacy.MPQ",
+  "archive_sha256": "00e72608076f64437af258416c139fc97c016ed39003fb70c7b01b35ba5e7414",
+  "before": {
+    "Interface\\AddOns\\DragonUI\\modules\\micromenu.lua": {
+      "archive": "G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzzBattlemonMicro.MPQ",
+      "sha256": "e69d08da7b1cb03bf71bd31761167d3cac83c94ad36a2e99c181fc1338bb1c05"
+    },
+    "Interface\\AddOns\\DragonUI\\modules\\esteria_microbuttons.lua": {
+      "archive": "G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzzBattlemonMicro.MPQ",
+      "sha256": "066e126862228b87d3e1b8126c287d70f0c728310342ef61cb729541516cf5bd"
+    }
+  },
+  "entries": {
+    "Interface\\AddOns\\DragonUI\\modules\\micromenu.lua": "f1c75bfa2809f40f92e028583c974ea0b7845a2115f2ec2fad88e20b878af1d6",
+    "Interface\\AddOns\\DragonUI\\modules\\esteria_microbuttons.lua": "91872c391b28814f6e44575e46cabd228c692bf77cece8def669ee6b54517e8c",
+    "Interface\\AddOns\\DragonUI\\Textures\\Micromenu\\esteria-legacy.tga": "7e8e74d016051b5aa9c0489c4e6bfb37ad9d916d40b1b21b1f6bcd60e4267a74",
+    "Interface\\AddOns\\EsteriaLegacy\\EsteriaLegacy.toc": "89caaf842726de087ec04e87bd3afb9d93724f762c51a2fd46bfcb4d593d2d83",
+    "Interface\\AddOns\\EsteriaLegacy\\EsteriaLegacy.lua": "cba1ee10d07782e667ccfbd49263749a15baf1b52a0dfbe36338758534cf63d5",
+    "Interface\\AddOns\\EsteriaLegacy\\esteria_style.lua": "7fcd1039bf8bbecf83665cda3e7e5bfea5ee0515507b3745698bc911b9886156"
+  },
+  "scope": "Legacy window and its button on the DragonUI micro strip",
+  "validation": [
+    "Lua 5.1 compilation of the packaged Lua",
+    "MPQ entry readback"
+  ],
+  "live_acceptance": false,
+  "installed_archive": "G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzzzLegacy.MPQ",
+  "rollback": "With the client closed, delete G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzzzLegacy.MPQ."
+}

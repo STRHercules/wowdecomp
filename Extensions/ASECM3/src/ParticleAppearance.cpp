@@ -38,12 +38,16 @@ ParticleAppearance ParticleAppearance::Capture(const MaterialRecord& source,cons
     if(out.m_sizeMode>1||out.m_rotationMode>1||out.m_colorMode>1)throw Error("Particle Bezier/hold interpolation requires further decoding");
     out.m_sizeHold=Fraction(source,"size_hold",0);out.m_rotationHold=Fraction(source,"rotation_hold",0);out.m_colorHold=Fraction(source,"color_hold",0);out.m_alphaHold=Fraction(source,"alpha_hold",0);
     out.m_alpha=(UInt(source,"flags")&0x200000)!=0;
-    out.m_columns=std::max(1u,UInt(source,"uv_flipbook_cols"));out.m_rows=std::max(1u,UInt(source,"uv_flipbook_rows"));
-    if(out.m_columns>1024||out.m_rows>1024)throw Error("Particle atlas exceeds 1024 rows/columns");
+    const uint32_t columns=UInt(source,"uv_flipbook_cols"),rows=UInt(source,"uv_flipbook_rows");
+    if(columns>1024||rows>1024)throw Error("Particle atlas exceeds 1024 rows/columns");
+    out.m_columns=std::max(1u,columns);out.m_rows=std::max(1u,rows);
+    // SC2 authoring leaves stale indices (0..255) when there is no atlas, and phases may count down (8x8, 39 -> 0):
+    // no atlas means the whole texture; indices past the atlas clamp to its last cell; a reversed phase plays backward.
     const char* frames[]={"uv_flipbook_start_init_index","uv_flipbook_start_stop_index","uv_flipbook_end_init_index","uv_flipbook_end_stop_index"};
-    for(unsigned i=0;i<4;++i){out.m_frames[i]=UInt(source,frames[i]);if(out.m_frames[i]>=out.m_columns*out.m_rows)throw Error("Particle flipbook index exceeds its atlas");}
-    if(out.m_frames[1]<out.m_frames[0]||out.m_frames[3]<out.m_frames[2])throw Error("Particle flipbook range is reversed");
-    if(UInt(source,"flags")&0x10000){const uint32_t count=out.m_frames[1]-out.m_frames[0]+1;out.m_frames[0]+=std::min(count-1,uint32_t(double(Random(seed))*count));}
+    const uint32_t last=columns&&rows?columns*rows-1:0;
+    for(unsigned i=0;i<4;++i)out.m_frames[i]=std::min(last,UInt(source,frames[i]));
+    if(UInt(source,"flags")&0x10000){const uint32_t low=std::min(out.m_frames[0],out.m_frames[1]),count=std::max(out.m_frames[0],out.m_frames[1])-low+1;
+        const uint32_t pick=low+std::min(count-1,uint32_t(double(Random(seed))*count));out.m_frames[0]=out.m_frames[1]>=out.m_frames[0]?pick:std::max(pick,out.m_frames[1]);}
     out.m_uvMid=Fraction(source,"uv_flipbook_start_lifespan_factor",1);
     return out;
 }
@@ -54,7 +58,8 @@ ParticleVisual ParticleAppearance::At(double age)const{
     const bool first=age<m_uvMid;const double duration=first?m_uvMid:1-m_uvMid;
     const double t=duration>0?std::clamp((first?age:age-m_uvMid)/duration,0.0,1.0):1;
     const uint32_t start=m_frames[first?0:2],stop=m_frames[first?1:3];
-    const uint32_t frame=std::min(stop,start+uint32_t(std::floor(t*(stop-start+1))));
+    const uint32_t span=(stop>=start?stop-start:start-stop)+1,step=std::min(span-1,uint32_t(std::floor(t*span)));
+    const uint32_t frame=stop>=start?start+step:start-step;
     const uint32_t column=frame%m_columns,row=frame/m_columns;
     out.u0=float(column)/m_columns;out.v0=float(row)/m_rows;out.u1=float(column+1)/m_columns;out.v1=float(row+1)/m_rows;return out;
 }

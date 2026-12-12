@@ -1,10 +1,12 @@
 #include "GxSurface.h"
 #include "GxGeometryTransform.h"
+#include "GxBloom.h"
 #include "SceneEnvironment.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
 #include "Engine/Source/Gx/CGxDevice/CGxShader.h"
 #include "Engine/Source/Gx/CGxBuf.h"
 #include "Engine/Source/Gx/Gx.h"
+#include "Engine/Source/Gx/GxEffects.h"
 #include "Engine/Source/Tempest/C3Vector.h"
 #include "Engine/Source/Tempest/C4Vector.h"
 #include "Engine/Source/Tempest/C2Vector.h"
@@ -33,7 +35,7 @@ struct Prof{
 };
 #include "SurfaceShaders.generated.inc"
 #include "DistortionShader.generated.inc"
-constexpr unsigned PixelVectors=93,LayerCount=13;
+constexpr unsigned PixelVectors=100,LayerCount=13;
 // The module's pixel constants start at c16: rows c14/c15 are the Vulkan device's fog state, and c20 and up reach the
 // device through the extended block of the translated record.
 constexpr unsigned PixelBase=16,PixelShadowRows=PixelBase+PixelVectors;
@@ -133,6 +135,7 @@ GxSurface::~GxSurface(){
     if(m_distortionVertex)m_device->ShaderDestroy(m_distortionVertex);
     if(m_distortionPixel)m_device->ShaderDestroy(m_distortionPixel);
     if(m_screen)m_device->TexDestroy(m_screen);
+    if(m_sceneDepth)if(auto* effects=GxEffects::Get())effects->Destroy(static_cast<GxEffects::Texture*>(m_sceneDepth));
 }
 bool GxSurface::Draw(const SceneRegion& region,const Material& material,const MaterialPass& pass,
                      const MaterialEvaluator& values,const C3Vector& eye,const C3Vector& center,
@@ -164,6 +167,8 @@ bool GxSurface::Draw(const SceneRegion& region,const Material& material,const Ma
     constants[4]=float(Value(material.record,"blend_mode_emis1",0));constants[5]=float(Value(material.record,"blend_mode_emis2",0));
     constants[8]=0.15f;constants[9]=0.45f;constants[10]=0.95f;constants[11]=1; // explicit preview team tint
     constants[12]=(flags&1)?1.0f:0.0f;constants[13]=(flags&2)?1.0f:0.0f;
+    constants[93*4]=(flags&0x80000)?1.0f:0.0f;constants[93*4+1]=(flags&0x40000000)?1.0f:0.0f;constants[93*4+2]=(flags&0x800)?1.0f:0.0f;
+    for(unsigned i=0;i<12;++i)constants[94*4+i*2+1]=1; // default Fresnel range: bias 0, scale 1
     constants[14]=float(Value(material.record,"specularity",20));constants[15]=float(Value(material.record,"hdr_spec",1));constants[7]=float(Value(material.record,"spec_mode",0));
     CGxTex* native[LayerCount]={};GxDDS* owners[LayerCount]={};uint32_t wraps[LayerCount]={};
     bool cube=false;
@@ -202,11 +207,16 @@ bool GxSurface::Draw(const SceneRegion& region,const Material& material,const Ma
         if(slot==8&&(p[8]!=1||p[9]!=0||p[10]!=1)){m_error="Normal layer color operations are not implemented";return false;}
         const auto tiling=values.Sample(layer->record,"uv_tiling",1,{1,1,0,0}),offset=values.Sample(layer->record,"uv_offset",1,{}),angle=values.Sample(layer->record,"uv_angle",2,{});
         p[12]=tiling[0];p[13]=tiling[1];p[14]=offset[0];p[15]=offset[1];p[16]=std::cos(angle[2]);p[17]=std::sin(angle[2]);
+        // Fresnel (SC2 CalcFresnelTerm): type 1 standard, 2 inverted; do_not_mirror (0x20000) adds 2 for the saturate
+        // variant. The transform flags (0x4000/0x8000/0x10000) need a matrix whose construction is unknown.
+        p[18]=float(Value(layer->record,"fresnel_type",0));p[19]=float(Value(layer->record,"fresnel_exponent",4));
+        if(p[18]>2||(p[18]>0&&(p[19]<0||(layerFlags&0x1c000)))){m_error="Unsupported layer Fresnel controls";return false;}
+        if(p[18]>0&&(layerFlags&0x20000))p[18]+=2;
+        if(slot!=11){float* range=constants+94*4+(slot==12?11:slot)*2;range[0]=float(Value(layer->record,"fresnel_min",0));range[1]=float(Value(layer->record,"fresnel_max_offset",1));}
         if(slot==11){
             constants[69*4]=float(Value(material.record,"blend_mode_layer",0));constants[69*4+1]=float(Value(material.record,"hdr_envi_const",1));
             constants[69*4+2]=float(Value(layer->record,"fresnel_min",0));constants[69*4+3]=float(Value(layer->record,"fresnel_max_offset",1));
-            p[18]=float(Value(layer->record,"fresnel_type",0));p[19]=float(Value(layer->record,"fresnel_exponent",4));
-            if(constants[69*4]>3||constants[69*4+1]<0||p[18]>2||(p[18]>0&&(p[19]<0||(layerFlags&0x3c000)))||Value(material.record,"hdr_envi_diff",0)!=0||Value(material.record,"hdr_envi_spec",0)!=0){m_error="Unsupported environment blend/HDR/Fresnel controls";return false;}
+            if(constants[69*4]>3||constants[69*4+1]<0||Value(material.record,"hdr_envi_diff",0)!=0||Value(material.record,"hdr_envi_spec",0)!=0){m_error="Unsupported environment blend/HDR/Fresnel controls";return false;}
             if(cube&&(tiling[0]!=1||tiling[1]!=1||offset[0]!=0||offset[1]!=0||angle[0]!=0||angle[1]!=0||angle[2]!=0)){m_error="Cube environment UV transforms are not implemented";return false;}
         }
         if(!color){
@@ -224,7 +234,7 @@ bool GxSurface::Draw(const SceneRegion& region,const Material& material,const Ma
     if(constants[16+9*20]>.5f&&(constants[14]<0||constants[15]<0||constants[7]>1)){m_error="Invalid or unsupported specular controls";return false;}
     constants[6]=constants[16+2]==1?1.0f:0.0f;
     // Unknown layer modes stay on the diagnostic/initial surface path.
-    if(constants[4]>4||constants[5]>4){m_error="Unimplemented emissive layer blend mode";return false;}
+    if(constants[4]>5||constants[5]>5){m_error="Unimplemented emissive layer blend mode";return false;}
     prof.Mark();
     float savedVS[16],savedPS[PixelShadowRows*4];
     std::memcpy(savedVS,m_device->ShaderConstantsLock(GxSh_Vertex),sizeof(savedVS));
@@ -300,6 +310,15 @@ bool GxSurface::Draw(const SceneRegion& region,const Material& material,const Ma
         if(constants[1]>.5f&&constants[16+9*20]>.5f&&constants[15]>0)++m_specularDraws;
         if(constants[16+11*20]>.5f){++m_environmentDraws;if(cube)++m_cubeDraws;else if(constants[16+11*20+1]>.5f&&constants[16+11*20+3]==3)++m_sphereDraws;}
     }
+    // World draws with an emissive layer are replayed for the HDR bloom; darkening (Mod) blends add no light.
+    if(environment&&blend<=3&&(constants[16+2*20]>.5f||constants[16+3*20]>.5f)&&BloomWanted()){
+        BloomDraw record;record.vertex=m_vertex;record.pixel=cube?m_pixelCube:m_pixel;std::copy(native,native+LayerCount,record.textures);
+        record.vertices.assign(reinterpret_cast<const uint8_t*>(staged.data()),reinterpret_cast<const uint8_t*>(staged.data()+vertexCount));
+        record.indices.assign(drawIndices,drawIndices+drawIndexCount);record.vertexCount=vertexCount;
+        record.culling=uint32_t(flags&8?0:(geometry&&geometry->CullMirrored()?2:1));
+        std::memcpy(record.vertexConstants,&matrix,sizeof record.vertexConstants);record.pixelConstants.assign(constants,constants+PixelVectors*4);
+        BloomRecord(std::move(record));
+    }
     prof.Mark();
     m_error.clear();return true;
 }
@@ -337,22 +356,26 @@ bool GxSurface::DrawDistortion(const SceneRegion& region,const Material& materia
     if(region.indices.empty())return true;
     if(!EnsureScreen())return false;
     const float strengthFactor=float(values.Scalar(material.record,"strength_factor",5));
-    constexpr float displacementScale=0.02f; // screen fraction per unit of strength*normal; tuned by eye, SC2's units are not known
+    // SC2 scales its view-space offset by engine globals (vStrength2D, vViewportScale) we do not have: treat it as a world
+    // shift of the view-space normal, in yards per unit of strength. Tuned by eye.
+    constexpr float worldShift=0.15f;
     // Project the mesh to find the pixels it covers, plus what the bending can pull in. A mesh off screen draws nothing.
     int32_t left=0,top=0,right=0,bottom=0;
     {
         const auto& view=m_device->m_xforms[GxXform_View];const C44Matrix viewProjection=view.m_mtx[view.m_level]*m_device->m_projNative;
-        float lowX=1e30f,lowY=1e30f,highX=-1e30f,highY=-1e30f;bool behind=false;
+        float lowX=1e30f,lowY=1e30f,highX=-1e30f,highY=-1e30f,nearest=1e30f;bool behind=false;
         for(const auto index:region.indices){
             const auto& source=region.vertices[index];
             C3Vector p=geometry?geometry->Position(C3Vector(source.position.x,source.position.y,source.position.z)):(C3Vector(source.position.x,source.position.y,source.position.z)-center)*scale-eye;
             C4Vector clip;clip.x=p.x;clip.y=p.y;clip.z=p.z;clip.w=1;clip=clip*viewProjection;
             if(!(clip.w>1e-6f)){behind=true;break;}
+            nearest=std::min(nearest,clip.w);
             const float x=(clip.x/clip.w*.5f+.5f)*float(m_screenWidth),y=(.5f-clip.y/clip.w*.5f)*float(m_screenHeight);
             lowX=std::min(lowX,x);highX=std::max(highX,x);lowY=std::min(lowY,y);highY=std::max(highY,y);
         }
         if(behind){lowX=0;lowY=0;highX=float(m_screenWidth);highY=float(m_screenHeight);} // crossing the camera plane: be safe
-        const float reach=std::fabs(strengthFactor)*displacementScale*float(std::max(m_screenWidth,m_screenHeight))+4.0f;
+        const float projScale=std::max(std::fabs(m_device->m_projNative.a0),std::fabs(m_device->m_projNative.b1));
+        const float reach=std::min(1.0f,std::fabs(strengthFactor)*worldShift*projScale*.5f/std::max(nearest,.05f))*float(std::max(m_screenWidth,m_screenHeight))+4.0f;
         left=int32_t(std::max(0.0f,std::floor(lowX-reach)));top=int32_t(std::max(0.0f,std::floor(lowY-reach)));
         right=int32_t(std::min(float(m_screenWidth),std::ceil(highX+reach)));bottom=int32_t(std::min(float(m_screenHeight),std::ceil(highY+reach)));
         if(right<=left||bottom<=top)return true; // nothing of it is on screen
@@ -364,12 +387,24 @@ bool GxSurface::DrawDistortion(const SceneRegion& region,const Material& materia
         const C2iVector origin{left,top},extent{right-left,bottom-top};
         if(!GxTexCopy(m_screen,origin,origin,extent,0,0)){m_error="Cannot copy the scene behind a distortion";return false;}
         m_copyLeft=left;m_copyTop=top;m_copyRight=right;m_copyBottom=bottom;++m_distortionCopies;
+        m_sceneDepthReady=false;
+        if(auto* effects=GxEffects::Get()){ // depth copied with the colour it belongs to
+            uint32_t width=0,height=0;
+            if(effects->TargetSize(width,height)&&width&&height){
+                if(!m_sceneDepth||width!=m_sceneDepthWidth||height!=m_sceneDepthHeight){
+                    effects->Destroy(static_cast<GxEffects::Texture*>(m_sceneDepth));
+                    m_sceneDepth=effects->CreateTexture(width,height,GxEffects::Format::Depth,true);m_sceneDepthWidth=width;m_sceneDepthHeight=height;
+                }
+                m_sceneDepthReady=m_sceneDepth&&effects->CopyDepth(static_cast<GxEffects::Texture*>(m_sceneDepth));
+            }
+        }
     }
-    float constants[9*4]={};
+    float constants[14*4]={};
     constants[0]=pass.opacity*(environment?environment->opacity:1);
     constants[1]=strengthFactor;
     constants[2]=1.0f/m_screenTexWidth;constants[3]=1.0f/m_screenTexHeight;
-    constants[4]=displacementScale;
+    constants[4]=worldShift;constants[36]=m_device->m_projNative.a0;constants[37]=m_device->m_projNative.b1;
+    const bool depthFix=m_sceneDepthReady&&m_sceneDepthWidth==m_screenWidth&&m_sceneDepthHeight==m_screenHeight;constants[38]=depthFix?1.0f:0.0f;
     constants[5]=normalTexture->Image().format==DDSFormat::BC3?1.0f:0.0f;
     constants[24]=float(m_screenWidth);constants[25]=float(m_screenHeight);
     const auto fill=[&](const MaterialLayer& layer,float* out,float* rotation,float& source){
@@ -402,8 +437,9 @@ bool GxSurface::DrawDistortion(const SceneRegion& region,const Material& materia
             ++checks;if(!good)++failures;
         }} restore{m_device,savedVS,savedPS,states,savedStates,m_stateRestores,m_stateFailures};
     const auto& view=m_device->m_xforms[GxXform_View];const auto matrix=view.m_mtx[view.m_level]*m_device->m_projNative;
+    std::memcpy(constants+40,&view.m_mtx[view.m_level],16*sizeof(float));
     m_device->ShaderConstantsSet(GxSh_Vertex,0,reinterpret_cast<const float*>(&matrix),4);
-    m_device->ShaderConstantsSet(GxSh_Pixel,PixelBase,constants,9);
+    m_device->ShaderConstantsSet(GxSh_Pixel,PixelBase,constants,14);
     m_device->RsSet(GxRs_VertexShader,m_distortionVertex);m_device->RsSet(GxRs_PixelShader,m_distortionPixel);
     for(unsigned i=0;i<LayerCount;++i)m_device->RsSet(static_cast<EGxRenderState>(GxRs_Texture0+i),i==0?m_screen:i==1?normalNative:i==2?strengthNative:nullptr);
     const uint32_t flags=uint32_t(Value(material.record,"flags",0));
@@ -419,6 +455,7 @@ bool GxSurface::DrawDistortion(const SceneRegion& region,const Material& materia
         for(unsigned u=0;u<4;++u)v.uv[u]=u*2+1<source.uv.size()?C2Vector(source.uv[u*2],source.uv[u*2+1]):C2Vector(0,0);}
     std::memcpy(m_device->BufLock(vb),staged.data(),size_t(vertexCount)*sizeof(Vertex));
     GxBufUnlock(vb,0);m_verticesPacked+=vertexCount;
+    if(depthFix)GxEffects::SetDrawTexture(3,static_cast<GxEffects::Texture*>(m_sceneDepth));
     for(size_t start=0;start<region.indices.size();start+=60000){
         const uint32_t count=uint32_t(std::min(size_t(60000),region.indices.size()-start));
         auto* ib=m_device->BufStream(GxPoolTarget_Index,sizeof(uint16_t),count);
@@ -426,6 +463,7 @@ bool GxSurface::DrawDistortion(const SceneRegion& region,const Material& materia
         GxBufUnlock(ib,0);m_device->PrimVertexFormat(vb,attribs,9);m_device->PrimVertexMask((1<<GxVA_Position)|(1<<GxVA_Normal)|(1<<GxVA_Color0)|(1<<GxVA_TexCoord0)|(1<<GxVA_TexCoord1)|(1<<GxVA_TexCoord2)|(1<<GxVA_TexCoord3)|(1<<GxVA_TexCoord4)|(1<<GxVA_TexCoord5));m_device->PrimIndexPtr(ib);
         CGxBatch draw;draw.m_primType=GxPrim_Triangles;draw.m_start=0;draw.m_count=count;draw.m_minIndex=0;draw.m_maxIndex=vertexCount-1;m_device->Draw(&draw,1);++m_draws;++m_distortionDraws;m_indicesSubmitted+=count;
     }
+    if(depthFix)GxEffects::SetDrawTexture(3,nullptr);
     m_error.clear();return true;
 }
 }
