@@ -1581,6 +1581,12 @@ int32_t CMapObjGroup::GetLiquidType(uint32_t groupLiquid) {
         }
     }
 
+    // Retail WMOs name LiquidType rows this client lacks; every lookup of the type dereferences the row.
+    // shortcut: unknown types draw as WMO water; map via Retail LiquidType.db2 SoundBank if lava or slime shows as water.
+    if (groupLiquid && !g_liquidTypeDB.GetRecord(groupLiquid)) {
+        return (this->m_flags & 0x80000) ? 14 : 13;
+    }
+
     return groupLiquid;
 }
 

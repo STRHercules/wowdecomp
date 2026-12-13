@@ -2,6 +2,7 @@
 // the result is laid out the way CMap::LoadWdt and CMapArea/CMapChunk::ProcessIffChunks read it
 // (WoW/Source/WorldClient/Map.cpp, MapArea.cpp, MapChunk.cpp). Inputs are originals saved with RetailAssetProbe --extract.
 #include "Engine/Source/Retail/RetailTerrain.h"
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -154,6 +155,40 @@ void CheckLeftEdgeFaded(const std::vector<uint8_t>& a, const std::string& name) 
         Check(clean || layers < 2, name + ": left edge of row " + std::to_string(y) + " fades to the base");
     }
 }
+
+float F32(const std::vector<uint8_t>& b, size_t at) { float v = 0; if (at + 4 <= b.size()) std::memcpy(&v, &b[at], 4); return v; }
+
+// ShiftAdt by (3, -2) tiles as place 5: every MCNK, doodad and WMO moves by exactly that, IDs carry the place.
+void CheckShift(const std::vector<uint8_t>& a, const std::string& name) {
+    const float tile = 1600.0f / 3.0f;
+    std::vector<uint8_t> b = a;
+    std::string error;
+    Check(Retail::ShiftAdt(b, 3, -2, 5, error), name + ": shift: " + error);
+    Check(b.size() == a.size(), name + ": shift keeps the size");
+    size_t mcnk = 0, doodads = 0, objects = 0;
+    bool moved = true;
+    for (size_t o = 0; o + 8 <= a.size(); o += 8 + U32(a, o + 4)) {
+        const uint32_t tag = U32(a, o), size = U32(a, o + 4);
+        const size_t d = o + 8;
+        if (tag == Tag("MCNK")) {
+            ++mcnk;
+            moved = moved && std::abs(F32(b, d + 0x68) - F32(a, d + 0x68) - 2 * tile) < 0.01f
+                && std::abs(F32(b, d + 0x6C) - F32(a, d + 0x6C) + 3 * tile) < 0.01f;
+        }
+        for (uint32_t k = 0; tag == Tag("MDDF") && k + 36 <= size; k += 36, ++doodads)
+            moved = moved && U32(b, d + k + 4) == (5u << 27 | U32(a, d + k + 4))
+                && std::abs(F32(b, d + k + 8) - F32(a, d + k + 8) - 3 * tile) < 0.01f
+                && F32(b, d + k + 12) == F32(a, d + k + 12)
+                && std::abs(F32(b, d + k + 16) - F32(a, d + k + 16) + 2 * tile) < 0.01f;
+        for (uint32_t k = 0; tag == Tag("MODF") && k + 64 <= size; k += 64, ++objects)
+            for (size_t v : {8u, 32u, 44u})
+                moved = moved && std::abs(F32(b, d + k + v) - F32(a, d + k + v) - 3 * tile) < 0.01f
+                    && std::abs(F32(b, d + k + v + 8) - F32(a, d + k + v + 8) + 2 * tile) < 0.01f;
+    }
+    Check(mcnk == 256 && moved, name + ": shift moves chunks, doodads (" + std::to_string(doodads) + ") and WMOs ("
+        + std::to_string(objects) + ") by whole tiles");
+    Check(!Retail::ShiftAdt(b, 0, 0, 32, error), name + ": place index 32 is refused");
+}
 }
 
 int main(int argc, char** argv) {
@@ -173,6 +208,7 @@ int main(int argc, char** argv) {
         const bool ok = Retail::PrepareAdt(root, Load(argv[i + 1]), Load(argv[i + 2]), out, error);
         Check(ok, std::string(argv[i]) + ": " + error);
         if (ok) CheckAdt(out, argv[i]);
+        if (ok) CheckShift(out, argv[i]);
         // A neighbour tile holding only each border chunk's base texture: the left column must lose every other layer.
         Retail::TileTextures own, left;
         Check(Retail::ReadTileTextures(Load(argv[i + 2]), own), std::string(argv[i]) + ": kept textures read");

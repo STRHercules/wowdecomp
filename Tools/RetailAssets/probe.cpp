@@ -5,6 +5,8 @@
 #include <cstring>
 #include <cstdlib>
 #include <fstream>
+#include <cctype>
+#include <filesystem>
 #include <string>
 #include <vector>
 #include <map>
@@ -32,6 +34,34 @@ int main(int argc, char** argv) {
             error.clear();
             if (source.Read(name.c_str(), bytes, error)) std::printf("ok %s\n", name.c_str());
             else { std::printf("fail %s: %s\n", name.c_str(), error.c_str()); ++failed; }
+            std::fflush(stdout);
+        }
+        return failed ? 1 : 0;
+    }
+    // --prepared-batch <list> <dir>: like --batch, but writes what the client gets (Read) to <dir>/<name> with the
+    // name's folders kept (lower case, '/'); one source for the whole list, so a WMO root read earlier in the list
+    // resolves its groups. Feeds the server's extractors (EsteriaWoW mod-seamless-ocean/tools/place_server.py).
+    if (argc == 5 && std::string(argv[2]) == "--prepared-batch") {
+        Retail::SourceScope scope(Retail::SourceKind::Retail);
+        Retail::CascSource source(Retail::SourceKind::Retail);
+        std::string error;
+        if (!source.Configure(argv[1], error)) { std::fprintf(stderr, "configure: %s\n", error.c_str()); return 1; }
+        std::ifstream list(argv[3]);
+        int failed = 0;
+        for (std::string name; std::getline(list, name);) {
+            if (!name.empty() && name.back() == '\r') name.pop_back();
+            if (name.empty()) continue;
+            std::string rel = name;
+            for (auto& c : rel) c = c == '\\' ? '/' : char(std::tolower(static_cast<unsigned char>(c)));
+            const std::filesystem::path path = std::filesystem::path(argv[4]) / rel;
+            std::vector<uint8_t> bytes;
+            error.clear();
+            if (source.Read(name.c_str(), bytes, error)) {
+                std::filesystem::create_directories(path.parent_path());
+                std::ofstream output(path, std::ios::binary);
+                if (output.write(reinterpret_cast<const char*>(bytes.data()), bytes.size())) std::printf("ok %s\n", name.c_str());
+                else { std::printf("fail %s: cannot write\n", name.c_str()); ++failed; }
+            } else { std::printf("fail %s: %s\n", name.c_str(), error.c_str()); ++failed; }
             std::fflush(stdout);
         }
         return failed ? 1 : 0;
@@ -68,17 +98,18 @@ int main(int argc, char** argv) {
         --argc;
     }
     if (argc != 3 && argc != 4 && argc != 5) {
-        std::fprintf(stderr, "Usage: RetailAssetProbe <RetailCasc.ini> <retail/ID.m2|alias> [--inspect|--extract new-file|--extract-table new-file|--helmet-donor legacy.m2|--animation ID[:variation]]\n");
+        std::fprintf(stderr, "Usage: RetailAssetProbe <RetailCasc.ini> <retail/ID.m2|alias> [--inspect|--extract new-file|--prepared new-file|--extract-table new-file|--helmet-donor legacy.m2|--animation ID[:variation]]\n");
         return 2;
     }
     const bool tableExtract = argc == 5 && std::string(argv[3]) == "--extract-table";
-    const bool extract = tableExtract || (argc == 5 && std::string(argv[3]) == "--extract");
+    const bool prepared = argc == 5 && std::string(argv[3]) == "--prepared"; // what the client gets, after Read
+    const bool extract = tableExtract || prepared || (argc == 5 && std::string(argv[3]) == "--extract");
     const bool helmet = argc == 5 && std::string(argv[3]) == "--helmet-donor";
     const bool emotes = argc == 4 && std::string(argv[3]) == "--emotes";
     const bool animation = emotes || (argc == 5 && std::string(argv[3]) == "--animation");
     const bool skinParent = argc == 5 && std::string(argv[3]) == "--skin-parent";
-    const bool inspect = extract || (argc == 4 && std::string(argv[3]) == "--inspect");
-    if (argc > 3 && !inspect && !helmet && !animation && !skinParent) return 2;
+    const bool inspect = (extract && !prepared) || (argc == 4 && std::string(argv[3]) == "--inspect");
+    if (argc > 3 && !inspect && !prepared && !helmet && !animation && !skinParent) return 2;
     const auto kind = !std::strncmp(argv[2], "forever/", 8) ? Retail::SourceKind::Forever : Retail::SourceKind::Retail;
     Retail::SourceScope scope(kind);
     Retail::CascSource source(kind);

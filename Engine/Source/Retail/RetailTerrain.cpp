@@ -607,4 +607,48 @@ bool PrepareAdt(const std::vector<uint8_t>& rootBytes, const std::vector<uint8_t
     return true;
 }
 
+
+bool ShiftAdt(std::vector<uint8_t>& adt, int dx, int dy, uint32_t place, std::string& error) {
+    constexpr float kTile = 1600.0f / 3.0f;
+    if (place == 0 || place > 31) return Fail(error, "Retail place index must be 1-31");
+    const float sx = float(dx) * kTile, sy = float(dy) * kTile;
+    const auto uid = [&](uint8_t* p) {
+        const uint32_t id = Get<uint32_t>(p);
+        if (id >> 27) return false;
+        Put(p, place << 27 | id);
+        return true;
+    };
+    const auto move = [&](uint8_t* p) { // placement space: x along columns, z along rows
+        Put(p, Get<float>(p) + sx);
+        Put(p + 8, Get<float>(p + 8) + sy);
+    };
+    size_t mcnks = 0;
+    for (size_t o = 0; o + 8 <= adt.size();) {
+        uint8_t* p = adt.data() + o;
+        const uint32_t tag = Get<uint32_t>(p), size = Get<uint32_t>(p + 4);
+        if (size > adt.size() - o - 8) return Fail(error, "Prepared ADT chunk runs past the end");
+        uint8_t* d = p + 8;
+        if (tag == Tag("MCNK")) {
+            if (size < kMcnkHeader) return Fail(error, "Prepared ADT MCNK too small");
+            Put(d + 0x68, Get<float>(d + 0x68) - sy); // world X follows rows, world Y columns, both decreasing
+            Put(d + 0x6C, Get<float>(d + 0x6C) - sx);
+            ++mcnks;
+        } else if (tag == Tag("MDDF")) {
+            for (uint32_t i = 0; i + kDoodad <= size; i += kDoodad) {
+                if (!uid(d + i + 4)) return Fail(error, "Retail doodad unique ID past 27 bits");
+                move(d + i + 8);
+            }
+        } else if (tag == Tag("MODF")) {
+            for (uint32_t i = 0; i + kMapObj <= size; i += kMapObj) {
+                if (!uid(d + i + 4)) return Fail(error, "Retail WMO unique ID past 27 bits");
+                move(d + i + 8);  // position
+                move(d + i + 32); // bounds low
+                move(d + i + 44); // bounds high
+            }
+        }
+        o += 8 + size_t(size);
+    }
+    return mcnks == kMcnk ? true : Fail(error, "Prepared ADT does not have 256 MCNKs");
+}
+
 }

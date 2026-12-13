@@ -159,6 +159,48 @@ struct CascSource::Impl {
     std::map<std::string, Reference> dependencies;
     std::map<std::string, std::array<uint32_t, 2>> terrainTiles; // <map>_<x>_<y>.adt -> obj0, tex0 (root is the dependency)
     std::map<uint32_t, TileTextures> terrainEdges; // by _tex0 FileDataID
+    // Not in the original: Retail maps placed inside one of our maps (the seamless seas' landmasses), from the `places`
+    // registry. A place's tiles are registered under the host map's tile names, shifted, the first time anything in
+    // the host's folder is asked for; reading one moves the prepared tile by the same shift (ShiftAdt).
+    struct Place {
+        std::string prefix;          // world/maps/<host>/<host>_
+        uint32_t wdt = 0, index = 0; // Retail WDT FileDataID; 1-31, the top five bits of the place's object unique IDs
+        int dx = 0, dy = 0;          // Retail tile + (dx, dy) = host tile
+        uint32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0; // Retail tiles taken, inclusive
+        bool expanded = false;
+    };
+    std::vector<Place> places;
+    std::map<std::string, std::array<int, 3>> tileShift; // host tile name -> dx, dy, place index
+
+    void ExpandPlaces(const std::string& key) {
+        std::map<uint32_t, std::vector<WdtTile>> wdts; // a place may be many rows (strips) of one Retail map
+        for (auto& place : places) {
+            const auto folder = place.prefix.substr(0, place.prefix.find_last_of('/') + 1);
+            if (place.expanded || key.compare(0, folder.size(), folder) != 0) continue;
+            place.expanded = true; // once, even on failure: a broken place must not refetch on every file open
+            auto cached = wdts.find(place.wdt);
+            if (cached == wdts.end()) {
+                std::vector<uint8_t> raw, prepared;
+                std::vector<WdtTile> read;
+                std::string error;
+                if (!Fetch(Reference{place.wdt}, "", raw, error) || !PrepareWdt(raw, prepared, read, error)) {
+                    std::ofstream("Logs/RetailAssets.log", std::ios::app) << "place " << place.wdt << " in "
+                        << place.prefix << ": " << error << "\n";
+                    read.clear();
+                }
+                cached = wdts.emplace(place.wdt, std::move(read)).first;
+            }
+            for (const auto& t : cached->second) {
+                const int hx = int(t.x) + place.dx, hy = int(t.y) + place.dy;
+                if (t.x < place.x0 || t.x > place.x1 || t.y < place.y0 || t.y > place.y1 || hx < 0 || hx > 63 || hy < 0 || hy > 63)
+                    continue;
+                const auto name = place.prefix + std::to_string(hx) + "_" + std::to_string(hy) + ".adt";
+                dependencies[name] = Reference{t.root};
+                terrainTiles[name] = {t.obj0, t.tex0};
+                tileShift[name] = {place.dx, place.dy, int(place.index)};
+            }
+        }
+    }
     std::map<std::string, std::pair<std::shared_ptr<Model>, size_t>> models;
     std::map<std::string, uint32_t> cachedSizes;
     std::set<uint32_t> characterModels;
@@ -193,6 +235,7 @@ struct CascSource::Impl {
 
     bool Resolve(const std::string& name, Reference& ref, std::string& internal, std::string& error) {
         if (!SafeName(name)) return Failure(error, "Invalid Retail virtual path");
+        if (!places.empty() && name.compare(0, 11, "world/maps/") == 0) ExpandPlaces(name);
         const auto sourcePath = sourcePaths.find(name);
         if (sourcePath != sourcePaths.end()) { internal = sourcePath->second; return true; }
         const auto dep = dependencies.find(name);
@@ -356,7 +399,7 @@ bool CascSource::Configure(const char* configPath, std::string& error) {
     }
     for (const auto& value : values) {
         if (value.first != "mode" && value.first != "path" && value.first != "product" && value.first != "region" &&
-            value.first != "build" && value.first != "locale" && value.first != "aliases" && value.first != "listfile" && value.first != "keys" && value.first != "equipment" && value.first != "tables" && value.first != "cache" && value.first != "cdn" && value.first != "version" && value.first != "paths")
+            value.first != "build" && value.first != "locale" && value.first != "aliases" && value.first != "listfile" && value.first != "keys" && value.first != "equipment" && value.first != "tables" && value.first != "cache" && value.first != "cdn" && value.first != "version" && value.first != "paths" && value.first != "places")
             return Failure(error, "Unknown Retail CASC config key");
     }
     if (values["mode"] != "online" && values["mode"] != "local" && values["mode"] != "files") return Failure(error, "mode must be online, local or files");
@@ -465,6 +508,40 @@ bool CascSource::Configure(const char* configPath, std::string& error) {
     }
     std::map<uint32_t, HandItemAppearance> handItems;
     std::map<std::string, std::string> sourcePaths;
+    std::vector<Impl::Place> places;
+    if (!values["places"].empty()) {
+        std::ifstream csv(absolute(values["places"]));
+        if (!csv) return Failure(error, "Cannot read Retail places");
+        while (std::getline(csv, line)) {
+            line = Trim(line);
+            if (line.empty() || line[0] == '#') continue;
+            // host directory;Retail WDT FileDataID;dx;dy;place index;x0;y0;x1;y1
+            std::vector<std::string> f;
+            for (size_t at = 0;;) {
+                const auto next = line.find(';', at);
+                f.push_back(Trim(line.substr(at, next == std::string::npos ? next : next - at)));
+                if (next == std::string::npos) break;
+                at = next + 1;
+            }
+            Impl::Place place;
+            uint32_t dx = 0, dy = 0;
+            const auto whole = [](const std::string& text, uint32_t& out) { // Number refuses 0: shifts and tiles may be 0
+                return text == "0" ? (out = 0, true) : Number(text, out);
+            };
+            const auto shift = [&](const std::string& text, uint32_t& out) {
+                return !text.empty() && (text[0] == '-' ? Number(text.substr(1), out) && (out = uint32_t(-int(out)), true) : whole(text, out));
+            };
+            if (f.size() != 9 || f[0].empty() || f[0].find_first_of("/\\.") != std::string::npos || !Number(f[1], place.wdt)
+                || !shift(f[2], dx) || !shift(f[3], dy) || !Number(f[4], place.index) || place.index == 0 || place.index > 31
+                || !whole(f[5], place.x0) || !whole(f[6], place.y0) || !whole(f[7], place.x1) || !whole(f[8], place.y1))
+                return Failure(error, "Retail places rows must be host;wdtFileDataID;dx;dy;index(1-31);x0;y0;x1;y1");
+            place.dx = int(dx);
+            place.dy = int(dy);
+            const auto dir = Normalize(f[0]);
+            place.prefix = "world/maps/" + dir + "/" + dir + "_";
+            places.push_back(place);
+        }
+    }
     if (!values["paths"].empty()) {
         if (s.kind != SourceKind::HotS) return Failure(error, "Named source paths require the HotS provider");
         std::ifstream mappings(absolute(values["paths"]));
@@ -501,6 +578,7 @@ bool CascSource::Configure(const char* configPath, std::string& error) {
     s.names = std::move(names);
     s.sourcePaths = std::move(sourcePaths);
     s.handItems = std::move(handItems);
+    s.places = std::move(places);
     if (!packedAssetReader.load() && !s.packed.Open(base, path, error)) return false;
     s.configured = true;
     return true;
@@ -543,6 +621,7 @@ bool CascSource::Handles(const char* name) {
     if (!name) return false;
     std::lock_guard<std::mutex> lock(m_impl->mutex);
     const auto key = Normalize(name);
+    if (!m_impl->places.empty() && key.compare(0, 11, "world/maps/") == 0) m_impl->ExpandPlaces(key);
     return key.compare(0, m_impl->Prefix().size(), m_impl->Prefix()) == 0 || m_impl->names.count(key) || m_impl->dependencies.count(key);
 }
 
@@ -793,8 +872,14 @@ bool CascSource::Read(const char* name, std::vector<uint8_t>& bytes, std::string
         const auto tile = s.terrainTiles.find(key);
         std::vector<uint8_t> obj0, tex0, prepared;
         success = tile != s.terrainTiles.end() ? true : Failure(error, "Open the Retail WDT before its tiles");
-        success = success && s.Fetch(Reference{tile->second[0]}, "", obj0, error)
-            && s.Fetch(Reference{tile->second[1]}, "", tex0, error);
+        if (success && !s.Fetch(Reference{tile->second[0]}, "", obj0, error)) {
+            // A tile's placements that won't fetch (Exile's Reach has two the pinned CDN build refuses) cost its
+            // trees and buildings, not the ground: an empty obj0 leaves the terrain and textures standing.
+            std::ofstream("Logs/RetailAssets.log", std::ios::app) << key << ": no placements (" << error << ")\n";
+            obj0 = {'R', 'E', 'V', 'M', 4, 0, 0, 0, 18, 0, 0, 0}; // MVER 18 and nothing else
+            error.clear();
+        }
+        success = success && s.Fetch(Reference{tile->second[1]}, "", tex0, error);
         if (success) {
             // <base>_<x>_<y>.adt: the four tiles around this one, so ground textures carry over the shared edges.
             const TileTextures* adjoining[4] = {};
@@ -817,6 +902,9 @@ bool CascSource::Read(const char* name, std::vector<uint8_t>& bytes, std::string
                 }
             }
             success = PrepareAdt(bytes, obj0, tex0, prepared, error, adjoining);
+            const auto shift = s.tileShift.find(key);
+            if (success && shift != s.tileShift.end())
+                success = ShiftAdt(prepared, shift->second[0], shift->second[1], uint32_t(shift->second[2]), error);
         }
         if (success) bytes = std::move(prepared);
     } else {

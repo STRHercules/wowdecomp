@@ -38,4 +38,9 @@ bool PrepareWdt(const std::vector<uint8_t>& in, std::vector<uint8_t>& out, std::
 bool PrepareAdt(const std::vector<uint8_t>& root, const std::vector<uint8_t>& obj0, const std::vector<uint8_t>& tex0,
     std::vector<uint8_t>& out, std::string& error, const TileTextures* const* adjoining = nullptr);
 
+// Moves a PrepareAdt result by whole tiles (columns dx, rows dy), as when a Retail map is placed inside another map
+// (the seamless seas' places): MCNK positions, doodad and WMO positions and WMO bounds. Unique IDs get `place` in their
+// top five bits, so objects of different places never share one; a retail ID past 27 bits fails.
+bool ShiftAdt(std::vector<uint8_t>& adt, int dx, int dy, uint32_t place, std::string& error);
+
 }
