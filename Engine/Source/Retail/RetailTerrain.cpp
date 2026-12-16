@@ -379,6 +379,7 @@ bool PrepareWdt(const std::vector<uint8_t>& in, std::vector<uint8_t>& out, std::
         if (!(Get<uint32_t>(main->data + i * 8) & 1)) continue;
         const uint8_t* e = maid->data + i * 32; // root, obj0, obj1, tex0, lod, map texture, normals, minimap
         WdtTile t{uint32_t(i % 64), uint32_t(i / 64), Get<uint32_t>(e), Get<uint32_t>(e + 4), Get<uint32_t>(e + 12)};
+        t.mapTexture = Get<uint32_t>(e + 20);
         t.minimap = Get<uint32_t>(e + 28);
         if (t.root) tiles.push_back(t);
     }
@@ -413,7 +414,8 @@ bool ReadTileTextures(const std::vector<uint8_t>& texBytes, TileTextures& out) {
 }
 
 bool PrepareAdt(const std::vector<uint8_t>& rootBytes, const std::vector<uint8_t>& objBytes,
-    const std::vector<uint8_t>& texBytes, std::vector<uint8_t>& out, std::string& error, const TileTextures* const* adjoining) {
+    const std::vector<uint8_t>& texBytes, std::vector<uint8_t>& out, std::string& error, const TileTextures* const* adjoining,
+    uint32_t areaBase) {
     out.clear();
     Chunks root, obj, tex;
     if (!root.Parse(rootBytes.data(), rootBytes.size()) || !obj.Parse(objBytes.data(), objBytes.size())
@@ -550,7 +552,8 @@ bool PrepareAdt(const std::vector<uint8_t>& rootBytes, const std::vector<uint8_t
         Put(&header[0x28], sizeOf[6]); // CMapChunk::ProcessIffChunks trusts this over MCAL's own size
         Put(&header[0x2C], offsetOf[5]);
         Put(&header[0x30], sizeOf[5]);
-        const uint32_t area = Get<uint32_t>(&header[0x34]);
+        const uint32_t retailArea = Get<uint32_t>(&header[0x34]);
+        const uint32_t area = retailArea ? retailArea + areaBase : 0u;
         const AreaKnown known = s_areaKnown;
         Put(&header[0x34], known && area && known(area) ? area : 0u); // an area 3.3.5's AreaTable lacks means nothing
         Put(&header[0x38], objectRefs);
@@ -649,6 +652,268 @@ bool ShiftAdt(std::vector<uint8_t>& adt, int dx, int dy, uint32_t place, std::st
         o += 8 + size_t(size);
     }
     return mcnks == kMcnk ? true : Fail(error, "Prepared ADT does not have 256 MCNKs");
+}
+
+bool AddDoodads(std::vector<uint8_t>& obj0, const std::vector<ExtraDoodad>& extra, uint32_t tx, uint32_t ty, std::string& error) {
+    constexpr float kTile = 1600.0f / 3.0f, kChunk = kTile / 16;
+    if (extra.empty()) return true;
+    Chunks in;
+    if (!in.Parse(obj0.data(), obj0.size())) return Fail(error, "Retail _obj0 has a truncated chunk");
+    auto mmdx = in.Bytes(Tag("MMDX")), mmid = in.Bytes(Tag("MMID")), mddf = in.Bytes(Tag("MDDF"));
+    if (mddf.size() % kDoodad || mmid.size() % 4) return Fail(error, "Retail _obj0 placement tables are not whole entries");
+    std::vector<std::vector<uint32_t>> refs(kMcnk);
+    for (const auto& e : extra) {
+        if (e.uid >> 27 || e.model.empty() || !(e.scale > 0 && e.scale < 64)) return Fail(error, "Bad extra doodad");
+        const uint32_t name = uint32_t(mmid.size() / 4), index = uint32_t(mddf.size() / kDoodad);
+        mmid.resize(mmid.size() + 4);
+        Put(&mmid[mmid.size() - 4], uint32_t(mmdx.size()));
+        mmdx.insert(mmdx.end(), e.model.begin(), e.model.end());
+        mmdx.push_back(0);
+        std::vector<uint8_t> d(kDoodad);
+        Put(&d[0], name);
+        Put(&d[4], e.uid);
+        for (int k = 0; k < 3; ++k) { Put(&d[8 + k * 4], e.position[k]); Put(&d[20 + k * 4], e.rotation[k]); }
+        Put(&d[32], uint16_t(e.scale * 1024.0f + 0.5f));
+        Put(&d[34], uint16_t(0));
+        mddf.insert(mddf.end(), d.begin(), d.end());
+        const auto cell = [&](float v, uint32_t t) { return int(std::floor((v - float(t) * kTile) / kChunk)); };
+        for (int cy = std::max(0, cell(e.position[2] - e.radius, ty)); cy <= std::min(15, cell(e.position[2] + e.radius, ty)); ++cy)
+            for (int cx = std::max(0, cell(e.position[0] - e.radius, tx)); cx <= std::min(15, cell(e.position[0] + e.radius, tx)); ++cx)
+                refs[size_t(cy) * 16 + size_t(cx)].push_back(index);
+    }
+    std::vector<uint8_t> out;
+    bool tables = false;
+    size_t mcnk = 0;
+    const auto writeTables = [&] {
+        if (tables) return;
+        tables = true;
+        Add(out, Tag("MMDX"), mmdx);
+        Add(out, Tag("MMID"), mmid);
+        Add(out, Tag("MDDF"), mddf);
+    };
+    for (const auto& ch : in.list) {
+        if (ch.tag == Tag("MMDX") || ch.tag == Tag("MMID") || ch.tag == Tag("MDDF")) { writeTables(); continue; }
+        if (ch.tag != Tag("MCNK")) {
+            if (ch.tag != Tag("MVER")) writeTables();
+            Add(out, ch.tag, std::vector<uint8_t>(ch.data, ch.data + ch.size));
+            continue;
+        }
+        writeTables();
+        Chunks sub;
+        if (!sub.Parse(ch.data, ch.size) || mcnk >= kMcnk) return Fail(error, "Retail _obj0 MCNK has a truncated sub-chunk");
+        std::vector<uint8_t> body;
+        bool listed = false;
+        for (const auto& s : sub.list) {
+            std::vector<uint8_t> data(s.data, s.data + s.size);
+            if (s.tag == Tag("MCRD")) {
+                listed = true;
+                for (uint32_t r : refs[mcnk]) { data.resize(data.size() + 4); Put(&data[data.size() - 4], r); }
+            }
+            Add(body, s.tag, data);
+        }
+        if (!listed && !refs[mcnk].empty()) {
+            std::vector<uint8_t> data(refs[mcnk].size() * 4);
+            std::memcpy(data.data(), refs[mcnk].data(), data.size());
+            Add(body, Tag("MCRD"), data);
+        }
+        Add(out, Tag("MCNK"), body);
+        ++mcnk;
+    }
+    writeTables();
+    if (mcnk != kMcnk) return Fail(error, "Retail _obj0 does not have 256 MCNKs");
+    obj0 = std::move(out);
+    return true;
+}
+
+bool LiftAdt(std::vector<uint8_t>& adt, float dz, std::string& error) {
+    constexpr size_t kHeader = 12, kInstance = 24;
+    const auto up = [&](uint8_t* p) { Put(p, Get<float>(p) + dz); };
+    size_t mcnks = 0;
+    for (size_t o = 0; o + 8 <= adt.size();) {
+        uint8_t* p = adt.data() + o;
+        const uint32_t tag = Get<uint32_t>(p), size = Get<uint32_t>(p + 4);
+        if (size > adt.size() - o - 8) return Fail(error, "Prepared ADT chunk runs past the end");
+        uint8_t* d = p + 8;
+        if (tag == Tag("MCNK")) {
+            if (size < kMcnkHeader) return Fail(error, "Prepared ADT MCNK too small");
+            up(d + 0x70);
+            ++mcnks;
+        } else if (tag == Tag("MDDF")) {
+            for (uint32_t i = 0; i + kDoodad <= size; i += kDoodad) up(d + i + 12); // position y is up
+        } else if (tag == Tag("MODF")) {
+            for (uint32_t i = 0; i + kMapObj <= size; i += kMapObj) { up(d + i + 12); up(d + i + 36); up(d + i + 48); }
+        } else if (tag == Tag("MFBO") && size >= 36) {
+            for (int k = 0; k < 18; ++k) {
+                const int v = int(Get<int16_t>(d + k * 2)) + int(std::lround(dz));
+                Put(d + k * 2, int16_t(std::clamp(v, -32768, 32767)));
+            }
+        } else if (tag == Tag("MH2O")) {
+            if (size < kMcnk * kHeader) return Fail(error, "Prepared MH2O too small");
+            for (size_t c = 0; c < kMcnk; ++c) {
+                const uint32_t table = Get<uint32_t>(d + c * kHeader), layers = Get<uint32_t>(d + c * kHeader + 4);
+                if (layers && (layers > 16 || size_t(table) + layers * kInstance > size))
+                    return Fail(error, "Prepared MH2O instance table runs past the end");
+                for (uint32_t l = 0; l < layers; ++l) {
+                    uint8_t* in = d + table + l * kInstance;
+                    up(in + 4);
+                    up(in + 8);
+                    const uint16_t lvf = Get<uint16_t>(in + 2);
+                    const uint32_t n = (uint32_t(in[14]) + 1) * (uint32_t(in[15]) + 1), vertices = Get<uint32_t>(in + 20);
+                    if (lvf == 2 || !vertices) continue; // depth only, or flat at the instance's heights
+                    if (size_t(vertices) + n * 4 > size) return Fail(error, "Prepared MH2O vertex data runs past the end");
+                    for (uint32_t k = 0; k < n; ++k) up(d + vertices + k * 4); // heights come first in formats 0, 1, 3
+                }
+            }
+        }
+        o += 8 + size_t(size);
+    }
+    return mcnks == kMcnk ? true : Fail(error, "Prepared ADT does not have 256 MCNKs");
+}
+
+bool SinkAdt(std::vector<uint8_t>& adt, const std::vector<uint8_t>& sink, float floor, std::string& error) {
+    constexpr size_t kBytes = 19, kVertices = 145;
+    if (sink.size() != kMcnk * kBytes) return Fail(error, "Sink mask must hold 19 bytes for each of 256 chunks");
+    size_t mcnk = 0;
+    for (size_t o = 0; o + 8 <= adt.size();) {
+        const uint32_t tag = Get<uint32_t>(&adt[o]), size = Get<uint32_t>(&adt[o + 4]);
+        if (size > adt.size() - o - 8) return Fail(error, "Prepared ADT chunk runs past the end");
+        if (tag == Tag("MCNK")) {
+            if (size < kMcnkHeader || mcnk >= kMcnk) return Fail(error, "Prepared ADT MCNK too small or too many");
+            uint8_t* h = &adt[o + 8];
+            const uint32_t mcvt = Get<uint32_t>(h + 0x14); // from the MCNK chunk's own tag
+            if (!mcvt || size_t(mcvt) + 8 + kVertices * 4 > size_t(size) + 8 || Get<uint32_t>(&adt[o + mcvt]) != Tag("MCVT"))
+                return Fail(error, "Prepared ADT MCNK has no MCVT where its header says");
+            const float below = floor - Get<float>(h + 0x70); // MCVT heights count from the chunk's base height
+            uint8_t* v = &adt[o + mcvt + 8];
+            for (size_t k = 0; k < kVertices; ++k)
+                if (sink[mcnk * kBytes + k / 8] >> (k % 8) & 1)
+                    Put(v + k * 4, std::min(Get<float>(v + k * 4), below));
+            ++mcnk;
+        } else if (tag == Tag("MFBO") && size >= 36) { // the lowest flight plane is the server's kill height: the floor
+            for (int k = 9; k < 18; ++k)
+                Put(&adt[o + 8 + k * 2], int16_t(std::min(int(Get<int16_t>(&adt[o + 8 + k * 2])), int(std::floor(floor)) - 100)));
+        }
+        o += 8 + size_t(size);
+    }
+    return mcnk == kMcnk ? true : Fail(error, "Prepared ADT does not have 256 MCNKs");
+}
+
+bool FloatAdt(std::vector<uint8_t>& adt, const std::vector<uint8_t>& cut, float sea, std::string& error) {
+    constexpr size_t kHeader = 12, kInstance = 24, kAttributes = 16;
+    constexpr uint16_t kOcean = 2, kDepthOnly = 2;
+    if (cut.size() != kMcnk * 8) return Fail(error, "Float mask must hold 8 bytes for each of 256 chunks");
+    size_t mhdr = 0;
+    std::vector<size_t> mcnk;
+    for (size_t o = 0; o + 8 <= adt.size();) {
+        const uint32_t tag = Get<uint32_t>(&adt[o]), size = Get<uint32_t>(&adt[o + 4]);
+        if (size > adt.size() - o - 8) return Fail(error, "Prepared ADT chunk runs past the end");
+        if (tag == Tag("MHDR") && size >= 48) mhdr = o + 8;
+        if (tag == Tag("MCNK")) {
+            if (size < kMcnkHeader) return Fail(error, "Prepared ADT MCNK too small");
+            mcnk.push_back(o + 8);
+        }
+        o += 8 + size_t(size);
+    }
+    if (!mhdr || mcnk.size() != kMcnk) return Fail(error, "Prepared ADT needs MHDR and 256 MCNKs");
+
+    for (size_t i = 0; i < kMcnk; ++i) {
+        uint8_t* h = &adt[mcnk[i]];
+        const uint32_t flags = Get<uint32_t>(h);
+        uint8_t fine[8] = {};
+        if (flags & kFineHoles) std::memcpy(fine, h + 0x78, 8);
+        else { // spread the 4x4 low-res holes over the fine grid
+            const uint16_t low = Get<uint16_t>(h + 0x3C);
+            for (int y = 0; y < 8; ++y)
+                for (int x = 0; x < 8; ++x)
+                    if (low >> ((y / 2) * 4 + x / 2) & 1) fine[y] |= uint8_t(1u << x);
+        }
+        bool any = false;
+        for (int y = 0; y < 8; ++y) any |= (fine[y] |= cut[i * 8 + y]) != 0;
+        if (!any && !(flags & kFineHoles)) continue;
+        std::memcpy(h + 0x78, fine, 8);
+        Put(h + 0x3C, FoldHoles(fine));
+        Put(h, flags | kFineHoles);
+    }
+
+    // Rebuild MH2O with an ocean layer in every chunk, where PrepareAdt put it (or before the first MCNK).
+    const auto slot = [&](int i) { return &adt[mhdr + 4 + i * 4]; }; // mcin mtex mmdx mmid mwmo mwid mddf modf mfbo mh2o mtxf
+    const uint32_t mh2o = Get<uint32_t>(slot(9));
+    size_t at = mcnk[0] - 8, oldSize = 0;
+    std::vector<uint8_t> in;
+    if (mh2o) {
+        at = mhdr + mh2o;
+        if (at + 8 > adt.size() || Get<uint32_t>(&adt[at]) != Tag("MH2O")) return Fail(error, "MHDR's MH2O offset is wrong");
+        oldSize = 8 + size_t(Get<uint32_t>(&adt[at + 4]));
+        in.assign(adt.begin() + at + 8, adt.begin() + at + oldSize);
+        if (in.size() < kMcnk * kHeader) return Fail(error, "Prepared MH2O too small");
+    }
+    const auto take = [&](std::vector<uint8_t>& out, uint32_t from, size_t count, uint32_t& to) {
+        if (!from) return true;
+        if (size_t(from) + count > in.size()) return false;
+        to = uint32_t(out.size());
+        out.insert(out.end(), in.begin() + from, in.begin() + from + count);
+        return true;
+    };
+    std::vector<uint8_t> out(kMcnk * kHeader);
+    for (size_t c = 0; c < kMcnk; ++c) {
+        uint32_t table = 0, layers = 0, attributes = 0;
+        if (!in.empty()) {
+            table = Get<uint32_t>(&in[c * kHeader]);
+            layers = Get<uint32_t>(&in[c * kHeader + 4]);
+            attributes = Get<uint32_t>(&in[c * kHeader + 8]);
+            if (layers && (layers > 16 || size_t(table) + layers * kInstance > in.size())) return Fail(error, "Prepared MH2O instance table runs past the end");
+        }
+        bool ocean = false;
+        for (uint32_t l = 0; l < layers; ++l) ocean |= Get<uint16_t>(&in[table + l * kInstance]) == kOcean;
+        const uint32_t total = layers + (ocean ? 0 : 1);
+        const size_t newTable = out.size();
+        out.resize(newTable + total * kInstance);
+        Put(&out[c * kHeader], uint32_t(newTable));
+        Put(&out[c * kHeader + 4], total);
+        uint32_t to = 0;
+        if (!take(out, attributes, kAttributes, to)) return Fail(error, "Prepared MH2O attributes run past the end");
+        Put(&out[c * kHeader + 8], to);
+        for (uint32_t l = 0; l < layers; ++l) {
+            const size_t src = table + l * kInstance, dst = newTable + l * kInstance;
+            std::memcpy(&out[dst], &in[src], kInstance);
+            const uint16_t lvf = Get<uint16_t>(&in[src + 2]);
+            const uint32_t w = in[src + 14], h = in[src + 15], n = (w + 1) * (h + 1);
+            const size_t vertexBytes = lvf == 0 ? 5 * n : lvf == 1 ? 8 * n : lvf == 2 ? n : 9 * n;
+            uint32_t bitmap = 0, vertices = 0;
+            if (!take(out, Get<uint32_t>(&in[src + 16]), (w * h + 7) / 8, bitmap) ||
+                !take(out, Get<uint32_t>(&in[src + 20]), vertexBytes, vertices))
+                return Fail(error, "Prepared MH2O instance data runs past the end");
+            Put(&out[dst + 16], bitmap);
+            Put(&out[dst + 20], vertices);
+        }
+        if (ocean) continue;
+        const size_t dst = newTable + layers * kInstance, depths = out.size();
+        out.insert(out.end(), 81, uint8_t(0xFF)); // 9x9 depth bytes: deep water, nothing below
+        Put(&out[dst], kOcean);
+        Put(&out[dst + 2], kDepthOnly);
+        Put(&out[dst + 4], sea);
+        Put(&out[dst + 8], sea);
+        out[dst + 12] = 0; out[dst + 13] = 0; out[dst + 14] = 8; out[dst + 15] = 8;
+        Put(&out[dst + 16], 0u);                // no bitmap: the whole chunk
+        Put(&out[dst + 20], uint32_t(depths));
+    }
+    std::vector<uint8_t> chunk;
+    Add(chunk, Tag("MH2O"), out);
+    const int64_t delta = int64_t(chunk.size()) - int64_t(oldSize);
+    adt.erase(adt.begin() + at, adt.begin() + at + oldSize);
+    adt.insert(adt.begin() + at, chunk.begin(), chunk.end());
+    for (int i = 0; i < 11; ++i) { // tables after the splice move; MHDR offsets count from its payload
+        const uint32_t o = Get<uint32_t>(slot(i));
+        if (i != 9 && o && mhdr + o >= at + (mh2o ? oldSize : 0)) Put(slot(i), uint32_t(int64_t(o) + delta));
+    }
+    Put(slot(9), uint32_t(at - mhdr));
+    const uint32_t mcin = Get<uint32_t>(slot(0));
+    if (!mcin || mhdr + mcin + 8 + kMcnk * 16 > adt.size()) return Fail(error, "Prepared ADT MCIN missing");
+    for (size_t i = 0; i < kMcnk; ++i) { // MCIN offsets count from the file start
+        uint8_t* e = &adt[mhdr + mcin + 8 + i * 16];
+        if (Get<uint32_t>(e) >= at) Put(e, uint32_t(int64_t(Get<uint32_t>(e)) + delta));
+    }
+    return true;
 }
 
 }

@@ -27,6 +27,7 @@
 // full chain; the protocol's single level is uploaded as level 0 and the rest derived by a blit
 // chain recorded under the same rule. A format that cannot be blitted keeps one level.
 #include <cstdint>
+#include "Engine/Source/Base/TurnCosts.h"
 #include <cstring>
 #include <new>
 #include "Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkan.h"
@@ -505,6 +506,7 @@ void CGxDeviceVulkan::ITexCreate(CGxTex* texId) {
 // surface. A generated chain takes level 0 alone from the callback, as D3D's AUTOGENMIPMAP texture
 // can only be locked at level 0, and derives the rest.
 void CGxDeviceVulkan::ITexUpload(CGxTex* texId) {
+    TurnCosts::Scope timer(TurnCosts::Upload);
     TexRec& r = *RecOf(texId);
     g_stats.uploads++;
 

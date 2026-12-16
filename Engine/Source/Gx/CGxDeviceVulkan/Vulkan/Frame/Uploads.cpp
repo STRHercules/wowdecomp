@@ -1,6 +1,7 @@
 // The frame's upload side: the pre-pass and outside-the-pass command buffers, and the staging ring
 // a frame's uploads are written into.
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame/Internal.hpp"
+#include "Engine/Source/Gx/GxRecording.h"
 #include <new>
 
 using namespace gxvk::vk::frame::detail;
@@ -77,6 +78,7 @@ namespace gxvk::vk::frame
 {
     VkCommandBuffer Outside()
     {
+        GxRecording::Drain();
         if (!EnsureFrame()) return nullptr;
         // An active query pins the pass: the transfer goes ahead of the frame instead.
         if (s.passOpen && s.queryActive) return s.slots[s.fi].pre;
@@ -87,6 +89,7 @@ namespace gxvk::vk::frame
 
     VkCommandBuffer PrePass()
     {
+        GxRecording::Drain();
         if (!EnsureFrame()) return nullptr;
         return s.slots[s.fi].pre;
     }

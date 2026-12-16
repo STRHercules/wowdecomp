@@ -160,6 +160,7 @@ void TextureGetTextureFormats(PIXEL_FORMAT& pixelFormat, EGxTexFormat& gxTexForm
 void TextureGxCacheClear();
 void TextureGxCacheFlush();
 void TextureIncreasePriority(CTexture* texture);
+bool TextureTryPrefetch(CTexture* texture);
 int32_t TextureIsBlob(CTexture* texture);
 int32_t TextureIsLoaded(CTexture* texture);
 int32_t TextureIsOpaque(CTexture* texture);

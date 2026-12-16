@@ -2,6 +2,7 @@
 // Vulkan/Pipelines/ uses.
 #pragma once
 
+#include "Engine/Source/Gx/GxRigid.h"
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines.hpp"
 
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Context.hpp"
@@ -59,7 +60,7 @@ namespace gxvk::vk::pipelines::detail
 
     /// Pipelines kept at once: a session's distinct combinations are some hundreds with the
     /// translated families; a full table refuses the draw and says so once.
-    constexpr uint32_t kMaxPipelines = 2048;
+    constexpr uint32_t kMaxPipelines = 4096; // headroom for learned variants
 
     /// The push constants of Shaders/Push.glsl: a mat4, a vec4 and three vec4 of texture transform,
     /// 128 bytes (Vulkan's guaranteed maxPushConstantsSize). Every pipeline layout carries the
@@ -76,7 +77,11 @@ namespace gxvk::vk::pipelines::detail
     constexpr uint32_t kMaxLayouts = 32;
 
     /// Set-0 descriptor sets one frame may allocate, and the combined image samplers behind them.
-    constexpr uint32_t kSetsPerSlot        = 4096;
+    // 4096 ran dry over Suramar (Retail cities, 2026-12-14): the draws past it were skipped.
+    constexpr uint32_t kRetainedSets = 32768;
+    // Reserve another full frame so a camera cut can replace every tuple
+    // without resetting a pool after the first draw has already referenced it.
+    constexpr uint32_t kSetsPerSlot = 2 * kRetainedSets;
     // Every set may fill all its slots: the shadow-receiving map object shaders bind stages 4..7 too,
     // and an average of 4 ran the pool dry at the higher shadow qualities.
     constexpr uint32_t kDescriptorsPerSlot = kTextureStages * kSetsPerSlot;
@@ -88,8 +93,9 @@ namespace gxvk::vk::pipelines::detail
     /// The uniform ring: chunks per frame slot, each a mapped UNIFORM_BUFFER with one set-1
     /// descriptor over it; a frame that fills a chunk moves to the next.
     constexpr uint32_t     kRegsChunkBytes = 4u * 1024u * 1024u;
-    // Made on demand; the higher shadow qualities draw each model again per shadow band and filled 16.
-    constexpr uint32_t     kMaxRegsChunks  = 64;
+    // Made on demand; the higher shadow qualities draw each model again per shadow band and filled 16. Retail cities
+    // seen from the air (Suramar, 2026-12-14) filled 64 and dropped the farthest draws; 256 = 1 GiB per slot at most.
+    constexpr uint32_t     kMaxRegsChunks  = 256;
 
     /// One uniform slice of the translated interface: p[16], misc, v[rows] (Shaders: the Regs
     /// block). The set-1 descriptor's range is the larger class; a 64-row module reads the first
@@ -108,7 +114,9 @@ namespace gxvk::vk::pipelines::detail
     /// D3DCOLOR white at 0 (opaque white), 16 zero bytes at 16 (a zero texcoord).
     constexpr uint32_t kConstantColourOffset   = 0;
     constexpr uint32_t kConstantTexcoordOffset = 16;
-    constexpr uint32_t kConstantBytes          = 32;
+    constexpr uint32_t kRigidOffset = 32;
+    constexpr uint32_t kRigidCapacity = GxRigid::Capacity;
+    constexpr uint32_t kConstantBytes = kRigidOffset + 4 * kRigidCapacity;
 
     constexpr uint32_t kVertexPrograms   = static_cast<uint32_t>(VertexProgram::Count);
     constexpr uint32_t kFragmentPrograms = static_cast<uint32_t>(FragmentProgram::Count);
@@ -129,6 +137,7 @@ namespace gxvk::vk::pipelines::detail
         VkRenderPass pass;
         uint32_t     passGen;
         uint32_t     streamCount;
+        uint32_t     instanceRateMask;
         uint32_t     stride[kMaxStreams];
         Attribute    attribs[kAttribCount];
         uint32_t     attribMask;
@@ -150,6 +159,8 @@ namespace gxvk::vk::pipelines::detail
     struct Entry
     {
         Key        key;
+        bool needsPush = true, canRebase = false;
+        uint32_t buildUs = 0;
         VkPipeline pipeline = VK_NULL_HANDLE;   ///< VK_NULL_HANDLE: the key was refused, remembered so it is not retried
     };
 
@@ -194,30 +205,43 @@ namespace gxvk::vk::pipelines::detail
         VkPipelineLayout      layout = VK_NULL_HANDLE;
     };
 
-    /// One set-0 descriptor set written this frame, for one (mask, images, samplers) tuple.
+    /// One immutable set-0 descriptor set, for one (mask, images, samplers) tuple.
     struct CacheEntry
     {
-        uint64_t        serial = 0;   ///< the frame it was written in; another serial means empty
+        uint64_t        generation = 0;  ///< invalidated when its pool resets
+        uint64_t        lastUsed = 0;
         uint32_t        mask   = 0;
         uint32_t        imageId[kTextureStages]    = {};
         uint32_t        samplerKey[kTextureStages] = {};
         VkDescriptorSet set    = VK_NULL_HANDLE;
     };
 
-    /// One frame slot's set-0 pool and the cache over the sets allocated from it this frame, and
+    /// One frame slot's set-0 pool and the cache over the sets retained until reset, and
     /// its uniform ring.
     struct SlotSets
     {
         VkDescriptorPool pool      = VK_NULL_HANDLE;
-        uint64_t         serial    = 0;        ///< the frame the pool was last reset for
-        uint32_t         allocated = 0;        ///< sets taken from the pool this frame
+        uint64_t         serial    = 0;        ///< last frame that used this slot
+        uint64_t         generation = 1;
+        uint32_t         allocated = 0;        ///< sets taken since the last reset
         CacheEntry*      cache     = nullptr;  ///< kCacheSlots entries, heap
 
         memory::Buffer  regs[kMaxRegsChunks];
         VkDescriptorSet regsSet[kMaxRegsChunks] = {};
         uint32_t        regsCount  = 0;        ///< chunks made
+        uint32_t        peakUsed   = 0;
+        bool            reserveFailed = false;
         uint32_t        regsUsed   = 0;        ///< chunks written this frame (the current one included)
-        uint32_t        regsCursor = 0;        ///< next free byte of the current chunk
+        // XL slices have their own cursor, so their offsets stay stable when
+        // interleaved with smaller draws. Both cursors share the chunk limit.
+        struct Cursor { uint32_t chunk = 0, next = 0; };
+        Cursor normal, xl;
+        struct Stamp {
+            const PaletteVersions* owner = nullptr;
+            PaletteVersions versions;
+        };
+        Stamp* stamps[kMaxRegsChunks] = {};
+        Stamp lastStamp;
         uint64_t        regsSerial = 0;        ///< the frame the ring was last reset for
         /// The last slice written this frame, to bind again rather than write twice.
         uint8_t         lastSlice[kSliceBytesMax] = {};
@@ -228,6 +252,8 @@ namespace gxvk::vk::pipelines::detail
 
     struct State
     {
+        const Entry* recent[256]{};
+        bool reuseKeys = true, rebase = true, finePalette = true;
         bool                  ready  = false;
         VkDevice              device = nullptr;
         const loader::Device* dapi   = nullptr;
@@ -238,6 +264,7 @@ namespace gxvk::vk::pipelines::detail
         VkPipelineCache       cache      = VK_NULL_HANDLE;
         memory::Buffer        constant;                       ///< the constant stream (kConstantBytes)
         Entry*                entries    = nullptr;           ///< kMaxPipelines, heap
+        VkRenderPass          scenePass = VK_NULL_HANDLE;
         uint32_t              entryCount = 0;
         uint32_t              passGen    = 0;                 ///< the generation the entries were built for
         Bound                 bound;
@@ -280,8 +307,12 @@ namespace gxvk::vk::pipelines::detail
     void DestroyLayouts();
 
     // Build.cpp
-    const Entry* Lookup(const Key& k);
+    const Entry* Lookup(const Key& k, const Attribute* original, uint64_t serial);
+    void CollectRigid(bool wait, uint64_t serial);
     void DropPipelines();
+    void LoadWarmCache(const VkPhysicalDeviceProperties&);
+    void SaveWarmCache();
+    void WarmPipelines(VkRenderPass pass, uint32_t generation);
 
     // Samplers.cpp
     VkSampler Sampler(uint32_t key);

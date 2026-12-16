@@ -288,13 +288,6 @@ namespace Liquid {
 
     class CRenderer {
         public:
-        typedef int32_t (*DrawListSorter)(const void* a, const void* b);
-
-        static DrawListSorter s_drawListSorter[2];
-
-        static int32_t CompareOpaque(const void* a, const void* b);
-        static int32_t CompareTransparent(const void* a, const void* b);
-
         /* 0000 */ TSGrowableArray<CInstance*> m_instances[2];
 
         ~CRenderer();

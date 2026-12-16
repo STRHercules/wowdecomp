@@ -189,6 +189,82 @@ void CheckShift(const std::vector<uint8_t>& a, const std::string& name) {
         + std::to_string(objects) + ") by whole tiles");
     Check(!Retail::ShiftAdt(b, 0, 0, 32, error), name + ": place index 32 is refused");
 }
+
+// FloatAdt (a floating place): the cut bits reach every chunk's fine holes, the layout still reads, and every chunk
+// gets exactly one ocean layer after the liquids it had; running it twice adds no second ocean.
+void CheckFloat(const std::vector<uint8_t>& a, const std::string& name) {
+    std::vector<uint8_t> cut(256 * 8), b = a;
+    for (int c = 0; c < 256; ++c) cut[c * 8 + c % 8] = uint8_t(1u << (c % 7)); // one fine hole per chunk
+    for (int y = 0; y < 8; ++y) cut[17 * 8 + y] = 0xFF;                       // chunk 17 cut whole
+    std::string error;
+    Check(Retail::FloatAdt(b, cut, -0.5f, error), name + ": float: " + error);
+    CheckAdt(b, name + " (floated)");
+    const size_t h = 20, mcin = h + U32(b, h + 4) + 8, mh2o = h + U32(b, h + 40) + 8;
+    const size_t ah = 20, amh2o = U32(a, ah + 40) ? ah + U32(a, ah + 40) + 8 : 0;
+    bool holes = true, ocean = true;
+    for (int c = 0; c < 256; ++c) {
+        const size_t chunk = U32(b, mcin + c * 16) + 8;
+        holes = holes && (U32(b, chunk) & 0x20000) && (b[chunk + 0x78 + c % 8] & (1u << (c % 7)))
+            && (c != 17 || (U32(b, chunk + 0x78) == 0xFFFFFFFFu && U32(b, chunk + 0x7C) == 0xFFFFFFFFu));
+        const uint32_t before = amh2o ? U32(a, amh2o + c * 12 + 4) : 0, after = U32(b, mh2o + c * 12 + 4);
+        uint32_t oceans = 0;
+        for (uint32_t l = 0; l < after; ++l) oceans += (U32(b, mh2o + U32(b, mh2o + c * 12) + l * 24) & 0xFFFF) == 2;
+        const bool hadOcean = amh2o && [&] { for (uint32_t l = 0; l < before; ++l)
+            if ((U32(a, amh2o + U32(a, amh2o + c * 12) + l * 24) & 0xFFFF) == 2) return true; return false; }();
+        ocean = ocean && oceans >= 1 && after == before + (hadOcean ? 0 : 1);
+    }
+    Check(holes, name + ": float cuts the fine holes it was given");
+    Check(ocean, name + ": float adds one ocean layer to each chunk without one");
+    std::vector<uint8_t> twice = b;
+    Check(Retail::FloatAdt(twice, cut, -0.5f, error) && twice.size() == b.size(), name + ": float twice adds nothing");
+    Check(!Retail::FloatAdt(b, std::vector<uint8_t>(10), 0.0f, error), name + ": a short mask is refused");
+}
+}
+
+// LiftAdt: every chunk base and every doodad and WMO height move by exactly dz; nothing else changes size.
+void CheckLift(const std::vector<uint8_t>& a, const std::string& name) {
+    std::vector<uint8_t> b = a;
+    std::string error;
+    Check(Retail::LiftAdt(b, -450.0f, error), name + ": lift: " + error);
+    CheckAdt(b, name + " (lifted)");
+    const size_t h = 20, mcin = h + U32(a, h + 4) + 8, mddf = h + U32(a, h + 28) + 8, modf = h + U32(a, h + 32) + 8;
+    bool moved = b.size() == a.size();
+    for (int c = 0; c < 256; ++c) {
+        const size_t chunk = U32(a, mcin + c * 16) + 8;
+        moved = moved && std::fabs(F32(b, chunk + 0x70) - (F32(a, chunk + 0x70) - 450.0f)) < 0.01f;
+    }
+    for (size_t i = 0; i + 36 <= U32(a, mddf - 4); i += 36)
+        moved = moved && std::fabs(F32(b, mddf + i + 12) - (F32(a, mddf + i + 12) - 450.0f)) < 0.01f
+            && F32(b, mddf + i + 8) == F32(a, mddf + i + 8);
+    for (size_t i = 0; i + 64 <= U32(a, modf - 4); i += 64)
+        moved = moved && std::fabs(F32(b, modf + i + 12) - (F32(a, modf + i + 12) - 450.0f)) < 0.01f;
+    Check(moved, name + ": lift moves chunks, doodads and WMOs down by exactly dz");
+}
+
+// SinkAdt (a place sunk into the sea): exactly the marked vertices go down to the floor, the rest keep their height.
+void CheckSink(const std::vector<uint8_t>& a, const std::string& name) {
+    std::vector<uint8_t> sink(256 * 19), b = a;
+    for (int k = 0; k < 145; ++k) sink[5 * 19 + k / 8] |= uint8_t(1u << (k % 8)); // chunk 5 whole
+    sink[6 * 19] = 1;                                                              // chunk 6, vertex 0 only
+    std::string error;
+    Check(Retail::SinkAdt(b, sink, -500.0f, error), name + ": sink: " + error);
+    CheckAdt(b, name + " (sunk)");
+    const size_t h = 20, mcin = h + U32(a, h + 4) + 8;
+    const auto height = [&](const std::vector<uint8_t>& t, int c, int k) {
+        const size_t chunk = U32(t, mcin + c * 16);
+        float base = 0, v = 0;
+        std::memcpy(&base, &t[chunk + 8 + 0x70], 4);
+        std::memcpy(&v, &t[chunk + U32(t, chunk + 8 + 0x14) + 8 + k * 4], 4);
+        return base + v;
+    };
+    bool down = true, kept = true;
+    for (int k = 0; k < 145; ++k) down = down && height(b, 5, k) <= -499.99f;
+    down = down && height(b, 6, 0) <= -499.99f;
+    for (int k = 1; k < 145; ++k) kept = kept && height(b, 6, k) == height(a, 6, k);
+    for (int k = 0; k < 145; ++k) kept = kept && height(b, 7, k) == height(a, 7, k);
+    Check(down, name + ": sink lowers every marked vertex to the floor");
+    Check(kept && b.size() == a.size(), name + ": sink leaves unmarked vertices and the layout alone");
+    Check(!Retail::SinkAdt(b, std::vector<uint8_t>(10), 0.0f, error), name + ": a short sink mask is refused");
 }
 
 int main(int argc, char** argv) {
@@ -209,6 +285,40 @@ int main(int argc, char** argv) {
         Check(ok, std::string(argv[i]) + ": " + error);
         if (ok) CheckAdt(out, argv[i]);
         if (ok) CheckShift(out, argv[i]);
+        if (ok) CheckFloat(out, argv[i]);
+        if (ok) CheckSink(out, argv[i]);
+        if (ok) CheckLift(out, argv[i]);
+        if (ok) { // AddDoodads: one huge rock mid-tile is named, placed once and listed by every chunk it reaches
+            const size_t h = 20, chunk0 = U32(out, h + U32(out, h + 4) + 8) + 8;
+            const float tile = 1600.0f / 3.0f, originX = 17066.666f - F32(out, chunk0 + 0x6C), originZ = 17066.666f - F32(out, chunk0 + 0x68);
+            const uint32_t tx = uint32_t(std::lround(originX / tile)), ty = uint32_t(std::lround(originZ / tile));
+            Retail::ExtraDoodad rock;
+            rock.model = "world\\expansion01\\doodads\\nagrand\\rocks\\nagrand_rockfloating_huge01.m2";
+            rock.uid = 0x7FFF001;
+            rock.position[0] = originX + tile / 2; rock.position[1] = 500; rock.position[2] = originZ + tile / 2;
+            rock.scale = 2; rock.radius = 400;
+            auto obj = Load(argv[i + 1]);
+            std::vector<uint8_t> withRock;
+            Check(Retail::AddDoodads(obj, {rock}, tx, ty, error), std::string(argv[i]) + ": add doodads: " + error);
+            const bool prepared = Retail::PrepareAdt(root, obj, Load(argv[i + 2]), withRock, error);
+            Check(prepared, std::string(argv[i]) + ": prepare with rock: " + error);
+            if (prepared) {
+                CheckAdt(withRock, std::string(argv[i]) + " (rock)");
+                const size_t mmdx = h + U32(withRock, h + 12), mddf = h + U32(withRock, h + 28), mcin = h + U32(withRock, h + 4) + 8;
+                const std::string names(withRock.begin() + mmdx + 8, withRock.begin() + mmdx + 8 + U32(withRock, mmdx + 4));
+                const uint32_t count = U32(withRock, mddf + 4) / 36, last = count - 1;
+                bool listed = true;
+                for (int c = 0; c < 256; ++c) { // every chunk's MCRF (header 0x20 offset, 0x10 doodad count) names it
+                    const size_t mc = U32(withRock, mcin + c * 16) + 8, refs = mc + U32(withRock, mc + 0x20); // offsets count from the MCNK header
+                    bool found = false;
+                    for (uint32_t r = 0; r < U32(withRock, mc + 0x10); ++r) found = found || U32(withRock, refs + r * 4) == last;
+                    listed = listed && found;
+                }
+                Check(names.find("nagrand_rockfloating_huge01.m2") != std::string::npos && U32(withRock, mddf + 8 + last * 36 + 4) == 0x7FFF001
+                    && (U32(withRock, mddf + 8 + last * 36 + 32) & 0xFFFF) == 2048, std::string(argv[i]) + ": rock named and placed at scale 2");
+                Check(listed, std::string(argv[i]) + ": every chunk the rock reaches lists it");
+            }
+        }
         // A neighbour tile holding only each border chunk's base texture: the left column must lose every other layer.
         Retail::TileTextures own, left;
         Check(Retail::ReadTileTextures(Load(argv[i + 2]), own), std::string(argv[i]) + ": kept textures read");

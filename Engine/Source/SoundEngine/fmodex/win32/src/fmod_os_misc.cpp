@@ -859,8 +859,19 @@ FMOD_RESULT FMOD_OS_Library_Free(FMOD_OS_LIBRARY *handle)
 FMOD_RESULT FMOD_OS_CheckDriverList(bool *devicelistchanged)
 {
     static int  lastNumDrivers  = -1;
+    static DWORD lastCheck      = 0;
     int         numDrivers      = -1;
-    
+
+    /* wowdecomp: once a second. Each count goes through the Windows audio service and every System::update asked:
+       13% of the client's main thread (2026-12-14). It only notices a device being plugged in or removed. */
+    const DWORD now = GetTickCount();
+    if (lastNumDrivers != -1 && now - lastCheck < 1000)
+    {
+        *devicelistchanged = false;
+        return FMOD_OK;
+    }
+    lastCheck = now;
+
     numDrivers  = waveOutGetNumDevs();
     numDrivers += waveInGetNumDevs();
 

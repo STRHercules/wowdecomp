@@ -158,6 +158,17 @@ foreach (target Wow WowClient MapViewer M2Viewer GxTest MpqTest BlpTest DbcTest 
     endif ()
 endforeach ()
 
+# Allow MSVC to inline hot paths across the client/engine library boundary.
+# Keep the normal incremental development build and third-party libraries intact.
+option(WOW_RENDER_IPO "Link-time optimization for x64 Release rendering" OFF)
+if (WOW_RENDER_IPO AND MSVC AND WOWDECOMP_ARCH_64)
+    foreach (target Wow WorldClient Gx GxVulkan Model2 Tempest Ui)
+        if (TARGET ${target})
+            set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+        endif ()
+    endforeach ()
+endif ()
+
 # Embed the native cursor art: release clients intentionally disable loose-file reads.
 configure_file(Addons/Cursors/CursorThemes.rc.in CursorThemes.rc @ONLY)
 foreach (target Wow WowClient)

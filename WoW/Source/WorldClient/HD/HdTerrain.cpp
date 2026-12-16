@@ -838,6 +838,14 @@ void main(
 
     void ShowState(int32_t state) {
         if (!s_info) return;
+        // Avoid formatting unchanged diagnostics on every shader selection.
+        // Compilation publishes its message with the final state transition.
+        static int32_t lastState = -1, lastInUse = -1, lastStatus = -1;
+        const int32_t status = s_unknown;
+        if (state == lastState && s_inUse == lastInUse && status == lastStatus) return;
+        lastState = state;
+        lastInUse = s_inUse;
+        lastStatus = status;
         char text[300];
         if (state == StateCompiling) snprintf(text, sizeof(text), "compiling (Blizzard shaders until done)");
         else if (state == StateIdle) snprintf(text, sizeof(text), "not started");

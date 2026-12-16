@@ -1,4 +1,6 @@
 #include "MapLowDetail.h"
+#include "WoW/Source/WorldClient/TerrainHorizon.h"
+#include "WoW/Source/WorldClient/TerrainStreamRadius.h"
 #include <cmath>
 #include <cstring>
 #include "Engine/Source/BlizzardCore/SFile2-Core.h"
@@ -14,7 +16,123 @@
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
 #include "Engine/Source/Gx/Gx.h"
 #include "WoW/Source/WorldClient/DayNight__DNInfo.h"
-#include "Engine/Source/Gx/CGxVertexPC.h"
+#include "Engine/Source/Gx/CGxVertexPCT.h"
+#include "Engine/Source/Gx/CGxTex.h"
+#include "Engine/Source/Base/Handle.h"
+#include "Engine/Source/Base/Status.h"
+#include "Engine/Source/Services/Texture.h"
+#include "Engine/Source/ShaderEffect/Types.h"
+#if defined(WOWDECOMP_RETAIL_ASSETS)
+#include "Engine/Source/Retail/CascSource.h"
+#endif
+
+namespace {
+    struct HorizonTile {
+        CTexture* texture = nullptr;
+        bool tried = false;
+        uint32_t lastSeen = 0;
+    };
+    HorizonTile horizonTiles[4096];
+
+    void ReleaseHorizonTiles() {
+        for (auto& tile : horizonTiles) {
+            if (tile.texture) HandleClose(reinterpret_cast<HOBJECT>(tile.texture));
+            tile = {};
+        }
+    }
+
+    CGxTex* HorizonTexture(const CMapAreaLow& area) {
+#if defined(WOWDECOMP_RETAIL_ASSETS)
+        // Retire cold tiles gradually while travelling across a seamless map.
+        static uint32_t sweepFrame = 0;
+        const uint32_t now = CWorld::frameCnt;
+        if (sweepFrame != now) {
+            sweepFrame = now;
+            for (unsigned i = 0; i < 32; ++i) {
+                auto& old = horizonTiles[(now % 128) * 32 + i];
+                if (old.texture && now - old.lastSeen > 300) {
+                    HandleClose(reinterpret_cast<HOBJECT>(old.texture));
+                    old = {};
+                }
+            }
+        }
+        const unsigned index = 64 * area.m_index.y + area.m_index.x;
+        auto& tile = horizonTiles[index];
+        tile.lastSeen = now;
+        if (!tile.tried) {
+            // Limit cold lookups and never request a CDN download during rendering.
+            static uint32_t frame = 0, requests = 0;
+            if (frame != CWorld::frameCnt) {
+                frame = CWorld::frameCnt;
+                requests = 0;
+            }
+            if (requests >= 4) return nullptr;
+            ++requests;
+            tile.tried = true;
+            char path[260];
+            // Match the tile owner used by CMap::LoadArea across seamless retargets.
+            const char* dir = CMap::s_unionSibling >= 0 ? CMap::s_unionDir[CMap::s_unionSea[index]] : CMap::mapName;
+            SStrPrintf(path, sizeof(path), "World\\Maps\\%s\\%s_%d_%d.adt.blp", dir, dir,
+                area.m_index.x, area.m_index.y);
+            uint32_t size = 0;
+            auto& source = Retail::SourceForPath(path);
+            if (source.Handles(path) && source.CachedOriginalSize(path, size) && size >= 148) {
+                CStatus status;
+                tile.texture = TextureCreate(path, CGxTexFlags(GxTex_Linear, 0, 0, 0, 0, 0, 1), &status, 1);
+            }
+        }
+        if (tile.texture) {
+            auto* tex = TextureGetGxTex(tile.texture, 0, nullptr);
+            // TextureCreate can return a solid error placeholder.
+            if (tex && tex->m_width > 1 && tex->m_height > 1) return tex;
+        }
+#endif
+        return nullptr;
+    }
+}
+
+// Prepare the textured fallback for turns. Called after visible horizon
+// draws so they always get first use of the four-request frame budget.
+// Touch neighbours frequently enough to avoid the 300-frame eviction.
+void TerrainHorizon::WarmHorizon(int cx, int cy) {
+#if defined(WOWDECOMP_RETAIL_ASSETS)
+    static Sweep scan;
+    unsigned requests = 0;
+    for (unsigned i = 0; i < 12 && requests < 2; ++i) {
+        const unsigned col = cx + scan.x;
+        const unsigned row = cy + scan.y;
+        // The outer streaming window can span nine tiles in each
+        // direction. Include the bordering tiles used by the horizon.
+        scan.Advance(11);
+        if (col >= 64 || row >= 64) continue;
+        const unsigned index = row * 64 + col;
+        auto* area = CMap::s_lowDetail.m_areas[index];
+        if (!area || !area->m_indexCount) continue;
+        auto& tile = horizonTiles[index];
+        if (tile.tried) {
+            tile.lastSeen = CWorld::frameCnt;
+        } else {
+            ++requests;
+            HorizonTexture(*area);
+        }
+    }
+#endif
+}
+
+bool TerrainHorizon::MissingSurface(unsigned x, unsigned y) {
+    if (x >= 1024 || y >= 1024) return false;
+    const unsigned index = 64 * (y >> 4) + (x >> 4);
+    const auto* area = CMap::s_lowDetail.m_areas[index];
+    const auto& tile = horizonTiles[index];
+    return NeedsFullDetail(area && area->m_indexCount, tile.tried, tile.texture != nullptr,
+                           area && Covered(x, y, area->m_holes));
+}
+
+bool TerrainHorizon::TextureReady(const CMapAreaLow& area) {
+    const auto& tile = horizonTiles[64 * area.m_index.y + area.m_index.x];
+    // Do not start loads here; RenderLowDetail owns the per-frame budget.
+    return tile.texture && HorizonTexture(area);
+}
 
 // VERIFY: 3763adce auto
 // OFFSET: 0x007C06E0
@@ -45,6 +163,7 @@ CMapLowDetail::CMapLowDetail() {
 
 // OFFSET: 0x007CBFE0
 void CMapLowDetail::Purge() {
+    ReleaseHorizonTiles();
     for (uint32_t i = 0; i < 4096; i++) {
         CMapAreaLow* areaLow = this->m_areas[i];
 
@@ -260,7 +379,20 @@ void CMap::RenderLowDetail(CMapAreaLow* area) {
 
     DayNight::DNInfo* info = DayNight::GetInfo();
     GxRsSet(GxRs_FogStart, 0.0f);
-    GxRsSet(GxRs_FogEnd, 1.0f);
+    const float fogEnd = TerrainHorizon::FogEnd(World::s_farClip,
+        g_theGxDevicePtr->DeviceApi() == GxApi_Vulkan, g_horizonOnlyTiles);
+    ++TerrainHorizon::drawn;
+    CGxTex* diffuse = fogEnd > 1.f ? HorizonTexture(*area) : nullptr;
+    if (diffuse) {
+        ++TerrainHorizon::textured;
+        g_theGxDevicePtr->RsSet(GxRs_Texture0, diffuse);
+        g_theGxDevicePtr->RsSet(GxRs_Texture1, static_cast<void*>(nullptr));
+        GxRsSet(GxRs_ColorOp0, GxTexOp_Mod2x);
+        GxRsSet(GxRs_TextureCoord0, 0);
+        GxRsSet(GxRs_TextureShader0, 1);
+        GxRsSet(GxRs_BlendingMode, 0);
+    }
+    GxRsSet(GxRs_FogEnd, diffuse ? fogEnd * 2.0f : fogEnd);
     CImVector color = info->m_fog.m_color;
     GxRsSet(GxRs_FogColor, *reinterpret_cast<int32_t*>(&color));
     GxRsSet(GxRs_Lighting, 0);
@@ -277,11 +409,12 @@ void CMap::RenderLowDetail(CMapAreaLow* area) {
         }
 
         area->m_block->m_lastUsedFrame = CWorld::frameCnt;
-        GxPrimVertexPtr(area->m_block->m_buf, GxVBF_PC);
+        GxPrimVertexPtr(area->m_block->m_buf, GxVBF_PCT);
     } else {
-        CGxBuf* buf = g_theGxDevicePtr->BufStream(GxPoolTarget_Vertex, 16, 545);
+        ++TerrainHorizon::streamed;
+        CGxBuf* buf = g_theGxDevicePtr->BufStream(GxPoolTarget_Vertex, sizeof(CGxVertexPCT), 545);
         CMap::BuildLowDetailGridVertices(area, buf);
-        GxPrimVertexPtr(buf, GxVBF_PC);
+        GxPrimVertexPtr(buf, GxVBF_PCT);
     }
 
     uint32_t count;
@@ -333,7 +466,7 @@ void CMap::RenderLowDetail(CMapAreaLow* area) {
 // VERIFY: 894a0529 manual
 // OFFSET: 0x007D5150
 void CMap::BuildLowDetailGridVertices(CMapAreaLow* area, CGxBuf* buf) {
-    CGxVertexPC* vertex = reinterpret_cast<CGxVertexPC*>(g_theGxDevicePtr->BufLock(buf));
+    CGxVertexPCT* vertex = reinterpret_cast<CGxVertexPCT*>(g_theGxDevicePtr->BufLock(buf));
     uint32_t index = 0;
     float x = area->m_topLeft.x;
 
@@ -341,10 +474,12 @@ void CMap::BuildLowDetailGridVertices(CMapAreaLow* area, CGxBuf* buf) {
         float y = area->m_topLeft.y;
 
         for (int32_t col = 0; col < 17; col++) {
+            vertex->tc = C2Vector(TerrainHorizon::UV(col, false), TerrainHorizon::UV(row, false));
             vertex->p.x = x;
             vertex->p.y = y;
+            const int shade = TerrainHorizon::Shade(area->m_heights, index);
             vertex->p.z = area->m_heights[index++];
-            vertex->c = CImVector(0xFF, 0xFF, 0xFF, 0xFF);
+            vertex->c = CImVector(shade - 8, shade + 3, shade, 255);
             vertex++;
             y -= 33.333332f;
         }
@@ -360,8 +495,10 @@ void CMap::BuildLowDetailGridVertices(CMapAreaLow* area, CGxBuf* buf) {
         for (int32_t col = 0; col < 16; col++) {
             vertex->p.x = x;
             vertex->p.y = y;
+            vertex->tc = C2Vector(TerrainHorizon::UV(col, true), TerrainHorizon::UV(row, true));
+            const int shade = TerrainHorizon::Shade(area->m_heights, index);
             vertex->p.z = area->m_heights[index++];
-            vertex->c = CImVector(0xFF, 0xFF, 0xFF, 0xFF);
+            vertex->c = CImVector(shade - 8, shade + 3, shade, 255);
             vertex++;
             y -= 33.333332f;
         }
@@ -411,6 +548,9 @@ void CMap::BuildLowDetailGridIndices(uint16_t* holes, int32_t pass, CGxBuf* buf)
 // VERIFY: f803b515 manual
 // OFFSET: 0x007CC770
 void CMapLowDetail::Unload() {
+    // Seamless swaps can bypass PurgeMaps. Vertex blocks point back to their
+    // owning area, so detach them before freeing any areas.
+    this->Purge();
     for (uint32_t i = 0; i < 4096; i++) {
         if (this->m_areas[i]) {
             CMap::FreeAreaLow(this->m_areas[i]);

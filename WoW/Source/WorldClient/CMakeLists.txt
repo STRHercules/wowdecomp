@@ -13,3 +13,7 @@ target_link_libraries(WorldClient
     PRIVATE
         Extension
 )
+
+if (WOWDECOMP_RETAIL_ASSETS)
+    target_link_libraries(WorldClient PRIVATE RetailAssets)
+endif()

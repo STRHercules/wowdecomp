@@ -67,7 +67,8 @@ an ancestor `.build.info`, `.build.db`, `.build.config` or `versions` manifest;
 the MPQ-based Wrath client folder is supported.
 
 The sample pins the installed Forever build
-1.60.1.70124. `build` is its build-config key; `cdn` is the **matching CDN-config
+1.60.1.71346 (product `wowf`; moved from beta 1.60.1.70124 on 13 Dec 2026, whose CDN no longer serves the core
+Zephras Isle root ADTs). `build` is its build-config key; `cdn` is the **matching CDN-config
 key**, and `version` is that build's version. Obtain all three from the same
 installation's `.build.info` or version manifest. With `cdn`, the adapter persists
 an exact `versions` manifest: CascLib otherwise combines the pinned older build

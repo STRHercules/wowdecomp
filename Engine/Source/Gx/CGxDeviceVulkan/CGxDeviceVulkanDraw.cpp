@@ -3,6 +3,9 @@
 // mask, fill mode, depth bias and shaders read off the device at Draw time and recorded into the
 // frame's render pass; the D3D placement of the viewport and scissor; the projection in D3D's depth
 // range.
+#include "Engine/Source/Gx/GxRigid.h"
+#include "Engine/Source/Gx/RigidDepth.h"
+#include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Shaders.hpp"
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -73,14 +76,24 @@ namespace {
 // registers are flushed as D3D's IShaderConstantsFlush does, and a draw of the translated family
 // carries them as its uniform slice.
 void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
+    this->DrawInternal(batch, count, 1);
+}
+
+bool GxRigid::TryDraw(CGxBatch& batch, uint32_t instances) {
+    if (instances < 2 || instances > Capacity || g_theGxDevicePtr->DeviceApi() != GxApi_Vulkan)
+        return false;
+    return static_cast<CGxDeviceVulkan*>(g_theGxDevicePtr)->DrawInternal(&batch, 1, instances);
+}
+
+bool CGxDeviceVulkan::DrawInternal(CGxBatch* batch, int32_t count, uint32_t rigidInstances) {
     if (!this->m_context || this->m_intF5C) {
-        return;
+        return false;
     }
 
     this->IRsSync(0);
 
     if (!batch || !this->m_drawPath || !this->m_primVertexMask) {
-        return;
+        return false;
     }
 
     // A colour target the frame could not take (a texture without an image: a format the device
@@ -88,13 +101,13 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
     CGxTex* colourTarget = this->m_textureTarget[GxBuffers_Color].m_texture;
 
     if (colourTarget && !frame::Target()) {
-        return;
+        return false;
     }
 
     // The frame first: resolving a pool stamps its chunk with the frame that binds it, which has to
     // be the frame the draw is recorded in.
     if (!frame::Pass()) {
-        return;
+        return false;
     }
 
     // The target's image is named by this frame: it outlives the frame's GPU work.
@@ -103,18 +116,17 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
     }
 
     pipelines::Draw d;
+    d.rigidInstances = rigidInstances;
+        d.allowRigidFallback = rigidInstances > 1;
     CGxBuf* streamBufs[pipelines::kMaxStreams] = {};
     bool havePosition = false;
 
-    for (uint32_t a = 0; a < GxVAs_Last && a < pipelines::kAttribCount; a++) {
-        if (!(this->m_primVertexMask & (1u << a))) {
-            continue;
-        }
-
+    constexpr uint32_t attributes = GxVAs_Last < pipelines::kAttribCount ? GxVAs_Last : pipelines::kAttribCount;
+    for (uint32_t a : pipelines::ActiveSlots{this->m_primVertexMask & ((1u << attributes) - 1)}) {
         CGxBuf* buf = this->m_primVertexFormatBuf[a];
 
         if (!buf || !buf->m_pool) {
-            return;
+            return false;
         }
 
         uint32_t stream;
@@ -127,13 +139,13 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
 
         if (stream == d.streamCount) {
             if (d.streamCount == pipelines::kMaxStreams) {
-                return;
+                return false;
             }
 
             VkBuffer vb = VK_NULL_HANDLE;
 
             if (!this->IPoolBuffer(buf->m_pool, vb)) {
-                return;
+                return false;
             }
 
             streamBufs[stream] = buf;
@@ -147,7 +159,7 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
         VkFormat format;
 
         if (attrib.m_type >= 7 || !AttribFormat(attrib.m_type, format)) {
-            return;
+            return false;
         }
 
         d.streams[stream].stride += s_attribSize[attrib.m_type];
@@ -163,7 +175,7 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
     }
 
     if (!havePosition) {
-        return;
+        return false;
     }
 
     // A masked subset of an interleaved vertex still advances by the full vertex size.
@@ -178,7 +190,7 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
         indexBuf = this->m_primIndexBuf;
 
         if (!indexBuf || !indexBuf->m_pool || !this->IPoolBuffer(indexBuf->m_pool, d.indexBuffer)) {
-            return;
+            return false;
         }
 
         d.indexed = true;
@@ -196,20 +208,18 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
     this->IShaderConstantsFlush();
     const uint32_t samplerMask = this->IShaderPrograms(d);
 
-    for (uint32_t stage = 0; stage < pipelines::kTextureStages; stage++) {
-        if (samplerMask & (1u << stage)) {
-            this->ITexResolve(static_cast<CGxTex*>(this->m_appRenderStates[GxRs_Texture0 + stage].m_value.m_data.p), stage, d);
+    for (uint32_t stage : pipelines::Samplers(samplerMask)) {
+        this->ITexResolve(static_cast<CGxTex*>(this->m_appRenderStates[GxRs_Texture0 + stage].m_value.m_data.p), stage, d);
 
-            // Not in the original binary: a texture an HD material put on this stage (GxEffects::SetDrawTexture)
-            gxvk::vk::effects::DrawTexture over;
-            if (gxvk::vk::effects::DrawTextureFor(stage, over)) {
-                pipelines::Texture& t = d.textures[stage];
-                t.view = over.view;
-                t.imageId = over.id;
-                t.samplerKey = over.key;
-                t.cube = false;
-                d.textureMask |= 1u << stage;
-            }
+        // Not in the original binary: a texture an HD material put on this stage (GxEffects::SetDrawTexture)
+        gxvk::vk::effects::DrawTexture over;
+        if (gxvk::vk::effects::DrawTextureFor(stage, over)) {
+            pipelines::Texture& t = d.textures[stage];
+            t.view = over.view;
+            t.imageId = over.id;
+            t.samplerKey = over.key;
+            t.cube = false;
+            d.textureMask |= 1u << stage;
         }
     }
 
@@ -248,10 +258,11 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
     pixelRows[15 * 4 + 3] = fogOn ? 1.0f : 0.0f;
     d.pixelRegs = pixelRows;
     d.vertexRegs = this->m_vertexRegs;
+    d.versions = &this->m_paletteVersions;
     d.pixelExtra = d.pixelExtraRows ? this->m_pixelRegs + pipelines::kPixelRows * 4 : nullptr;
 
     if (!this->IPlaceD3d(d.viewport, d.scissor)) {
-        return;
+        return false;
     }
 
     d.viewport.x += kD3d9CentreShift;
@@ -261,9 +272,46 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
     VkCommandBuffer cmd = frame::Pass();
 
     if (!cmd) {
-        return;
+        return false;
     }
 
+    static thread_local float compact[pipelines::kVertexRowsXL*4];
+    if (rigidInstances > 1 && RigidDepth::current && RigidDepth::Active() &&
+        !colourTarget && !frame::QueryActive() && !frame::Target() &&
+        frame::DepthFormat() != VK_FORMAT_D16_UNORM && d.depthTest &&
+        (d.depthFunc == 0 || d.depthFunc == 3) && !d.wireframe && d.depthBias == 0.f &&
+        (d.vertexRows == pipelines::kVertexRowsXL || d.vertexRows == pipelines::kVertexRowsLarge) && d.vertexRecord && d.fragmentRecord &&
+        d.vertex == pipelines::VertexProgram::Translated && d.fragment == pipelines::FragmentProgram::Translated &&
+        gxvk::vk::shaders::RigidProjection(d.vertexRecord->spv) &&
+        gxvk::vk::shaders::PreservesDepth(d.fragmentRecord->spv)) {
+        using namespace RigidDepth;
+        GroundDepth::View live{};
+        live.width = view.width;
+        live.height = view.height;
+        for (unsigned i=0; i<16; ++i) live.m[i] = d.vertexRegs[8+(i%4)*4+i/4];
+        live.left = (d.viewport.x-kD3d9CentreShift)/live.width;
+        live.top = (d.viewport.y-kD3d9CentreShift)/live.height;
+        live.right = (d.viewport.x-kD3d9CentreShift+d.viewport.width)/live.width;
+        live.bottom = (d.viewport.y-kD3d9CentreShift+d.viewport.height)/live.height;
+        live.minZ = d.viewport.minDepth;
+        live.maxZ = d.viewport.maxDepth;
+        if (gathering && objects.empty()) view = live;
+        if (!std::memcmp(&live,&view,sizeof live)) {
+            const auto kept = Filter(*current,d.vertexRegs,rigidInstances,compact,d.vertexRows);
+            if (!kept) {
+                savedInLayer += rigidInstances;
+                removed += rigidInstances;
+                ++skipped;
+                return true;
+            }
+            if (kept < rigidInstances) {
+                d.vertexRegs = compact;
+                d.versions = nullptr;
+                d.rigidInstances = kept;
+                d.allowRigidFallback = kept > 1;
+            }
+        }
+    }
     const bool recorded = pipelines::Record(cmd, frame::RenderPass(), frame::PassGeneration(), frame::Serial(), frame::Slot(), d);
     static bool loggedLiquid = false;
     if (!loggedLiquid && d.fragmentRecord && std::strstr(gxvk::vk::manifest::FirstName(*d.fragmentRecord), "Liquid")) {
@@ -273,9 +321,13 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
                          d.count, d.textureMask, d.params[0]);
     }
     if (!recorded) {
-        return;
+        return false;
     }
 
+    if (rigidInstances != d.rigidInstances) {
+        RigidDepth::savedInLayer += rigidInstances - d.rigidInstances;
+        RigidDepth::removed += rigidInstances - d.rigidInstances;
+    }
     GxPerfCountBatch(batch);
 
     for (uint32_t stream = 0; stream < d.streamCount; stream++) {
@@ -285,6 +337,7 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
     if (indexBuf) {
         this->INoteBufDrawn(indexBuf);
     }
+    return true;
 }
 
 // The texture transforms of stages 0 and 1 as CGxDeviceD3d::IXformSetTex (0x006A5AA0) sets them for

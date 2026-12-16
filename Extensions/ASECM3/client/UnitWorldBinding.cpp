@@ -215,6 +215,7 @@ void Draw(CM2Model* model,int32_t packet,uint32_t flags,uint32_t pass){
 }
 void Disconnect(Binding& b,CGUnit_C*){if(b.proxy){UnregisterModelAttachments(b.proxy);proxies.erase(b.proxy);b.proxy=nullptr;}}
 }
+bool IsWorldProxy(CM2Model* model){return proxies.find(model)!=proxies.end();}
 bool QueueUnitWorldModel(CM2Scene* scene,CM2Model* model,uint32_t& elementIndex){
  const auto p=proxies.find(model);if(p==proxies.end())return false;
  if(p->second->proxy!=model)return false;

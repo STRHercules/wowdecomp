@@ -22,6 +22,8 @@ class CWorldParam {
     static CVar* cvar_baseMip;
     static CVar* cvar_horizonFarClip;
 static CVar* cvar_fogDistanceScale;
+static CVar* cvar_terrainDetailDistance;
+    static CVar* cvar_terrainDetailCap;
     static CVar* cvar_horizonNearClip;
     static CVar* cvar_showFootprints;
     static CVar* cvar_bspCache;

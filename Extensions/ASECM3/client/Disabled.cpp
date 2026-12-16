@@ -4,6 +4,7 @@
 #include "AttachmentRegistry.h"
 #include "PlayerCamera.h"
 namespace ASECM3::Client {
+bool IsWorldProxy(CM2Model*){return false;}
 bool QueueUnitWorldModel(CM2Scene*,CM2Model*,uint32_t&){return false;}
 void DrawUnitWorldModel(CM2Model*,int32_t,uint32_t,uint32_t){}
 bool HasUnitWorldModel(const CGUnit_C*){return false;}

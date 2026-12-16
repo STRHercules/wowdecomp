@@ -1,0 +1,66 @@
+#version 450
+// World-space placement bounds persist across changes in the camera.
+// Only the survey uses these results. A sphere need not bound animated vertices.
+layout(local_size_x=64) in;
+layout(binding=0) uniform sampler2D tiles;
+layout(binding=1) uniform sampler2D bounds;
+layout(binding=17,r32f) uniform writeonly image2D mask;
+layout(push_constant) uniform Params {
+    mat4 clip;
+    vec4 rect;
+    vec4 extentDepth;
+    vec3 eye;
+    uint count;
+} p;
+
+bool hidden(vec4 sphere) {
+    vec3 c = sphere.xyz - p.eye;
+    float r = sphere.w;
+    if (!(r > 0 && dot(c,c) > (8+r)*(8+r))) return false;
+    vec2 lo = vec2(1), hi = vec2(0);
+    float nearest = 1;
+    for (int i=0; i<8; ++i) {
+        vec3 corner = c + vec3((i&1)!=0?r:-r, (i&2)!=0?r:-r, (i&4)!=0?r:-r);
+        vec4 q = p.clip * vec4(corner,1);
+        if (!(q.w > 0) || isinf(q.w)) return false;
+        vec3 v = q.xyz/q.w;
+        vec2 uv = vec2(.5) + vec2(.5,-.5)*v.xy;
+        if (!(all(greaterThanEqual(uv,vec2(0))) && all(lessThanEqual(uv,vec2(1))) &&
+              v.z > 0 && v.z <= 1)) return false;
+        lo = min(lo,uv);
+        hi = max(hi,uv);
+        nearest = min(nearest,v.z);
+    }
+    vec2 span = p.rect.zw - p.rect.xy;
+    ivec2 a = ivec2((p.rect.xy + lo*span)*p.extentDepth.xy/8) - 1;
+    ivec2 b = ivec2((p.rect.xy + hi*span)*p.extentDepth.xy/8) + 1;
+    if (any(lessThan(a,ivec2(0))) || any(greaterThanEqual(b,textureSize(tiles,0)))) return false;
+    // Bound the work of a single lane for near-screen-sized placements.
+    if ((b.x-a.x+1)*(b.y-a.y+1) > 1024) return false;
+    float limit = p.extentDepth.z + nearest*(p.extentDepth.w-p.extentDepth.z) - .000002;
+    for (int y=a.y; y<=b.y; ++y)
+        for (int x=a.x; x<=b.x; ++x) {
+            float z = texelFetch(tiles,ivec2(x,y),0).r;
+            if (!(z > 0 && z < limit)) return false;
+        }
+    return true;
+}
+// Sixteen bits per float keep every mask exactly representable, including
+// on devices that canonicalize NaNs. All lanes participate in the barriers.
+shared uint bits[4];
+void main() {
+    uint id = gl_GlobalInvocationID.x;
+    uint lane = gl_LocalInvocationID.x;
+    if (lane < 4) bits[lane] = 0;
+    barrier();
+    if (id < p.count) {
+        ivec2 slot = ivec2(id%256u,id/256u);
+        if (hidden(texelFetch(bounds,slot,0)))
+            atomicOr(bits[lane/16],1u << (lane%16));
+    }
+    barrier();
+    if (lane < 4) {
+        uint word = gl_WorkGroupID.x*4 + lane;
+        imageStore(mask,ivec2(word%16u,word/16u),vec4(float(bits[lane])));
+    }
+}

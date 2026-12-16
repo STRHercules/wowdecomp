@@ -50,6 +50,7 @@ class CGxDeviceVulkan : public CGxDevice {
     // The device's constant registers (D3D's SetVertexShaderConstantF / SetPixelShaderConstantF
     // targets): the engine's shadow constants are moved here by their dirty ranges at each draw,
     // and persist across the shadow's per-present clear as D3D's registers do.
+    gxvk::vk::pipelines::PaletteVersions m_paletteVersions;
     float m_vertexRegs[ShadowConstants::Count * 4];
     float m_pixelRegs[ShadowConstants::Count * 4];
     // The hardware cursor: a Win32 cursor built from the engine's 32x32 cursor image, remade when
@@ -87,6 +88,7 @@ class CGxDeviceVulkan : public CGxDevice {
     virtual void XformSetProjection(const C44Matrix& matrix);
     virtual void XformSetView(const C44Matrix& matrix);
     virtual void Draw(CGxBatch* batch, int32_t count);
+    bool DrawInternal(CGxBatch* batch, int32_t count, uint32_t rigidInstances);
     virtual void PrimPointSize(float size);
     virtual void PrimLineWidth(float width);
     virtual void PoolSizeSet(CGxPool* pool, uint32_t size);

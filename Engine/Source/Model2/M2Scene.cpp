@@ -1,14 +1,26 @@
 #include <cfloat>
+#include "Engine/Source/Base/TurnCosts.h"
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <new>
 #include <xmmintrin.h>
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <vector>
+#include <optional>
+#include "Engine/Source/Base/SwapProfile.h"
+#include "Engine/Source/Model2/WorldDoodads.h"
+#include "Engine/Source/Model2/ModelPreparation.h"
 #include "Engine/Source/Model2/M2Scene.h"
 #include "Engine/Source/Retail/SourceContext.h"
 #include "Extensions/ASECM3/client/UnitWorldBinding.h"
 #include "Engine/Source/Base/ObjectAlloc.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
+#include "Engine/Source/Gx/GxRigid.h"
 #include "Engine/Source/Model2/M2Cache.h"
 #include "Engine/Source/Model2/M2Light.h"
 #include "Engine/Source/Model2/M2Model.h"
@@ -39,7 +51,7 @@ uint32_t CM2Scene::s_optFlags = 0xFFFFFFFF;
 static const float s_lightGridScale = 0.05f;
 
 // STATIC: 0x00D40DA0
-static uint32_t s_doodadHash[251];
+static std::vector<uint32_t> s_doodadHash;
 
 // VERIFY: abe62346 auto
 // OFFSET: 0x0081C990
@@ -52,6 +64,7 @@ void CM2Scene::SetTime(uint32_t time) {
 // VERIFY: fb95d1fc auto
 // OFFSET: 0x0081C9C0
 void CM2Scene::AdvanceTime(uint32_t delta) {
+    SwapProfile::Scope timeProfile(SwapProfile::ANIMTIME);
     this->m_time += delta;
     this->m_cache->UpdateShared();
     this->m_cache->GarbageCollect(0);
@@ -200,22 +213,18 @@ void CM2Scene::SetProjectTextureCallback(void (*callback)(const CAaBox&, const C
 // VERIFY: 48d6ecf1 manual
 // OFFSET: 0x0081CC50
 static uint32_t __stdcall HashDoodadElement(const M2Element* element) {
-    const CM2Model* model = element->m_model;
-    const CM2Lighting* lighting = model->m_currentLighting;
-    uint32_t colorIndex = element->m_batch->m_colorIndex;
-
-    const uint32_t* light = reinterpret_cast<const uint32_t*>(lighting);
-    uint32_t hash = light[23] + 19 * (light[22] + 19 * (light[21] + 19 * (light[26] + 19 * (light[25] + 19 * (19 * (light[48] + 19 * (light[47] + 19 * (19 * (light[43] + 19 * (light[42] + 19 * (element->m_index + 19 * static_cast<uint32_t>(reinterpret_cast<uintptr_t>(model->m_shared))))) + light[46]))) + light[24])))));
-
-    if (colorIndex < model->m_shared->m_data->m_colors.m_count) {
-        const uint32_t* color = reinterpret_cast<const uint32_t*>(&model->m_colors[colorIndex].m_colorTrack.m_currentValue);
-        hash = color[2] + 19 * (color[1] + 19 * (19 * hash + color[0]));
+    // Hash stable group identity. The old raw lighting offsets read different
+    // fields on x64. SortDoodad still verifies exact material and lighting equality.
+    const uintptr_t mesh = reinterpret_cast<uintptr_t>(element->m_model->m_shared);
+    uint32_t h = static_cast<uint32_t>(mesh >> 4) ^ (element->m_index * 0x9E3779B1u);
+    const auto* lighting = element->m_model->m_currentLighting;
+    for (unsigned i = 0; i < lighting->m_lightCount && i < 4; ++i) {
+        const auto key = reinterpret_cast<uintptr_t>(lighting->m_lights[i]);
+        h = (h ^ static_cast<uint32_t>(key >> 4)) * 0x9e3779b1u;
     }
-
-    const uint32_t* diffuse = reinterpret_cast<const uint32_t*>(&model->m_diffuseColor);
-    const uint32_t* emissive = reinterpret_cast<const uint32_t*>(&model->m_emissiveColor);
-
-    return reinterpret_cast<const uint32_t*>(&model->unk_01B8)[0] + 19 * (emissive[2] + 19 * (emissive[1] + 19 * (19 * (diffuse[2] + 19 * (diffuse[1] + 19 * (19 * hash + diffuse[0]))) + emissive[0])));
+    h ^= h >> 16;
+    h *= 0x85ebca6bu;
+    return h ^ (h >> 13);
 }
 
 // VERIFY: 3a0615ca auto
@@ -1030,6 +1039,26 @@ int32_t CM2Scene::SortDoodad(uint32_t a, uint32_t b, const void* param) {
     const CM2Lighting* lightingA = modelA->m_currentLighting;
     const CM2Lighting* lightingB = modelB->m_currentLighting;
 
+    // Equality check only (the actual sort uses SortDoodadProxy). Replacements
+    // and shader permutations must never borrow the first model's draw state.
+    if (elementA->m_batch != elementB->m_batch || elementA->m_skinSection != elementB->m_skinSection ||
+        elementA->m_effect != elementB->m_effect || elementA->m_alpha != elementB->m_alpha ||
+        elementA->m_vertexPermute != elementB->m_vertexPermute || elementA->m_pixelPermute != elementB->m_pixelPermute ||
+        elementA->m_shadowValue != elementB->m_shadowValue) return 1;
+    const auto* batch = elementA->m_batch;
+    const auto* data = modelA->m_shared->m_data;
+    for (uint32_t i = 0; i < batch->m_textureCount; ++i) {
+        const uint32_t combo = batch->m_textureComboIndex + i;
+        if (combo >= data->m_textureCombos.m_count) return 1;
+        const auto texture = data->m_textureCombos[combo];
+        if (texture >= data->m_textures.m_count || !modelA->m_textures || !modelB->m_textures ||
+            modelA->m_textures[texture] != modelB->m_textures[texture]) return 1;
+    }
+    if (!GxRigid::SameLights(*lightingA, *lightingB)) return 1;
+    if (lightingA != lightingB && (lightingA->m_flags != lightingB->m_flags ||
+        lightingA->m_fogDensity != lightingB->m_fogDensity || lightingA->m_fogScale != lightingB->m_fogScale ||
+        lightingA->m_sunDir != lightingB->m_sunDir || lightingA->m_sunSpecular != lightingB->m_sunSpecular)) return 1;
+
     if (lightingA != lightingB) {
         if (lightingB->m_fogStart > lightingA->m_fogStart) {
             return -1;
@@ -1749,6 +1778,18 @@ CM2Scene::~CM2Scene() {
     delete[] this->m_hitVerts;
 }
 
+// Keep Storm construction, ordering and indices. Reuse the high-water
+// allocation on subsequent frames without changing small UI scenes.
+static M2Element* NewDrawElement(TSGrowableArray<M2Element>& elements) {
+    if (elements.m_count == elements.m_alloc) {
+        if (const auto extra = WorldDoodads::DrawListIncrement(elements.m_count)) {
+            TurnCosts::Scope growth(TurnCosts::ListGrowth);
+            elements.Reserve(extra, 0);
+        }
+    }
+    return elements.New();
+}
+
 // VERIFY: 7bb79c57 manual
 // OFFSET: 0x00821930
 M2Element* CM2Scene::AddParticleElement(CParticleEmitter2* emitter, CM2Model* model, float depth, float alpha, int32_t split, uint32_t& index, uint32_t& additiveCount) {
@@ -1756,7 +1797,7 @@ M2Element* CM2Scene::AddParticleElement(CParticleEmitter2* emitter, CM2Model* mo
         return nullptr;
     }
 
-    M2Element* element = this->m_elements.New();
+    M2Element* element = NewDrawElement(this->m_elements);
 
     if (!element) {
         return nullptr;
@@ -1793,6 +1834,136 @@ M2Element* CM2Scene::AddParticleElement(CParticleEmitter2* emitter, CM2Model* mo
     return element;
 }
 
+namespace {
+    void AnimateRoot(CM2Scene* scene, CM2Model* model) {
+        if (model->m_fFlags & 0x1000) {
+            model->AnimateMTSimple(&scene->m_view, C3Vector(1.0f, 1.0f, 1.0f), C3Vector(0.0f, 0.0f, 0.0f), 1.0f, 1.0f);
+        } else {
+            model->AnimateMT(&scene->m_view, C3Vector(1.0f, 1.0f, 1.0f), C3Vector(0.0f, 0.0f, 0.0f), 1.0f, 1.0f);
+        }
+    }
+
+    // Not in the original: AnimateMT over every core rather than the main thread and the cache's one helper (which
+    // took every other model). The two-way split shows AnimateMT of one root model touches nothing another reads;
+    // the main thread works too and waits for the rest. Retail cities animate 5000-11000 doodads a frame.
+    // shortcut: the workers are never joined (they idle on a condition variable until the process exits).
+    struct AnimatePool {
+        std::vector<std::thread> threads;
+        std::mutex lock;
+        std::condition_variable start, done;
+        uint64_t generation = 0;
+        uint32_t busy = 0;
+        CM2Scene* scene = nullptr;
+        std::vector<CM2Model*> models;
+        std::atomic<size_t> next { 0 };
+        bool sorting = false;
+        // A bounded synchronous dispatch. The owner retains all inputs and
+        // output storage until every animation worker has crossed Wait().
+        void* contextData = nullptr;
+        void (*prepare)(void*, size_t, bool) = nullptr;
+        size_t blockCount = 0;
+
+        template<class Fn>
+        void Prepare(size_t count, Fn& fn) {
+            contextData = &fn;
+            blockCount = count;
+            prepare = [](void* p, size_t i, bool owner) { (*static_cast<Fn*>(p))(i, owner); };
+            Begin(nullptr, false, 0);
+            Work(true);
+            Wait();
+            prepare = nullptr;
+            contextData = nullptr;
+        }
+
+        void Work(bool owner = false) {
+            if (prepare) {
+                for (size_t i; (i = next.fetch_add(1, std::memory_order_relaxed)) < blockCount; )
+                    prepare(contextData, i, owner);
+                return;
+            }
+            if (this->sorting) {
+                for (size_t pass; (pass = this->next.fetch_add(1, std::memory_order_relaxed)) < 3; ) {
+                    auto& list = this->scene->m_passElements[pass];
+                    M2HeapSort(pass == 0 ? CM2Scene::SortOpaque : CM2Scene::SortTransparent,
+                               list.m_data, list.m_count, this->scene);
+                }
+                return;
+            }
+            for (size_t i; (i = this->next.fetch_add(1, std::memory_order_relaxed)) < this->models.size(); ) {
+                AnimateRoot(this->scene, this->models[i]);
+            }
+        }
+
+        void Ensure(HPROPCONTEXT context) {
+            if (!this->threads.empty()) {
+                return;
+            }
+
+            const unsigned cores = std::thread::hardware_concurrency();
+            const unsigned workers = std::clamp(cores > 2 ? cores - 2 : 1u, 1u, 12u);
+
+            for (unsigned i = 0; i < workers; i++) {
+                this->threads.emplace_back([this, context] {
+                    PropSelectContext(context);
+                    uint64_t seen = 0;
+
+                    while (true) {
+                        {
+                            std::unique_lock<std::mutex> guard(this->lock);
+                            this->start.wait(guard, [&] { return this->generation != seen; });
+                            seen = this->generation;
+                        }
+
+                        this->Work();
+                        std::lock_guard<std::mutex> guard(this->lock);
+
+                        if (--this->busy == 0) {
+                            this->done.notify_one();
+                        }
+                    }
+                });
+                this->threads.back().detach();
+            }
+        }
+
+        void Run(CM2Scene* forScene, HPROPCONTEXT context) {
+            if (this->models.size() < 64) { // not worth waking anyone
+                for (CM2Model* model : this->models) {
+                    AnimateRoot(forScene, model);
+                }
+
+                return;
+            }
+
+            this->Ensure(context);
+            this->Dispatch(forScene, false);
+        }
+
+        void Begin(CM2Scene* forScene, bool sortPasses, size_t first) {
+            {
+                std::lock_guard<std::mutex> guard(this->lock);
+                this->scene = forScene;
+                this->sorting = sortPasses;
+                this->next.store(first, std::memory_order_relaxed);
+                this->busy = static_cast<uint32_t>(this->threads.size());
+                this->generation++;
+            }
+            this->start.notify_all();
+        }
+
+        void Dispatch(CM2Scene* forScene, bool sortPasses) {
+            Begin(forScene, sortPasses, 0);
+            Work();
+            Wait();
+        }
+
+        void Wait() {
+            std::unique_lock<std::mutex> guard(this->lock);
+            this->done.wait(guard, [&] { return this->busy == 0; });
+        }
+    } s_animatePool;
+}
+
 // VERIFY: d0feeb6c manual
 // OFFSET: 0x00821A20
 int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
@@ -1811,27 +1982,16 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
     this->m_viewInv = this->m_view.Inverse(this->m_view.Determinant());
 
     if (this->m_cache->m_flags & 4) {
-        this->m_cache->BeginThread(&CM2Scene::AnimateThread, this);
+        SwapProfile::Scope profile(SwapProfile::ANIMMT);
+        s_animatePool.models.clear();
 
-        for (CM2Model* model = this->m_animateList; model; ) {
+        for (CM2Model* model = this->m_animateList; model; model = model->m_animateNext) {
             if (!model->m_attachParent) {
-                if (model->m_fFlags & 0x1000) {
-                    model->AnimateMTSimple(&this->m_view, C3Vector(1.0f, 1.0f, 1.0f), C3Vector(0.0f, 0.0f, 0.0f), 1.0f, 1.0f);
-                } else {
-                    model->AnimateMT(&this->m_view, C3Vector(1.0f, 1.0f, 1.0f), C3Vector(0.0f, 0.0f, 0.0f), 1.0f, 1.0f);
-                }
+                s_animatePool.models.push_back(model);
             }
-
-            CM2Model* next = model->m_animateNext;
-
-            if (!next) {
-                break;
-            }
-
-            model = next->m_animateNext;
         }
 
-        this->m_cache->WaitThread();
+        s_animatePool.Run(this, this->m_cache->m_propContext);
     } else {
         for (CM2Model* model = this->m_animateList; model; model = model->m_animateNext) {
             if (model->m_attachParent) {
@@ -1846,15 +2006,18 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
         }
     }
 
+    std::optional<SwapProfile::Scope> stProfile(std::in_place, SwapProfile::ANIMST);
     for (CM2Model* model = this->m_animateList; model; model = model->m_animateNext) {
         if (!model->m_attachParent) {
             model->AnimateST();
         }
     }
+    stProfile.reset();
 
     // Not in the original: every root model animated this frame, on the main thread, before
     // lighting setup; skipped entirely when no ModelScript is registered.
     if (!ScriptRegistry<ModelScript>::ScriptPointerList.empty()) {
+        SwapProfile::Scope hookProfile(SwapProfile::ANIMHOOK);
         for (CM2Model* model = this->m_animateList; model; model = model->m_animateNext) {
             if (!model->m_attachParent) {
                 sExtensionMgr->OnModelAnimated(model);
@@ -1862,6 +2025,7 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
         }
     }
 
+    std::optional<SwapProfile::Scope> lightProfile(std::in_place, SwapProfile::ANIMLIGHT);
     while (this->m_animateList) {
         CM2Model* model = this->m_animateList;
         this->m_animateList = model->m_animateNext;
@@ -1869,6 +2033,8 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
         model->m_animateNext = nullptr;
         model->SetupLighting();
     }
+    lightProfile.reset();
+    SwapProfile::Scope elementProfile(SwapProfile::ANIMLIST);
 
     this->m_doodadElements.m_count = 0;
 
@@ -1879,61 +2045,26 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
     this->m_elements.m_count = 0;
 
     uint32_t elementIndex = 0;
-
-    while (this->m_drawList) {
-        CM2Model* model = this->m_drawList;
-        this->m_drawList = model->m_drawNext;
-        model->m_fFlags &= ~0x10008u;
-        model->m_drawPrev = nullptr;
-        model->m_drawNext = nullptr;
-
-        if (!model->IsDrawable(0, 0) || (model->m_fFlags & 0x4000)) {
-            continue;
-        }
-
-        CM2Lighting* lighting = model->m_currentLighting;
-        M2Data* data = model->m_shared->m_data;
-        int32_t above = lighting->m_flags & 0x20;
-        int32_t below = lighting->m_flags & 0x40;
-
-        if (above && below) {
-            C3Vector center((data->m_bounds.m_extent.b.x + data->m_bounds.m_extent.t.x) * 0.5f, (data->m_bounds.m_extent.t.y + data->m_bounds.m_extent.b.y) * 0.5f, 0.5f * (data->m_bounds.m_extent.t.z + data->m_bounds.m_extent.b.z));
-            const C44Matrix& matrix = model->m_matrixF4;
-            float radius = sqrtf(matrix.a2 * matrix.a2 + matrix.a1 * matrix.a1 + matrix.a0 * matrix.a0) * data->m_bounds.m_radius;
-            C3Vector position = center * matrix;
-            const C4Plane& plane = lighting->m_liquidPlane;
-            float dist = plane.n.y * position.y + plane.n.z * position.z + position.x * plane.n.x + plane.d;
-
-            above = 1;
-
-            if (-radius > dist) {
-                above = 0;
-            }
-
-            below = radius >= dist;
-
-            if (!(this->m_cache->m_flags & 2) && above && radius >= dist) {
-                below = this->m_liquidTypeId != 0;
-                above = this->m_liquidTypeId == 0;
-            }
-        }
-
-        M2ModelOptGeo* optGeo = model->m_optGeo;
-        M2SkinProfile* skinData = model->m_shared->m_skinData;
-        int32_t optimized = optGeo != nullptr;
-        int32_t depthSort = (this->m_cache->m_flags & 1) && !(model->m_flags & 1) && (model->m_fFlags & 0x40);
-        uint32_t batchCount = optGeo ? optGeo->m_batchCount : skinData->m_batches.m_count;
-
-        // An M3-bound unit queues its own draw packets and suppresses the placeholder model's batches.
-        if (ASECM3::Client::QueueUnitWorldModel(this, model, elementIndex)) {
-            batchCount = 0;
-        }
-
-        // NOT IN BINARY. A retail state kit's gradient makes the mount translucent (Spectral Bear, Scarlet Lady).
-        float retailAlpha = 1.0f;
-        C3Vector retailGlow;
-        model->GetRetailGlow(retailGlow, &retailAlpha);
-
+    namespace Prep = ModelPreparation;
+    struct Input {
+        CM2Model* model;
+        uint32_t batchCount, offset;
+        float retailAlpha;
+        bool worldRigid, above, below, depthSort;
+    };
+    // The kernel only reads settled model data. The serial sink writes
+    // directly to the scene, the parallel sink owns a disjoint block.
+    auto build = [this](const Input& input, auto& coverage, auto allocate, auto finish) {
+        auto* model = input.model;
+        auto* data = model->m_shared->m_data;
+        auto* lighting = model->m_currentLighting;
+        auto* optGeo = model->m_optGeo;
+        auto* skinData = model->m_shared->m_skinData;
+        const bool optimized = optGeo != nullptr;
+        const auto batchCount = input.batchCount;
+        const auto retailAlpha = input.retailAlpha;
+        const bool worldRigid = input.worldRigid, above = input.above, below = input.below;
+        const bool depthSort = input.depthSort;
         for (uint32_t i = 0; i < batchCount; i++) {
             M2Batch* batch;
             M2SkinSection* section;
@@ -1979,20 +2110,36 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
                 continue;
             }
 
-            M2Element* element = this->m_elements.New();
+            M2Element* element = allocate();
 
             if (!element) {
-                return 0;
+                return false;
             }
 
             if (projected) {
                 element->m_type = 1;
+            } else if (worldRigid && !transparent && alpha == 1.0f &&
+                       (batch->m_flags & 0x10) && !batch->m_materialLayer &&
+                       material->m_blendMode <= 1 && !(material->m_flags & 0x18) &&
+                       section->m_boneCount == 1 && section->m_boneInfluences == 1 &&
+                       !data->m_textureTransforms.m_count && batch->m_textureCount <= 2) {
+                element->m_type = 2;
+                ++coverage.nativeCandidates;
+                if (lighting->m_lightCount) ++coverage.litCandidates;
             } else if (!model->IsBatchDoodadCompatible(batch) || transparent) {
                 element->m_type = 0;
             } else {
                 element->m_type = 2;
             }
 
+            if (GxRigid::enabled && !projected && !transparent) {
+                ++coverage.opaque;
+                coverage.modelFlag += (model->m_fFlags & 0x10) != 0;
+                coverage.batchFlag += (batch->m_flags & 0x10) != 0;
+                coverage.rigidSection += section->m_boneCount == 1 && section->m_boneInfluences == 1;
+                coverage.localLights += model->m_currentLighting && model->m_currentLighting->m_lightCount;
+                coverage.compatible += element->m_type == 2;
+            }
             element->m_model = model;
             element->m_flags = 0;
 
@@ -2070,53 +2217,213 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
 
             element->m_sortDepth = sortDepth;
 
-            if (element->m_type == 2) {
-                this->m_doodadElements.New(elementIndex);
-            } else if (transparent == 1) {
-                if (projected) {
-                    if (!below) {
-                        this->m_passElements[1].New(elementIndex);
-                    } else {
-                        this->m_passElements[2].New(elementIndex);
+            const unsigned mask = Prep::PassMask(element->m_type == 2, transparent != 0,
+                                                 projected != 0, above, below);
+            const bool split = depthSort && !projected && transparent && !(material->m_flags & 0x10);
+            if (!finish(element, mask, split)) return false;
+        }
+        return true;
+    };
+
+    auto publish = [&](M2Element* element, unsigned mask, bool split) {
+        if (mask & 8) this->m_doodadElements.New(elementIndex);
+        if (mask & 1) this->m_passElements[0].New(elementIndex);
+        if (mask & 2) this->m_passElements[1].New(elementIndex);
+        if (mask & 4) this->m_passElements[2].New(elementIndex);
+        ++elementIndex;
+        if (split) {
+            element->m_depth = FLT_MAX;
+            auto* copy = NewDrawElement(this->m_elements);
+            if (!copy) return false;
+            *copy = this->m_elements.m_data[elementIndex - 1];
+            copy->m_flags |= 1;
+            if (mask & 2) this->m_passElements[1].New(elementIndex);
+            if (mask & 4) this->m_passElements[2].New(elementIndex);
+            ++elementIndex;
+        }
+        return true;
+    };
+    auto serial = [&](const Input& input) {
+        return build(input, GxRigid::coverage, [&] { return NewDrawElement(this->m_elements); }, publish);
+    };
+
+    struct Packet { M2Element element; unsigned mask; bool split; };
+    struct alignas(64) Result { GxRigid::Coverage counts; unsigned written, workerModels; };
+    static std::vector<Input> inputs;
+    static std::vector<Packet> packets;
+    static std::vector<Result> results;
+    inputs.clear();
+    unsigned pending = 0, totalBatches = 0;
+    bool audited = false;
+    const bool measure = (this->m_cache->m_flags & 4) && !s_animatePool.threads.empty() &&
+        WorldDoodads::placements.size() >= Prep::minimum && g_theGxDevicePtr->DeviceApi() == GxApi_Vulkan;
+    const bool parallel = measure && Prep::trial.Parallel();
+    const auto listStart = std::chrono::steady_clock::now();
+    auto sameElement = [](const M2Element& a, const M2Element& b) {
+        return a.m_type == b.m_type && a.m_model == b.m_model && a.m_flags == b.m_flags &&
+            a.m_alpha == b.m_alpha && a.m_depth == b.m_depth && a.m_sortDepth == b.m_sortDepth &&
+            a.m_index == b.m_index && a.m_priorityPlane == b.m_priorityPlane && a.m_batch == b.m_batch &&
+            a.m_skinSection == b.m_skinSection && a.m_effect == b.m_effect &&
+            a.m_vertexPermute == b.m_vertexPermute && a.m_pixelPermute == b.m_pixelPermute &&
+            a.m_shadowValue == b.m_shadowValue;
+    };
+    auto flush = [&]() {
+        if (inputs.empty()) return true;
+        if (!Prep::WorthDispatch(inputs.size(), pending) || Prep::disabled) {
+            for (const auto& input : inputs) if (!serial(input)) return false;
+        } else {
+            const unsigned blocks = (unsigned(inputs.size()) + Prep::blockSize - 1) / Prep::blockSize;
+            if (packets.size() < pending) packets.resize(pending);
+            results.resize(blocks);
+            auto run = [&](size_t i, bool owner) {
+                const auto span = Prep::Range(inputs, unsigned(i));
+                auto& result = results[i];
+                result = {};
+                if (!owner) result.workerModels = span.end - span.begin;
+                auto* out = packets.data() + span.offset;
+                for (unsigned j = span.begin; j < span.end; ++j) {
+                    build(inputs[j], result.counts, [&] { return &out->element; },
+                          [&](M2Element*, unsigned mask, bool split) {
+                              out->mask = mask;
+                              out->split = split;
+                              ++out;
+                              ++result.written;
+                              return true;
+                          });
+                }
+            };
+            s_animatePool.Prepare(blocks, run);
+            static unsigned sequence = 0;
+            const bool check = (sequence++ % 128) == 0;
+            audited |= check;
+            for (unsigned i = 0; i < blocks; ++i) {
+                const auto span = Prep::Range(inputs, i);
+                const auto& result = results[i];
+                Prep::jobs += span.end - span.begin;
+                Prep::offMain += result.workerModels;
+                const auto* out = packets.data() + span.offset;
+                if (check) {
+                    // Publish the reference during audit frames. Compare
+                    // all explicitly prepared fields, never struct padding.
+                    unsigned n = 0;
+                    bool mismatch = false;
+                    for (unsigned j = span.begin; j < span.end; ++j) {
+                        if (!build(inputs[j], GxRigid::coverage, [&] { return NewDrawElement(this->m_elements); },
+                            [&](M2Element* e, unsigned mask, bool split) {
+                                if (n >= result.written || out[n].mask != mask || out[n].split != split ||
+                                    !sameElement(*e, out[n].element)) mismatch = true;
+                                ++n;
+                                return publish(e, mask, split);
+                            })) return false;
                     }
-                } else {
-                    if (above) {
-                        this->m_passElements[1].New(elementIndex);
+                    Prep::checked += span.end - span.begin;
+                    if (mismatch || n != result.written) {
+                        Prep::disabled = true;
+                        ++Prep::mismatches;
                     }
-
-                    if (below) {
-                        this->m_passElements[2].New(elementIndex);
-                    }
+                    continue;
                 }
-            } else {
-                this->m_passElements[transparent].New(elementIndex);
-            }
-
-            elementIndex++;
-
-            if (depthSort && !projected && transparent >= 1 && !(material->m_flags & 0x10)) {
-                element->m_depth = FLT_MAX;
-
-                M2Element* copy = this->m_elements.New();
-
-                if (!copy) {
-                    return 0;
+                auto& counts = GxRigid::coverage;
+                counts.nativeCandidates += result.counts.nativeCandidates;
+                counts.litCandidates += result.counts.litCandidates;
+                counts.opaque += result.counts.opaque;
+                counts.modelFlag += result.counts.modelFlag;
+                counts.batchFlag += result.counts.batchFlag;
+                counts.rigidSection += result.counts.rigidSection;
+                counts.localLights += result.counts.localLights;
+                counts.compatible += result.counts.compatible;
+                for (unsigned j = 0; j < result.written; ++j) {
+                    auto* e = NewDrawElement(this->m_elements);
+                    if (!e) return false;
+                    *e = out[j].element;
+                    if (!publish(e, out[j].mask, out[j].split)) return false;
                 }
-
-                *copy = this->m_elements.m_data[elementIndex - 1];
-                copy->m_flags |= 1;
-
-                if (above) {
-                    this->m_passElements[1].New(elementIndex);
-                }
-
-                if (below) {
-                    this->m_passElements[2].New(elementIndex);
-                }
-
-                elementIndex++;
             }
         }
+        inputs.clear();
+        pending = 0;
+        return true;
+    };
+
+    while (this->m_drawList) {
+        CM2Model* model = this->m_drawList;
+        this->m_drawList = model->m_drawNext;
+        model->m_fFlags &= ~0x10008u;
+        model->m_drawPrev = nullptr;
+        model->m_drawNext = nullptr;
+
+        // Resolve previously unloaded textures and M3 queue side effects
+        // only after earlier placements have been published.
+        if (!inputs.empty() && (!(model->m_fFlags & 2) || ASECM3::Client::IsWorldProxy(model))) {
+            if (!flush()) return 0;
+        }
+
+        if (!model->IsDrawable(0, 0) || (model->m_fFlags & 0x4000)) {
+            continue;
+        }
+
+        CM2Lighting* lighting = model->m_currentLighting;
+        M2Data* data = model->m_shared->m_data;
+        int32_t above = lighting->m_flags & 0x20;
+        int32_t below = lighting->m_flags & 0x40;
+
+        if (above && below) {
+            C3Vector center((data->m_bounds.m_extent.b.x + data->m_bounds.m_extent.t.x) * 0.5f, (data->m_bounds.m_extent.t.y + data->m_bounds.m_extent.b.y) * 0.5f, 0.5f * (data->m_bounds.m_extent.t.z + data->m_bounds.m_extent.b.z));
+            const C44Matrix& matrix = model->m_matrixF4;
+            float radius = sqrtf(matrix.a2 * matrix.a2 + matrix.a1 * matrix.a1 + matrix.a0 * matrix.a0) * data->m_bounds.m_radius;
+            C3Vector position = center * matrix;
+            const C4Plane& plane = lighting->m_liquidPlane;
+            float dist = plane.n.y * position.y + plane.n.z * position.z + position.x * plane.n.x + plane.d;
+
+            above = 1;
+
+            if (-radius > dist) {
+                above = 0;
+            }
+
+            below = radius >= dist;
+
+            if (!(this->m_cache->m_flags & 2) && above && radius >= dist) {
+                below = this->m_liquidTypeId != 0;
+                above = this->m_liquidTypeId == 0;
+            }
+        }
+
+        M2ModelOptGeo* optGeo = model->m_optGeo;
+        M2SkinProfile* skinData = model->m_shared->m_skinData;
+        int32_t optimized = optGeo != nullptr;
+        int32_t depthSort = (this->m_cache->m_flags & 1) && !(model->m_flags & 1) && (model->m_fFlags & 0x40);
+        uint32_t batchCount = optGeo ? optGeo->m_batchCount : skinData->m_batches.m_count;
+
+        // An M3-bound unit queues its own draw packets and suppresses the placeholder model's batches.
+        if (ASECM3::Client::QueueUnitWorldModel(this, model, elementIndex)) {
+            batchCount = 0;
+        }
+
+        // NOT IN BINARY. A retail state kit's gradient makes the mount translucent (Spectral Bear, Scarlet Lady).
+        float retailAlpha = 1.0f;
+        C3Vector retailGlow;
+        const bool glow = model->GetRetailGlow(retailGlow, &retailAlpha);
+        // Legacy m_maxInstances describes duplicated 16-bit geometry. A Vulkan
+        // instance uses only the first mesh, even if that limit is one.
+        const bool worldRigid = GxRigid::enabled && !optimized && !glow &&
+            !model->m_shared->m_wideVertexStarts && lighting->m_lightCount <= 4 &&
+            !(model->m_fFlags & 0x2000) && !model->m_attachParent &&
+            CShaderEffect::s_enableShaders && (this->m_cache->m_flags & 8) &&
+            g_theGxDevicePtr->DeviceApi() == GxApi_Vulkan &&
+            WorldDoodads::Contains(model) && !CUnitOutline::NeedsStamp(model);
+
+        totalBatches += batchCount;
+        const Input input{model, batchCount, pending, retailAlpha, worldRigid,
+                          above != 0, below != 0, depthSort != 0};
+        if (parallel && !Prep::disabled && !data->m_ribbons.m_count && !model->m_drawCallback &&
+            !optimized && batchCount && batchCount <= Prep::maxBatches - pending &&
+            inputs.size() < Prep::maxModels) {
+            inputs.push_back(input);
+            pending += batchCount;
+            continue;
+        }
+        if ((!inputs.empty() && !flush()) || !serial(input)) return 0;
 
         for (uint32_t i = 0; i < data->m_ribbons.m_count; i++) {
             if (model->m_ribbonEmitters[i]->IsDead()) {
@@ -2131,7 +2438,7 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
             }
 
             M2Material* material = &data->m_materials[ribbon->m_materialIndices[0]];
-            M2Element* element = this->m_elements.New();
+            M2Element* element = NewDrawElement(this->m_elements);
 
             if (!element) {
                 continue;
@@ -2164,7 +2471,7 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
         }
 
         if (model->m_drawCallback) {
-            M2Element* element = this->m_elements.New();
+            M2Element* element = NewDrawElement(this->m_elements);
 
             if (element) {
                 element->m_type = 5;
@@ -2192,6 +2499,11 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
             }
         }
     }
+
+    if (!inputs.empty() && !flush()) return 0;
+    if (measure && !audited)
+        Prep::trial.Observe(totalBatches, std::chrono::duration<double, std::nano>(
+            std::chrono::steady_clock::now() - listStart).count(), parallel);
 
     uint32_t additiveCount = 0;
 
@@ -2251,33 +2563,39 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
         }
     }
 
+    std::optional<SwapProfile::Scope> groupProfile(std::in_place, SwapProfile::ANIMGROUP);
     uint32_t doodadCount = this->m_doodadElements.m_count;
 
+    // The transparent lists are sealed now. Type 2 elements are exclusive
+    // to the doodad list, and grouping only appends to pass zero. Workers
+    // may therefore sort passes 1/2 while this thread builds the opaque list.
+    const bool overlap = (this->m_cache->m_flags & 4) && !s_animatePool.threads.empty() &&
+        WorldDoodads::OverlapSort(doodadCount, m_passElements[1].m_count, m_passElements[2].m_count);
+    static unsigned sequence = 0;
+    static std::vector<uint32_t> reference[2];
+    const bool audit = overlap && ((sequence++ & 255u) == 0);
+    if (overlap) {
+        if (audit) for (unsigned p = 1; p <= 2; ++p) {
+            const auto& list = m_passElements[p];
+            if (list.m_count) reference[p-1].assign(list.m_data, list.m_data + list.m_count);
+        }
+        ++WorldDoodads::overlaps;
+        s_animatePool.Begin(this, true, 1);
+    }
+
     if (doodadCount > 1) {
-        memset(s_doodadHash, 0xFF, sizeof(s_doodadHash));
+        s_doodadHash.assign(WorldDoodads::TableSize(doodadCount), UINT32_MAX);
 
         for (uint32_t i = 0; i < doodadCount; i++) {
             uint32_t index = this->m_doodadElements.m_data[i];
             M2Element* element = &this->m_elements.m_data[index];
-            uint32_t start = HashDoodadElement(element) % (sizeof(s_doodadHash) / sizeof(s_doodadHash[0]));
-            uint32_t slot = start;
-
-            while (true) {
-                if (++slot >= sizeof(s_doodadHash) / sizeof(s_doodadHash[0])) {
-                    slot = 0;
-                }
-
-                uint32_t other = s_doodadHash[slot];
-
-                if (other == 0xFFFFFFFF || slot == start) {
-                    s_doodadHash[slot] = index;
-                    break;
-                }
-
-                if (!CM2Scene::SortDoodad(index, other, this)) {
-                    break;
-                }
+            const size_t mask = s_doodadHash.size() - 1;
+            size_t slot = HashDoodadElement(element) & mask;
+            while (s_doodadHash[slot] != UINT32_MAX &&
+                   CM2Scene::SortDoodad(index, s_doodadHash[slot], this)) {
+                slot = (slot + 1) & mask;
             }
+            if (s_doodadHash[slot] == UINT32_MAX) s_doodadHash[slot] = index;
 
             this->m_elements.m_data[index].m_doodadKey = s_doodadHash[slot];
         }
@@ -2321,10 +2639,39 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
     }
 
     this->m_doodadElements.SetCount(out);
+    groupProfile.reset();
 
-    M2HeapSort(&CM2Scene::SortOpaque, this->m_passElements[0].m_data, this->m_passElements[0].m_count, this);
-    M2HeapSort(&CM2Scene::SortTransparent, this->m_passElements[1].m_data, this->m_passElements[1].m_count, this);
-    M2HeapSort(&CM2Scene::SortTransparent, this->m_passElements[2].m_data, this->m_passElements[2].m_count, this);
+    // Each pass owns its index array. Elements and outline targets remain read-only until
+    // the barrier, so each pass keeps exactly the original heap sort and tie ordering.
+    SwapProfile::Scope sortProfile(SwapProfile::ANIMSORT);
+    unsigned largePasses = 0;
+    for (const auto& pass : this->m_passElements) {
+        largePasses += pass.m_count >= 512;
+    }
+    if (overlap) {
+        M2HeapSort(&CM2Scene::SortOpaque, m_passElements[0].m_data, m_passElements[0].m_count, this);
+        s_animatePool.Wait();
+        if (audit) {
+            ++WorldDoodads::audits;
+            for (unsigned p = 1; p <= 2; ++p) {
+                auto& list = m_passElements[p];
+                if (!list.m_count) continue;
+                auto& expected = reference[p-1];
+                M2HeapSort(&CM2Scene::SortTransparent, expected.data(), list.m_count, this);
+                if (!std::equal(expected.begin(), expected.end(), list.m_data)) {
+                    std::copy(expected.begin(), expected.end(), list.m_data);
+                    ++WorldDoodads::errors;
+                    WorldDoodads::disableOverlap = true;
+                }
+            }
+        }
+    } else if (largePasses >= 2 && (this->m_cache->m_flags & 4) && !s_animatePool.threads.empty()) {
+        s_animatePool.Dispatch(this, true);
+    } else {
+        M2HeapSort(&CM2Scene::SortOpaque, this->m_passElements[0].m_data, this->m_passElements[0].m_count, this);
+        M2HeapSort(&CM2Scene::SortTransparent, this->m_passElements[1].m_data, this->m_passElements[1].m_count, this);
+        M2HeapSort(&CM2Scene::SortTransparent, this->m_passElements[2].m_data, this->m_passElements[2].m_count, this);
+    }
 
     if ((this->m_cache->m_flags & 0x80) && additiveCount > 1) {
         this->SortAdditiveParticleElements(1);

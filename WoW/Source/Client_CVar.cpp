@@ -11,6 +11,10 @@
 #include "Engine/Source/Frame/CSimpleRender.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
 #include "Engine/Source/Gx/Gx.h"
+#include "Engine/Source/Gx/GxRecording.h"
+#include "Engine/Source/Gx/GxRigid.h"
+#include "WoW/Source/WorldClient/OpaqueBatchRun.h"
+#include "WoW/Source/WorldClient/TerrainHorizon.h"
 #include "Engine/Source/Model2/M2Cache.h"
 #include "Engine/Source/Model2/M2TreeWind.h"
 #include "WoW/Source/WorldClient/DetailDoodad.h"
@@ -774,6 +778,48 @@ uint32_t GetM2CvarFlags() {
     s_M2UseZFillVar = CVar::Register("M2UseZFill", "z-fill transparent objects", 0, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
     s_M2UseClipPlanesVar = CVar::Register("M2UseClipPlanes", "use clip planes for sorting transparent objects", 0, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
     s_M2UseThreadsVar = CVar::Register("M2UseThreads", "multithread model animations", 0, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+    CVar* radius = CVar::Register("terrainHorizonRadius", "Use queued textured horizon beyond terrainDetailDistance", 0, "1",
+        [](CVar*, const char*, const char* value, void*) {
+            TerrainHorizon::useDetailRadius = SStrToInt(value) != 0;
+            return true;
+        }, CATEGORY_GRAPHICS, false, nullptr, false);
+    TerrainHorizon::useDetailRadius = radius && radius->m_intValue != 0;
+    CVar* horizon = CVar::Register("terrainHorizonShading", "Shade distant terrain beyond the detail window", 0, "1",
+        [](CVar*, const char*, const char* value, void*) {
+            TerrainHorizon::enabled = SStrToInt(value) != 0;
+            return true;
+        }, CATEGORY_GRAPHICS, false, nullptr, false);
+    TerrainHorizon::enabled = horizon && horizon->m_intValue != 0;
+    CVar* layer = CVar::Register("vulkanWorldLayer", "Reuse stationary outdoor terrain and building colour and depth", 0, "1",
+        [](CVar*, const char*, const char* value, void*) {
+            GxRecording::reuseWorld = SStrToInt(value) != 0;
+            return true;
+        }, CATEGORY_GRAPHICS, false, nullptr, false);
+    GxRecording::reuseWorld = layer && layer->m_intValue != 0;
+    CVar* recording = CVar::Register("wmoVulkanWorker", "Building command recording: 0 serial, 1 worker, 2 automatic", 0, "2",
+        [](CVar*, const char*, const char* value, void*) {
+            GxRecording::mode = SStrToInt(value);
+            return true;
+        }, CATEGORY_GRAPHICS, false, nullptr, false);
+    GxRecording::mode = recording ? recording->m_intValue : 0;
+    recording = CVar::Register("sceneVulkanWorker", "Terrain and opaque model command recording: 0 serial, 1 worker, 2 automatic", 0, "2",
+        [](CVar*, const char*, const char* value, void*) {
+            GxRecording::sceneMode = SStrToInt(value);
+            return true;
+        }, CATEGORY_GRAPHICS, false, nullptr, false);
+    GxRecording::sceneMode = recording ? recording->m_intValue : 0;
+    CVar* wmo = CVar::Register("wmoBatchRuns", "Join adjacent opaque Vulkan building batches", 0, "1",
+        [](CVar*, const char*, const char* value, void*) {
+            WmoRun::enabled = SStrToInt(value) != 0;
+            return true;
+        }, CATEGORY_GRAPHICS, false, nullptr, false);
+    WmoRun::enabled = wmo && wmo->m_intValue != 0;
+    CVar* rigid = CVar::Register("M2RigidInstancing", "Vulkan hardware instancing for compatible single-bone doodad batches",
+        0, "1", [](CVar*, const char*, const char* value, void*) {
+            GxRigid::enabled = SStrToInt(value) != 0;
+            return true;
+        }, CATEGORY_GRAPHICS, false, nullptr, false);
+    GxRigid::enabled = rigid && rigid->m_intValue != 0;
     s_M2BatchDoodadsVar = CVar::Register("M2BatchDoodads", "combine doodads to reduce batch count", 0, "1", BatchDoodadsCallback, CATEGORY_GRAPHICS, false, nullptr, false);
     s_M2BatchParticlesVar = CVar::Register("M2BatchParticles", "combine particle emitters to reduce batch count", 0, "1", BatchParticlesCallback, CATEGORY_GRAPHICS, false, nullptr, false);
     s_M2ForceAdditiveParticleSortVar = CVar::Register("M2ForceAdditiveParticleSort", "force all particles to sort as though they were additive", 0, "0", ForceAdditiveParticleSortCallback, CATEGORY_GRAPHICS, false, nullptr, false);

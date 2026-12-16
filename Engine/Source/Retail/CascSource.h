@@ -25,6 +25,8 @@ public:
 
     bool Configure(const char* configPath, std::string& error);
     bool Handles(const char* name);
+    // A host map tile (world/maps/...) that this source's `places` registry serves (SourceForPath routes Forever ones).
+    bool HostsPlaceTile(const char* name);
     bool Exists(const char* name, std::string& error);
     bool Read(const char* name, std::vector<uint8_t>& bytes, std::string& error);
     bool Inspect(const char* name, std::vector<uint8_t>& bytes, std::string& error);

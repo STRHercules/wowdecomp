@@ -1,0 +1,19 @@
+#version 450
+// One invocation per 8x8 tile. Clear pixels and unknown depth prevent
+// rejection. This consumes the single-sample GxEffects depth copy.
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=0) uniform sampler2D worldDepth;
+layout(set=0,binding=17,r32f) uniform writeonly image2D maxDepth;
+void main() {
+    ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(tile,imageSize(maxDepth)))) return;
+    ivec2 first = tile * 8;
+    ivec2 end = min(first + 8, textureSize(worldDepth,0));
+    float farthest = 0.0;
+    for (int y=first.y; y<end.y; ++y)
+        for (int x=first.x; x<end.x; ++x) {
+            float z = texelFetch(worldDepth,ivec2(x,y),0).r;
+            farthest = max(farthest, z >= 0.0 && z <= 1.0 ? z : 1.0);
+        }
+    imageStore(maxDepth,tile,vec4(farthest));
+}

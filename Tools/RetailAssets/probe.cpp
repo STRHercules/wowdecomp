@@ -41,9 +41,11 @@ int main(int argc, char** argv) {
     // --prepared-batch <list> <dir>: like --batch, but writes what the client gets (Read) to <dir>/<name> with the
     // name's folders kept (lower case, '/'); one source for the whole list, so a WMO root read earlier in the list
     // resolves its groups. Feeds the server's extractors (EsteriaWoW mod-seamless-ocean/tools/place_server.py).
-    if (argc == 5 && std::string(argv[2]) == "--prepared-batch") {
-        Retail::SourceScope scope(Retail::SourceKind::Retail);
-        Retail::CascSource source(Retail::SourceKind::Retail);
+    // A trailing "forever" reads through a Forever source (a ForeverCasc-style config; Zephras Isle's place).
+    if ((argc == 5 || (argc == 6 && std::string(argv[5]) == "forever")) && std::string(argv[2]) == "--prepared-batch") {
+        const auto kind = argc == 6 ? Retail::SourceKind::Forever : Retail::SourceKind::Retail;
+        Retail::SourceScope scope(kind);
+        Retail::CascSource source(kind);
         std::string error;
         if (!source.Configure(argv[1], error)) { std::fprintf(stderr, "configure: %s\n", error.c_str()); return 1; }
         std::ifstream list(argv[3]);
@@ -68,9 +70,11 @@ int main(int argc, char** argv) {
     }
     // --extract-batch <list> <dir>: like --batch, but writes each name's original bytes (Inspect) to
     // <dir>/<file part of the name>; names already on disk are skipped so an interrupted run resumes.
-    if (argc == 5 && std::string(argv[2]) == "--extract-batch") {
-        Retail::SourceScope scope(Retail::SourceKind::Retail);
-        Retail::CascSource source(Retail::SourceKind::Retail);
+    // A trailing "forever" reads through a Forever source, as --prepared-batch does.
+    if ((argc == 5 || (argc == 6 && std::string(argv[5]) == "forever")) && std::string(argv[2]) == "--extract-batch") {
+        const auto kind = argc == 6 ? Retail::SourceKind::Forever : Retail::SourceKind::Retail;
+        Retail::SourceScope scope(kind);
+        Retail::CascSource source(kind);
         std::string error;
         if (!source.Configure(argv[1], error)) { std::fprintf(stderr, "configure: %s\n", error.c_str()); return 1; }
         std::ifstream list(argv[3]);

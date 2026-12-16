@@ -1,3 +1,4 @@
+#include "Engine/Source/Base/TurnCosts.h"
 #include <cfloat>
 #include <cstdarg>
 #include <cstdio>
@@ -1846,6 +1847,7 @@ void CGxDevice::PrimDrawElements() {
 // VERIFY: e7eb4342 auto
 // OFFSET: 0x006836D0
 void CGxDevice::WaitForFPSCap() {
+    if (!this->m_windowFocus) ++TurnCosts::backgroundFrames;
     uint32_t maxFps = GxGetMaxFPS() ? GxGetMaxFPS() : 0xFFFFFFFF;
     uint32_t maxFpsBk = GxGetMaxFPSBk() ? GxGetMaxFPSBk() : 0xFFFFFFFF;
 
@@ -1863,7 +1865,10 @@ void CGxDevice::WaitForFPSCap() {
     uint32_t now = OsGetAsyncTimeMs();
 
     if (s_nextFrameTime - now < 1000) {
+        const auto start = std::chrono::steady_clock::now();
         OsSleep(s_nextFrameTime - now);
+        TurnCosts::capSleepMs += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
         now = OsGetAsyncTimeMs();
     }
 

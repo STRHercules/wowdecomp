@@ -15,6 +15,8 @@ namespace gxvk::vk::frame::detail
         if (!s.dapi || !s.device) return;
         const loader::Device& d = *s.dapi;
         present::Drop();
+        memory::DestroyBuffer(s.layer);
+        s.layerImage = VK_NULL_HANDLE;
         if (s.scene.handle != VK_NULL_HANDLE)
         {
             DropFramebuffersOf(s.scene.handle, false);

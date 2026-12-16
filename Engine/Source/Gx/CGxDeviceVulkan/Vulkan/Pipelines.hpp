@@ -5,6 +5,7 @@
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Vk.hpp"
 
 #include <cstdint>
+#include <bit>
 
 namespace gxvk::vk::manifest { struct Record; }
 
@@ -44,6 +45,17 @@ namespace gxvk::vk::pipelines
 
     /// D3D's texture stages / sampler slots.
     constexpr uint32_t kTextureStages = 16;
+
+    // Iterate only declared slots, in binding order, including sparse masks.
+    struct ActiveSlots {
+        uint32_t bits;
+        ActiveSlots begin() const { return *this; }
+        ActiveSlots end() const { return {0}; }
+        bool operator!=(ActiveSlots other) const { return bits != other.bits; }
+        void operator++() { bits &= bits - 1; }
+        uint32_t operator*() const { return std::countr_zero(bits); }
+    };
+    inline ActiveSlots Samplers(uint32_t mask) { return {mask & ((1u << kTextureStages) - 1)}; }
 
     /// The constant register files of the translated interface: pixel c0..c15, vertex c0..c63 or
     /// c0..c511 by the vertex record's `vconst`.
@@ -101,6 +113,20 @@ namespace gxvk::vk::pipelines
         bool        cube       = false;
     };
 
+    // Version the infrequently touched portion of the vertex register file.
+    // Never infer what a relative shader can read from the model's bone count.
+    struct PaletteVersions {
+        // A single bone writes c31..33. Do not rewrite the following
+        // 94 registers per draw while their device versions stay unchanged.
+        static constexpr unsigned starts[] = {34, 64, 128, 256, 512, 800, kVertexRowsXL};
+        static constexpr unsigned segments = sizeof(starts)/sizeof(*starts) - 1;
+        uint64_t value[segments] = {};
+        void Dirty(unsigned first, unsigned last) {
+            for (unsigned i = 0; i < segments; ++i)
+                if (first < starts[i+1] && last >= starts[i]) ++value[i];
+        }
+    };
+
     /// One draw, as the device reads it off the engine.
     struct Draw
     {
@@ -113,6 +139,8 @@ namespace gxvk::vk::pipelines
         VkBuffer indexBuffer = VK_NULL_HANDLE;   ///< 16-bit indices, bound at offset 0
         uint32_t firstIndex  = 0;
         int32_t  vertexOffset = 0;               ///< added to each index (CGxBatch::m_baseVertex)
+        uint32_t rigidInstances = 1;
+        bool allowRigidFallback = false; // caller retries with ordinary draws
         uint32_t count       = 0;                ///< indices when indexed, vertices otherwise
 
         uint32_t topology = 3;       ///< EGxPrim
@@ -153,6 +181,7 @@ namespace gxvk::vk::pipelines
         /// The translated interface's constants: the vertex register file (vertexRows rows of four
         /// floats), the pixel register file (kPixelRows rows) and the misc row (alpha reference / 255,
         /// 0, colour op, alpha op). Read when either program is of the translated family.
+        const PaletteVersions* versions = nullptr;
         const float* vertexRegs = nullptr;
         uint32_t     vertexRows = kVertexRowsSmall;
         const float* pixelRegs  = nullptr;
@@ -170,6 +199,9 @@ namespace gxvk::vk::pipelines
      * shaders::Init(). Idempotent.
      */
     bool Init();
+
+    // On a restored world frame, grow one uniform chunk ahead of demand.
+    void ReserveUniforms(uint32_t slot);
 
     /// Everything, after the device is idle. Before shaders::Shutdown(), texture::Shutdown() and
     /// memory::Shutdown().
@@ -196,9 +228,12 @@ namespace gxvk::vk::pipelines
      * (the post passes of GxEffects) must call this after, or the engine's next draw skips a bind that no longer holds.
      */
     void ForgetBound();
+    void FinishRigidJobs();
 
     struct Stats
     {
+        uint64_t rigidDraws = 0;
+        uint64_t rigidInstances = 0;
         uint64_t drawn          = 0;
         uint64_t skipped        = 0;   ///< draws refused for any reason below or a missing position
         uint64_t refusedKeys    = 0;   ///< draws whose pipeline could not be built (logged once per reason)
@@ -208,10 +243,14 @@ namespace gxvk::vk::pipelines
         uint32_t samplers       = 0;   ///< live
         uint32_t layouts        = 0;   ///< distinct sampler-slot sets
         uint64_t descriptorSets = 0;   ///< set-0 sets allocated over the session
-        uint64_t descriptorHits = 0;   ///< draws that found their set written this frame
+        uint64_t descriptorHits = 0;   ///< draws that reused a set
+        uint64_t descriptorRetained = 0; ///< first reuse from an earlier frame in this slot
         uint64_t descriptorFull = 0;   ///< draws refused because the frame's pool was exhausted
         uint64_t regsSlices     = 0;   ///< uniform slices written
         uint64_t regsReused     = 0;   ///< draws that bound the previous slice again
+        uint64_t recentHits = 0, rebased = 0;
+        uint64_t noPushDraws = 0;
+        uint64_t regsSaved      = 0;
         uint64_t regsBytes      = 0;
         uint64_t regsFull       = 0;   ///< draws refused because the frame's uniform ring was exhausted
     };

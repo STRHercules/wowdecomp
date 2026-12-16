@@ -1,6 +1,8 @@
 // Device memory: the memory-type choice, a sub-allocator over a few large blocks, and buffers.
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Memory/Internal.hpp"
 
+#include "Engine/Source/Gx/GxTerrainBudget.h"
+
 using namespace gxvk::vk::memory::detail;
 
 namespace gxvk::vk::memory
@@ -62,6 +64,14 @@ namespace gxvk::vk::memory
             return false;
         }
 
+        GxTerrainBudget::discreteHeapBytes = 0;
+        if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
+            for (uint32_t i = 0; i < s.props.memoryHeapCount; ++i) {
+                const auto& heap = s.props.memoryHeaps[i];
+                if ((heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && heap.size > GxTerrainBudget::discreteHeapBytes)
+                    GxTerrainBudget::discreteHeapBytes = heap.size;
+            }
+        }
         s.ready = true;
         return true;
     }
@@ -69,6 +79,7 @@ namespace gxvk::vk::memory
     void Shutdown()
     {
         if (!s.ready) return;
+        GxTerrainBudget::discreteHeapBytes = 0;
         DestroyBuffer(s.staging);
         const loader::Device& d = *s.dapi;
         uint32_t live = 0;

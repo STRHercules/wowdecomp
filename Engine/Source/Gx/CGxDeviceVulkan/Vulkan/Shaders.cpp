@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <new>
+#include <algorithm>
 
 namespace
 {
@@ -31,6 +32,7 @@ namespace
 
     struct Entry
     {
+        bool noPush = false, canRebase = false, rigid = false, preservesDepth = false;
         char           path[kMaxPath + 1] = {};
         VkShaderModule module             = VK_NULL_HANDLE;   ///< VK_NULL_HANDLE when the load failed
     };
@@ -40,6 +42,7 @@ namespace
         VkDevice              device = nullptr;
         const loader::Device* dapi   = nullptr;
         char                  folder[512] = {};
+        Entry*                recent[512] = {};
         Entry*                entries    = nullptr;   ///< kMaxModules, heap
         uint32_t              count      = 0;
         bool                  fullLogged = false;
@@ -50,8 +53,12 @@ namespace
 
     Entry* Find(const char* path)
     {
+        // Manifest paths are stable. Check the string too for callers using
+        // a temporary path buffer or a colliding record.
+        Entry*& hit = s.recent[(reinterpret_cast<uintptr_t>(path) >> 3) & 511u];
+        if (hit && std::strncmp(hit->path, path, kMaxPath) == 0) return hit;
         for (uint32_t i = 0; i < s.count; ++i)
-            if (std::strncmp(s.entries[i].path, path, kMaxPath) == 0) return &s.entries[i];
+            if (std::strncmp(s.entries[i].path, path, kMaxPath) == 0) return hit = &s.entries[i];
         return nullptr;
     }
 
@@ -182,6 +189,25 @@ namespace gxvk::vk::shaders
         info.codeSize = bytes;
         info.pCode    = words;
         VkShaderModule module = VK_NULL_HANDLE;
+        static constexpr uint64_t audited[] = {
+#include "RigidPrograms.inc"
+        };
+        uint64_t hash = 14695981039346656037ull;
+        for (size_t i=0; i<bytes; ++i)
+            hash = (hash ^ reinterpret_cast<const uint8_t*>(words)[i]) * 1099511628211ull;
+        e.rigid = std::binary_search(std::begin(audited), std::end(audited), hash);
+        e.preservesDepth = true;
+        for (size_t i=5; i<bytes/4;) {
+            const auto n = words[i] >> 16;
+            // OpExecutionMode DepthReplacing, or a malformed instruction.
+            if (!n || n > bytes/4-i || ((words[i]&65535u)==16 && n>=3 && words[i+2]==12)) {
+                e.preservesDepth = false;
+                break;
+            }
+            i += n;
+        }
+        e.noPush = NoPushStorage(words, bytes / 4);
+        e.canRebase = IndependentOfVertexIndex(words, bytes / 4);
         const VkResult r = s.dapi->CreateShaderModule(s.device, &info, nullptr, &module);
         delete[] words;
         if (r != VK_SUCCESS)
@@ -194,6 +220,25 @@ namespace gxvk::vk::shaders
         ++s.stats.loaded;
         s.stats.bytes += bytes;
         return module;
+    }
+
+    bool RigidProjection(const char* path) {
+        const auto* e = s.ready && path ? Find(path) : nullptr;
+        return e && e->module && e->rigid;
+    }
+    bool PreservesDepth(const char* path) {
+        const auto* e = s.ready && path ? Find(path) : nullptr;
+        return e && e->module && e->preservesDepth;
+    }
+
+    bool CanRebase(const char* relative) {
+        const auto* e = s.ready && relative ? Find(relative) : nullptr;
+        return e && e->module && e->canRebase;
+    }
+
+    bool WithoutPush(const char* relative) {
+        const auto* e = s.ready && relative ? Find(relative) : nullptr;
+        return e && e->module && e->noPush;
     }
 
     void GetStats(Stats& out) { out = s.stats; }

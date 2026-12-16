@@ -1,6 +1,7 @@
 // The frame's targets: the render passes per colour format, the depth buffers per target size, the
 // framebuffers per target, and the resolution of the current target.
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame/Internal.hpp"
+#include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines.hpp"
 
 namespace gxvk::vk::frame::detail
 {
@@ -16,6 +17,7 @@ namespace gxvk::vk::frame::detail
             h.iapi->GetPhysicalDeviceFormatProperties(h.physical, f, &props);
             if (props.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)
             {
+                s.layerSupported = (props.optimalTilingFeatures & VK_FORMAT_FEATURE_TRANSFER_DST_BIT) != 0;
                 s.depthFormat = f;
                 Write(Debug, "vulkan: frame: depth buffers are %s", FormatName(f));
                 return true;
@@ -184,6 +186,7 @@ namespace gxvk::vk::frame::detail
         info.samples       = VK_SAMPLE_COUNT_1_BIT;
         info.tiling        = VK_IMAGE_TILING_OPTIMAL;
         info.usage         = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;   // TRANSFER_SRC: CopyTargetDepth
+        if (s.layerSupported) info.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         info.sharingMode   = VK_SHARING_MODE_EXCLUSIVE;
         info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         DepthBuffer d;
@@ -361,6 +364,7 @@ namespace gxvk::vk::frame::detail
     /// Every pass, depth buffer and framebuffer; the caller has made the device idle.
     void DestroyTargets()
     {
+        pipelines::FinishRigidJobs();
         for (uint32_t i = 0; i < s.fbCount; ++i)
         {
             s.dapi->DestroyFramebuffer(s.device, s.fbs[i].fb, nullptr);

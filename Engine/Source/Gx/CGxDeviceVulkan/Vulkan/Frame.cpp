@@ -1,8 +1,15 @@
 // The frame: opening a frame slot and its render pass on the current target, the clear, the target
 // switch, the submit and the present, the frame serials and the retirement of resources by serial.
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame/Internal.hpp"
+#include "Engine/Source/Gx/GxRecording.h"
 
+#include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines.hpp"
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Present.hpp"
+
+#include "Engine/Source/Gx/GxRigid.h"
+#include "Engine/Source/Gx/RigidDepth.h"
+#include <utility>
+#include <windows.h>
 
 using namespace gxvk::vk::frame::detail;
 
@@ -10,10 +17,84 @@ namespace
 {
     namespace present = gxvk::vk::present;
 
+    /// Every 10 s: frames per second, the share of the time spent waiting for the GPU (high: GPU-bound, low: the CPU
+    /// is the limit), draws per frame and the draws the frame's pools refused, for judging dense places.
+    uint64_t priorRegs = 0, priorSaved = 0, priorNoPush = 0, priorRecent = 0, priorRebased = 0;
+    struct PerfWindow
+    {
+        uint64_t start = 0, frames = 0, gpuWaitQpc = 0, drawn = 0, skipped = 0, full = 0, rigidDraws = 0, rigidInstances = 0;
+        bool rigidEnabled = false;
+        uint64_t sets = 0, retained = 0;
+    } g_perf;
+
+    uint64_t Qpc()
+    {
+        LARGE_INTEGER t;
+        QueryPerformanceCounter(&t);
+        return static_cast<uint64_t>(t.QuadPart);
+    }
+
+    void PerfFrame()
+    {
+        static uint64_t freq = 0;
+        if (!freq)
+        {
+            LARGE_INTEGER f;
+            QueryPerformanceFrequency(&f);
+            freq = static_cast<uint64_t>(f.QuadPart);
+        }
+        const uint64_t now = Qpc();
+        gxvk::vk::pipelines::Stats p;
+        gxvk::vk::pipelines::GetStats(p);
+        if (!g_perf.start || g_perf.rigidEnabled != GxRigid::enabled)
+        {
+            g_perf = { now, 0, 0, p.drawn, p.skipped, p.descriptorFull + p.regsFull, p.rigidDraws, p.rigidInstances, GxRigid::enabled, p.descriptorSets, p.descriptorRetained };
+            priorRecent = p.recentHits;
+            priorRebased = p.rebased;
+            priorNoPush = p.noPushDraws;
+            priorRegs = p.regsBytes;
+            priorSaved = p.regsSaved;
+            GxRigid::coverage = {};
+            Write(Info, "vulkan: M2RigidInstancing %s", GxRigid::enabled ? "on" : "off");
+            return;
+        }
+        ++g_perf.frames;
+        if (now - g_perf.start < 10 * freq) return;
+        const double secs = double(now - g_perf.start) / double(freq), n = double(g_perf.frames);
+        Write(Info, "vulkan: perf: %.1f fps (%.1f ms a frame, %.0f%% waiting for the GPU), %.0f draws a frame, %.0f skipped, %llu refused by full pools, %.1f rigid instances in %.1f draws/frame",
+              n / secs, secs * 1000.0 / n, 100.0 * double(g_perf.gpuWaitQpc) / double(now - g_perf.start),
+              double(p.drawn - g_perf.drawn) / n, double(p.skipped - g_perf.skipped) / n,
+              static_cast<unsigned long long>(p.descriptorFull + p.regsFull - g_perf.full),
+          double(p.rigidInstances - g_perf.rigidInstances) / n, double(p.rigidDraws - g_perf.rigidDraws) / n);
+        Write(Info, "vulkan: texture sets/frame: %.1f newly written, %.1f reused from previous frames",
+              (p.descriptorSets - g_perf.sets) / n, (p.descriptorRetained - g_perf.retained) / n);
+        Write(Info, "vulkan: pooled submission/frame: %.1f pipeline hits, %.1f rebased",
+              (p.recentHits - priorRecent) / n, (p.rebased - priorRebased) / n);
+        priorRecent = p.recentHits;
+        priorRebased = p.rebased;
+        Write(Info, "vulkan: uniforms MiB/frame: %.2f logical, %.2f retained, %.1f push-free draws/frame",
+              (p.regsBytes - priorRegs) / n / 1048576.0, (p.regsSaved - priorSaved) / n / 1048576.0, (p.noPushDraws - priorNoPush) / n);
+        priorNoPush = p.noPushDraws;
+        priorRegs = p.regsBytes;
+        priorSaved = p.regsSaved;
+        if (GxRigid::enabled) {
+            const auto& c = GxRigid::coverage;
+            Write(Info, "vulkan: lit rigid sections/frame: %.1f candidates, %.1f eligible in %.1f groups",
+                  c.litCandidates / n, c.litGrouped / n, c.litGroups / n);
+            Write(Info, "vulkan: opaque M2 flags/frame (overlapping): %.1f model, %.1f batch, %.1f single bone, %.1f local lights, %.1f native candidates",
+                  c.modelFlag / n, c.batchFlag / n, c.rigidSection / n, c.localLights / n, c.nativeCandidates / n);
+            Write(Info, "vulkan: rigid M2 sections/frame: %.1f opaque, %.1f batch compatible, %.1f grouped, %.1f rigid eligible, %.1f fell back",
+                  c.opaque / n, c.compatible / n, c.grouped / n, c.eligible / n, c.fallback / n);
+        }
+        GxRigid::coverage = {};
+        g_perf = { now, 0, 0, p.drawn, p.skipped, p.descriptorFull + p.regsFull, p.rigidDraws, p.rigidInstances, GxRigid::enabled, p.descriptorSets, p.descriptorRetained };
+    }
+
     /// vkCmdClearAttachments over `rect` (clamped to the target) or the whole target, colour and
     /// depth as the mask says.
     void ClearInPass(uint32_t mask, const float colour[4], const VkRect2D* rect)
     {
+        GxRecording::Drain();
         if (s.passFb >= s.fbCount) return;
         const VkExtent2D extent = s.fbs[s.passFb].extent;
         VkClearAttachment a[2] = {};
@@ -78,7 +159,9 @@ namespace gxvk::vk::frame::detail
 
         const loader::Device& d    = *s.dapi;
         FrameSlot&            slot = s.slots[s.fi];
+        const uint64_t waitStart = Qpc();
         VkResult r = d.WaitForFences(s.device, 1, &slot.fence, VK_TRUE, UINT64_MAX);
+        g_perf.gpuWaitQpc += Qpc() - waitStart;
         if (r != VK_SUCCESS)
         {
             Fail("vkWaitForFences (frame slot)", r);
@@ -173,6 +256,7 @@ namespace gxvk::vk::frame::detail
 
     void EndPass()
     {
+        GxRecording::Drain();
         if (!s.passOpen) return;
         // A query begun in this pass instance has to end in it.
         if (s.queryActive)
@@ -226,6 +310,7 @@ namespace gxvk::vk::frame::detail
         slot.serial = s.serial;
         s.submitted = s.serial;
         ++s.stats.frames;
+        PerfFrame();
 
         if (presenting)
         {
@@ -273,6 +358,7 @@ namespace gxvk::vk::frame
     void SetTarget(const texture::Image* image, uint32_t layer)
     {
         if (s.target.image == image && s.target.layer == layer) return;
+        RigidDepth::Invalidate();
         // A clear asked for the old target before its pass opened is applied to it first.
         if (s.open && (s.clearColourPending || s.clearDepthPending)) BeginPass();
         if (s.open) EndPass();
@@ -301,6 +387,7 @@ namespace gxvk::vk::frame
 
     void Clear(uint32_t mask, const float colour[4], const VkRect2D* rect)
     {
+        if (mask & 2u) RigidDepth::Invalidate();
         if (!(mask & 3u) || !EnsureFrame()) return;
         if (s.passOpen)
         {
@@ -336,6 +423,7 @@ namespace gxvk::vk::frame
 
     bool BeginQuery(VkQueryPool pool, uint32_t index, bool precise)
     {
+        GxRecording::Drain();
         if (pool == VK_NULL_HANDLE || s.queryActive) return false;
         VkCommandBuffer cmd = Pass();
         if (!cmd) return false;
@@ -349,6 +437,7 @@ namespace gxvk::vk::frame
 
     uint64_t EndQuery()
     {
+        GxRecording::Drain();
         if (!s.open) return 0;
         if (s.queryActive && s.passOpen) s.dapi->CmdEndQuery(s.slots[s.fi].cmd, s.queryPool, s.queryIndex);
         s.queryActive = false;
@@ -527,6 +616,7 @@ namespace gxvk::vk::frame
 
     void Destroy()
     {
+        GxRecording::Drain();
         if (!s.dapi || !s.device) return;
         if (context::Live())
         {
@@ -546,4 +636,66 @@ namespace gxvk::vk::frame
     bool Failed() { return s.failed; }
 
     void GetStats(Stats& out) { out = s.stats; }
+}
+
+// Keep an opaque world layer on the device. Both planes must survive: the
+// later character, sky and particle passes still need the original depth.
+bool GxRecording::WorldLayer(bool restore)
+{
+    using namespace gxvk::vk::frame;
+    if (!s.open || !s.layerSupported || s.queryActive || s.target.image) return false;
+    if (!restore) s.layerImage = VK_NULL_HANDLE;
+    if (!gxvk::vk::frame::Pass()) return false;
+    const Framebuffer& fb = s.fbs[s.passFb];
+    if (fb.format != kSceneFormat || fb.layer != 0) return false;
+    DepthBuffer& depth = s.depths[fb.depth];
+    const VkDeviceSize plane = VkDeviceSize(fb.extent.width) * fb.extent.height * 4;
+    if (restore && (s.layerImage != fb.image || s.layer.size != plane * 2)) return false;
+    if (!s.layer.handle) {
+        if (restore || !memory::CreateBuffer(plane * 2, VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+            VK_BUFFER_USAGE_TRANSFER_DST_BIT, memory::Where::DeviceLocal, s.layer)) return false;
+    }
+    if (s.layer.size != plane * 2) return false;
+    EndPass();
+    const auto cmd = s.slots[s.fi].cmd;
+    const auto& d = *s.dapi;
+    VkImageMemoryBarrier barriers[2]{};
+    VkBufferImageCopy regions[2]{};
+    for (unsigned i = 0; i < 2; ++i) {
+        auto& copy = regions[i];
+        copy.bufferOffset = i * plane;
+        copy.imageSubresource.aspectMask = i ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+        copy.imageSubresource.layerCount = 1;
+        copy.imageExtent = {fb.extent.width, fb.extent.height, 1};
+        auto& b = barriers[i];
+        b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = i ? depth.image : fb.image;
+        b.subresourceRange = {copy.imageSubresource.aspectMask, 0, 1, 0, 1};
+        if (i && s.depthFormat == VK_FORMAT_D24_UNORM_S8_UINT)
+            b.subresourceRange.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
+        b.oldLayout = i ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        b.newLayout = restore ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        b.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        b.dstAccessMask = restore ? VK_ACCESS_TRANSFER_WRITE_BIT : VK_ACCESS_TRANSFER_READ_BIT;
+    }
+    // A single cache is shared by all in-flight frames on the graphics queue.
+    VkMemoryBarrier order{};
+    order.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    order.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+    order.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    d.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         0, 1, &order, 0, nullptr, 2, barriers);
+    for (unsigned i = 0; i < 2; ++i) {
+        auto& b = barriers[i];
+        if (restore) d.CmdCopyBufferToImage(cmd, s.layer.handle, b.image, b.newLayout, 1, &regions[i]);
+        else d.CmdCopyImageToBuffer(cmd, b.image, b.newLayout, s.layer.handle, 1, &regions[i]);
+        std::swap(b.oldLayout, b.newLayout);
+        std::swap(b.srcAccessMask, b.dstAccessMask);
+    }
+    d.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                         0, 0, nullptr, 0, nullptr, 2, barriers);
+    s.layerImage = fb.image;
+    if (restore) gxvk::vk::pipelines::ReserveUniforms(s.fi);
+    return true;
 }

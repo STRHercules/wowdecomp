@@ -58,6 +58,8 @@ CVar* CWorldParam::cvar_baseMip;
 // STATIC: 0x00CD85A0
 CVar* CWorldParam::cvar_horizonFarClip;
 CVar* CWorldParam::cvar_fogDistanceScale;
+CVar* CWorldParam::cvar_terrainDetailDistance;
+CVar* CWorldParam::cvar_terrainDetailCap;
 
 // STATIC: 0x00CD85A4
 CVar* CWorldParam::cvar_horizonNearClip;
@@ -639,6 +641,10 @@ void CWorldParam::Initialize() {
     CWorldParam::cvar_waterLOD = CVar::Register("waterLOD", "Water geometry LOD", 1, "0", CWorldParam::WaterLodCallback, CATEGORY_GRAPHICS, false, nullptr, false);
     CWorldParam::cvar_baseMip = CVar::Register("baseMip", "base mipmap level", 1, "0", CWorldParam::BaseMipCallback, CATEGORY_GRAPHICS, false, nullptr, false);
     CWorldParam::cvar_horizonFarClip = CVar::Register("horizonFarclipScale", "Far clip plane scale for horizon", 1, "4.0", CWorldParam::HorizonFarClipScaleCallback, CATEGORY_GRAPHICS, false, nullptr, false);
+    // Not in the original: full-detail terrain (and the doodads and buildings of its tiles) loads only this far; the
+    // horizon (WDL) draws the rest out to the view distance. Full detail at 10000 yards was 100k chunks a frame.
+    CWorldParam::cvar_terrainDetailCap = CVar::Register("terrainDetailCap", "Limit terrain streaming to detail distance plus 25% prefetch where horizon data exists", 0, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+    CWorldParam::cvar_terrainDetailDistance = CVar::Register("terrainDetailDistance", "How far full-detail terrain loads, in yards (the horizon draws beyond it)", 1, "2000", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
     CWorldParam::cvar_fogDistanceScale = CVar::Register("fogDistanceScale", "Scale of the distance fog relative to the view distance (0 disables distance fog)", 1, "1.0", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
     CWorldParam::cvar_horizonNearClip = CVar::Register("horizonNearclipScale", "Near clip plane scale for horizon", 1, "0.7", CWorldParam::HorizonNearClipScaleCallback, CATEGORY_GRAPHICS, false, nullptr, false);
     CWorldParam::cvar_showFootprints = CVar::Register("showfootprints", "toggles rendering of footprints", 1, "1", CWorldParam::ShowFootprintsCallback, CATEGORY_GRAPHICS, false, nullptr, false);

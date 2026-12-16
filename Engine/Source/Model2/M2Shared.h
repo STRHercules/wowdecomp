@@ -7,6 +7,7 @@
 #include "Engine/Source/Tempest/CAaBox.h"
 #include "Engine/Source/Storm/H/stpl.h"
 
+namespace RigidDepth { struct Box; }
 class CAsyncObject;
 class CGxBatch;
 struct CGxBuf;
@@ -75,6 +76,7 @@ class CM2Shared {
     /* 01A0 */ TSLink<CM2Shared> m_updateLink;
     // Not in the original binary: each section's first vertex when the skin is wide (M2Data.h M2SkinIsWide), else null.
     uint32_t* m_wideVertexStarts = nullptr;
+    RigidDepth::Box* m_rigidBounds = nullptr;
 
     static void LoadFailedCallback(void* param);
     static void LoadSucceededCallback(void* param);
@@ -106,8 +108,8 @@ class CM2Shared {
     bool LowPrioritySequenceChainValid(uint16_t sequenceIndex);
     int32_t LoadSkinProfile(uint32_t profile);
     void Release();
-    int32_t SetIndices();
-    int32_t SetVertices(uint32_t texCoordIndex);
+    int32_t SetIndices(bool bind = true);
+    int32_t SetVertices(uint32_t texCoordIndex, bool bind = true);
     uint32_t VertexStart(const M2SkinSection* section) const;
     void WideBatch(const M2SkinSection* section, CGxBatch& batch) const;
     void SubstituteSimpleShaders();

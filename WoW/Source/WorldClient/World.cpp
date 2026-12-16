@@ -1,9 +1,28 @@
+#include "GroundJobs.h"
+#include "GroundProjection.h"
+#include <thread>
+#include "GroundProbe.h"
 #include "World.h"
+#include "Engine/Source/Base/TurnCosts.h"
+#include "Engine/Source/Base/FrameBudget.h"
+#include "RigidLayer.h"
+#include "Engine/Source/Model2/ModelPreparation.h"
+#include "Engine/Source/Model2/WorldDoodads.h"
 #include <cstdlib>
+#include "Engine/Source/Gx/GxRecording.h"
+#if defined(_M_X64)
+#include <xmmintrin.h>
+#endif
+#include <vector>
 #include <new>
 #include <algorithm>
 #include <cmath>
 #include "Engine/Source/Base/SwapProfile.h"
+#include "Engine/Source/Model2/WorldDoodads.h"
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
 #include "Engine/Source/BlizzardCore/SFile2-Core.h"
 #include "Engine/Source/BlizzardCore/Source/Packages/Streaming/Streaming.h"
 #include "Engine/Source/Base/Handle.h"
@@ -29,6 +48,7 @@
 #include "Engine/Source/Services/AsyncFile.h"
 #include "Engine/Source/Services/SysMessage.h"
 #include "Engine/Source/Services/Texture.h"
+#include "Engine/Source/Gx/CGxTex.h"
 #include "Engine/Source/ShaderEffect/ShaderEffect.h"
 #include "Engine/Source/ShaderEffect/ShaderEffectManager.h"
 #include "Engine/Source/ShaderEffect/ShadowCache.h"
@@ -79,7 +99,9 @@
 #include "WoW/Source/WorldClient/LiquidEnvironment.h"
 #include "WoW/Source/WorldClient/LiquidGeomFactories.h"
 #include "WoW/Source/WorldClient/Map.h"
+#include "WoW/Source/WorldClient/MapArea.h"
 #include "WoW/Source/WorldClient/MapChunk.h"
+#include "WoW/Source/WorldClient/TerrainVisibility.h"
 #include "WoW/Source/WorldClient/MapDoodadDef.h"
 #include "WoW/Source/WorldClient/MapEntity.h"
 #include "WoW/Source/WorldClient/MapLight.h"
@@ -95,6 +117,10 @@
 #include "WoW/Source/WorldClient/SortTable.h"
 #include "WoW/Source/WorldClient/Types.h"
 #include "WoW/Source/WorldClient/WorldParam.h"
+#include "WoW/Source/WorldClient/TerrainStreamRadius.h"
+#include "WoW/Source/WorldClient/TerrainHorizon.h"
+#include "OpaqueBatchRun.h"
+#include "Engine/Source/Gx/GxRigid.h"
 #include "WoW/Source/WorldClient/WorldView.h"
 #include "WoW/Source/WorldClient/Zones.h"
 #include "WoW/Source/Ui/MinimapFrame.h"
@@ -431,6 +457,13 @@ WOWGUID s_highlightedObjectGuid;
 
 // STATIC: 0x00CD8770
 uint32_t CWorldScene::s_chunksRendered;
+static uint64_t terrainPrepSaved = 0;
+static GxRecording::Trial groundTrial{4096};
+static GxRecording::Trial projectionTrial{4096};
+static unsigned projectionRuns[2]{}, projectionChecks = 0, projectionErrors = 0, outerWarm = 0;
+static double groundUs[2]{};
+static unsigned groundRuns[2]{}, groundChecks = 0, groundErrors = 0;
+static uint64_t groundOffMain = 0, groundTotal = 0;
 
 // STATIC: 0x00CD8780
 float CWorldScene::s_occlusionNearDepth;
@@ -761,7 +794,313 @@ int32_t World::SceneCamLiquidStatus(float* depth) {
 
 // VERIFY: ac1fbe8d auto
 // OFFSET: 0x0077EFF0
+// Not in the original: building groups drawn (RenderMapObjDefGroups) and tiles in range (CMap::PreUpdateAreas), for
+// WorldPerfTick.
+uint32_t g_perfGroupsDrawn;
+uint32_t g_perfAreasInRange;
+static int32_t s_streamRadiusChunks;
+
+// Capture the first turn frame and the worst subsequent interval each second.
+// WorldPerfTick runs just before the next render, so read the previous view's
+// classification and phase deltas before the ten-second accumulators reset.
+static unsigned warmMeshes, warmTextures, warmReads;
+static std::vector<double> turnIntervals;
+static void TurnPerfTick(double ms, bool resetAfter, const FrameBudget::Sample& budget) {
+    using Clock = std::chrono::steady_clock;
+    static double baseline[SwapProfile::COUNT]{};
+    static Clock::time_point last;
+    static bool turning = false;
+    static double worst = 0;
+    static char candidate[2048];
+    TurnCosts::Sample costs;
+    static unsigned cold, blends;
+    const bool moved = GxRecording::cameraChanged;
+    const auto now = Clock::now();
+    if (moved) turnIntervals.push_back(ms);
+    if (moved && ms > worst) {
+        auto cost = [](SwapProfile::Phase p) { return SwapProfile::perfMs[p] - baseline[p]; };
+        worst = ms;
+        SStrPrintf(candidate, sizeof(candidate),
+            "map %d frame %.2f ms stream %.2f cull %.2f prep %.2f terrain %.2f buildings %.2f models %.2f alpha %.2f horizon %.2f present %.2f cold %u blends %u anim %.2f async %.2f world %.2f paint %.2f Purge %.2f/%u MapObjects %.2f/%u Areas %.2f/%u TileWait %.2f/%u TileLoad %.2f/%u TilePurge %.2f/%u Definitions %.2f/%u Props %.2f/%u Entities %.2f/%u TextureWait %.2f/%u Upload %.2f/%u Pipeline %.2f/%u Uniform %.2f/%u Mesh %.2f/%u MeshFill %.2f/%u"
+            " opaqueWait %.2f opaqueUpload %.2f opaquePipeline %.2f opaqueUniform %.2f opaqueMesh %.2f"
+            " animTime %.2f animMT %.2f animST %.2f animHook %.2f animLight %.2f animList %.2f animGroup %.2f animSort %.2f listGrowth %.2f/%u",
+            s_mapId, ms, cost(SwapProfile::STREAM), cost(SwapProfile::CULL), cost(SwapProfile::CULLPREP),
+            cost(SwapProfile::TERRAIN), cost(SwapProfile::BUILDINGS), cost(SwapProfile::MODELS),
+            cost(SwapProfile::ALPHA), cost(SwapProfile::HORIZON), cost(SwapProfile::PRESENT),
+            TerrainHorizon::cold - cold, TerrainHorizon::blends - blends,
+            cost(SwapProfile::ANIMATE), cost(SwapProfile::ASYNC), cost(SwapProfile::WORLD), cost(SwapProfile::PAINT),
+            costs.ms(TurnCosts::Purge), costs.calls(TurnCosts::Purge),
+            costs.ms(TurnCosts::MapObjects), costs.calls(TurnCosts::MapObjects),
+            costs.ms(TurnCosts::Areas), costs.calls(TurnCosts::Areas),
+            costs.ms(TurnCosts::TileWait), costs.calls(TurnCosts::TileWait),
+            costs.ms(TurnCosts::TileLoad), costs.calls(TurnCosts::TileLoad),
+            costs.ms(TurnCosts::TilePurge), costs.calls(TurnCosts::TilePurge),
+            costs.ms(TurnCosts::Definitions), costs.calls(TurnCosts::Definitions),
+            costs.ms(TurnCosts::Props), costs.calls(TurnCosts::Props),
+            costs.ms(TurnCosts::Entities), costs.calls(TurnCosts::Entities),
+            costs.ms(TurnCosts::TextureWait), costs.calls(TurnCosts::TextureWait),
+            costs.ms(TurnCosts::Upload), costs.calls(TurnCosts::Upload),
+            costs.ms(TurnCosts::Pipeline), costs.calls(TurnCosts::Pipeline),
+            costs.ms(TurnCosts::Uniform), costs.calls(TurnCosts::Uniform),
+            costs.ms(TurnCosts::Mesh), costs.calls(TurnCosts::Mesh),
+            costs.ms(TurnCosts::MeshFill), costs.calls(TurnCosts::MeshFill),
+            costs.modelMs(TurnCosts::TextureWait), costs.modelMs(TurnCosts::Upload),
+            costs.modelMs(TurnCosts::Pipeline), costs.modelMs(TurnCosts::Uniform),
+            costs.modelMs(TurnCosts::Mesh) + costs.modelMs(TurnCosts::MeshFill),
+            cost(SwapProfile::ANIMTIME), cost(SwapProfile::ANIMMT), cost(SwapProfile::ANIMST),
+            cost(SwapProfile::ANIMHOOK), cost(SwapProfile::ANIMLIGHT), cost(SwapProfile::ANIMLIST),
+            cost(SwapProfile::ANIMGROUP), cost(SwapProfile::ANIMSORT),
+            costs.ms(TurnCosts::ListGrowth), costs.calls(TurnCosts::ListGrowth));
+        size_t used = std::strlen(candidate);
+        used += SStrPrintf(candidate + used, sizeof(candidate) - used, " exclusive %.2f", budget.Total());
+        for (int i = 0; i < FrameBudget::Count && used + 48 < sizeof(candidate); ++i) {
+            if (budget.ms[i] >= 0.05)
+                used += SStrPrintf(candidate + used, sizeof(candidate) - used, " %s=%.2f",
+                                  FrameBudget::names[i], budget.ms[i]);
+        }
+    }
+    if (worst && (!turning || !moved || now - last >= std::chrono::seconds(1))) {
+        if (FILE* f = fopen("Logs\\TurnPerf.log", "a")) {
+            time_t t = time(nullptr);
+            tm local;
+            localtime_s(&local, &t);
+            fprintf(f, "%02d:%02d:%02d %s\n", local.tm_hour, local.tm_min, local.tm_sec, candidate);
+            fclose(f);
+        }
+        worst = 0;
+        last = now;
+    }
+    turning = moved;
+    if (resetAfter) {
+        std::memset(baseline, 0, sizeof baseline);
+        cold = blends = 0;
+    } else {
+        std::memcpy(baseline, SwapProfile::perfMs, sizeof baseline);
+        cold = TerrainHorizon::cold;
+        blends = TerrainHorizon::blends;
+    }
+}
+
+// Not in the original: every 10 s, Logs\WorldPerf.log gets the frame rate, the main thread's milliseconds a frame per
+// SwapProfile phase (nested phases are inside their parents: world and stream inside idle, render and its stages and
+// present inside paint) and what the world drew, to find where dense places spend their frames. The GPU's share is in
+// vulkan.log's "perf:" lines.
+static void WorldPerfTick() {
+    using clock = std::chrono::steady_clock;
+    static clock::time_point start;
+    static uint32_t frames;
+    static uint64_t chunks, doodads, groups;
+    static clock::time_point previous;
+    // Disjoint cohorts keep cheap views from hiding dense 50+ ms turns.
+    struct Cohort { FrameBudget::Sample sum; unsigned frames; };
+    static Cohort cohorts[4]{};
+    static unsigned lastBackground = 0;
+    static std::vector<double> intervals;
+    static double restoredMs = 0, refreshedMs = 0;
+    static unsigned restoredFrames = 0, refreshedFrames = 0;
+    const clock::time_point now = clock::now();
+    const auto budget = FrameBudget::timeline.Take(now);
+
+    if (start == clock::time_point()) {
+        previous = start = now;
+        TurnCosts::Sample discardStartup;
+        TurnCosts::backgroundFrames = 0;
+        TurnCosts::capSleepMs = 0;
+        SwapProfile::perfOn = true;
+        std::memset(SwapProfile::perfMs, 0, sizeof(SwapProfile::perfMs));
+        return;
+    }
+
+    intervals.push_back(std::chrono::duration<double, std::milli>(now - previous).count());
+    previous = now;
+    if (g_previousWorldRestored) {
+        restoredMs += intervals.back();
+        ++restoredFrames;
+    } else if (!GxRecording::cameraChanged) {
+        refreshedMs += intervals.back();
+        ++refreshedFrames;
+    }
+    frames++;
+    chunks += CWorldScene::s_chunksRendered;
+    doodads += CWorldScene::nDoodadsRendered;
+    groups += g_perfGroupsDrawn;
+    g_perfGroupsDrawn = 0;
+    const double secs = std::chrono::duration<double>(now - start).count();
+
+    if (TurnCosts::backgroundFrames == lastBackground) {
+        const unsigned group = GxRecording::cameraChanged ? (intervals.back() >= 50. ? 3 : 2)
+                                                          : (g_previousWorldRestored ? 0 : 1);
+        auto& cohort = cohorts[group];
+        ++cohort.frames;
+        for (int i = 0; i < FrameBudget::Count; ++i) cohort.sum.ms[i] += budget.ms[i];
+    }
+    lastBackground = TurnCosts::backgroundFrames;
+    TurnPerfTick(intervals.back(), secs >= 10.0, budget);
+    if (secs < 10.0) {
+        return;
+    }
+
+    char line[4096];
+    const double n = frames;
+    int len = SStrPrintf(line, sizeof(line), "map %d at %.0f %.0f %.0f, farclip %.0f: %.1f fps (%.1f ms a frame); ms a frame:",
+        s_mapId, World::s_currentWorldPos.x, World::s_currentWorldPos.y, World::s_currentWorldPos.z, World::s_farClip,
+        n / secs, secs * 1000.0 / n);
+
+    for (int32_t phase = 0; phase < SwapProfile::COUNT; phase++) {
+        if (SwapProfile::perfMs[phase] / n >= 0.05 && len < static_cast<int>(sizeof(line)) - 40) {
+            len += SStrPrintf(line + len, sizeof(line) - len, " %s %.2f", SwapProfile::names[phase], SwapProfile::perfMs[phase] / n);
+        }
+    }
+
+    len += SStrPrintf(line + len, sizeof(line) - len, "; a frame: %.0f terrain chunks, %.0f doodads, %.0f building groups drawn, %u tiles in range, outer radius %d chunks, %u horizon-only tiles, %.0f WMO draws, %.0f merged/frame, %.0f/%.0f textured horizon tiles/frame, %.0f terrain chunk preps skipped/frame, %.0f streamed horizon tiles/frame",
+        chunks / n, doodads / n, groups / n, g_perfAreasInRange, s_streamRadiusChunks, g_horizonOnlyTiles, WmoRun::submitted / n, WmoRun::merged / n,
+        TerrainHorizon::textured / n, TerrainHorizon::drawn / n, TerrainHorizon::replaced / n, TerrainHorizon::streamed / n);
+    auto report = [&](const char* name, GxRecording::Pass& pass, int policy) {
+        if (len < static_cast<int>(sizeof(line)) - 160) {
+            len += SStrPrintf(line + len, sizeof(line) - len,
+                ", %s recorder %s %.0f/%.0f queued/frame serial %.3f worker %.3f us/draw",
+                name, pass.Status(policy), pass.recorded / n, pass.draws / n, pass.trial.serialUs, pass.trial.workerUs);
+        }
+        pass.draws = pass.recorded = 0;
+    };
+    report("WMO", GxRecording::buildings, GxRecording::mode);
+    report("terrain", GxRecording::terrain, GxRecording::sceneMode);
+    report("opaque", GxRecording::opaque, GxRecording::sceneMode);
+    report("alpha1", GxRecording::alpha1, GxRecording::sceneMode);
+    report("water", GxRecording::water, GxRecording::sceneMode);
+    report("alpha2", GxRecording::alpha2, GxRecording::sceneMode);
+    len += SStrPrintf(line + len, sizeof(line) - len,
+        ", alpha1Ms %.2f alpha2Ms %.2f waterMs %.2f liquid placements reused %.0f/frame restore prep saved %.0f/frame",
+        GxRecording::alpha1Ms/n, GxRecording::alpha2Ms/n, GxRecording::waterMs/n, TerrainVisibility::liquidReused/n, terrainPrepSaved/n);
+    len += SStrPrintf(line + len, sizeof(line) - len, ", water tests saved %.0f/frame checks %u errors %u",
+        TerrainVisibility::waterTestsSaved/n, unsigned(TerrainVisibility::waterChecks), unsigned(TerrainVisibility::waterErrors));
+    TerrainVisibility::waterTestsSaved = TerrainVisibility::waterChecks = TerrainVisibility::waterErrors = 0;
+    len += SStrPrintf(line + len, sizeof(line) - len, ", turn bounds %.0f hits %.0f fills/frame audits %u warm renewals %u",
+        TerrainVisibility::spatialHits/n, TerrainVisibility::spatialMisses/n,
+        unsigned(TerrainVisibility::spatialChecks), unsigned(TerrainVisibility::refreshed));
+    TerrainVisibility::spatialHits = TerrainVisibility::spatialMisses = 0;
+    TerrainVisibility::spatialChecks = TerrainVisibility::refreshed = 0;
+    len += SStrPrintf(line + len, sizeof(line) - len,
+        ", ground jobs %s serial %u/%.3f ms parallel %u/%.3f ms median %.1f/%.1f ns per chunk checked %u errors %u off-main %.1f%%",
+        TerrainVisibility::failed ? "fallback" : !groundTrial.hold ? "sampling" : groundTrial.winner ? "parallel" : "serial",
+        groundRuns[0], groundUs[0] / (1000. * std::max(1u, groundRuns[0])),
+        groundRuns[1], groundUs[1] / (1000. * std::max(1u, groundRuns[1])),
+        groundTrial.serialUs * 1000., groundTrial.workerUs * 1000., groundChecks, groundErrors,
+        groundTotal ? 100.0 * groundOffMain / groundTotal : 0.0);
+    groundOffMain = groundTotal = 0;
+    groundRuns[0] = groundRuns[1] = groundChecks = groundErrors = 0;
+    groundUs[0] = groundUs[1] = 0;
+    len += SStrPrintf(line + len, sizeof(line) - len, ", depth survey %u frames %u/%u props behind disabled %u",
+        GroundDepth::samples, GroundDepth::hidden, GroundDepth::candidates, unsigned(GroundDepth::disabled));
+    len += SStrPrintf(line + len, sizeof(line) - len, ", GPU bounds uploads %u reused %u audited %u unsafe %u",
+        GroundDepth::scene.uploads, GroundDepth::scene.hits, GroundDepth::audited, GroundDepth::unsafeCount);
+    GroundDepth::scene.uploads = GroundDepth::scene.hits = GroundDepth::audited = 0;
+    len += SStrPrintf(line + len, sizeof(line) - len, ", rigid depth captures %u tested %u matched %u removed %u batches skipped %u failed %u",
+        RigidDepth::captures, RigidDepth::tested, RigidDepth::matched, RigidDepth::removed,
+        RigidDepth::skipped, unsigned(RigidDepth::failed));
+    RigidDepth::captures = RigidDepth::tested = RigidDepth::matched = RigidDepth::removed = RigidDepth::skipped = 0;
+    GroundDepth::samples = GroundDepth::hidden = GroundDepth::candidates = 0;
+    len += SStrPrintf(line + len, sizeof(line) - len,
+        ", clip jobs %s %u/%u runs %.1f/%.1f ns per input checked %u errors %u outer warm %u",
+        TerrainVisibility::failed ? "fallback" : !projectionTrial.hold ? "sampling" : projectionTrial.winner ? "parallel" : "serial",
+        projectionRuns[0], projectionRuns[1], projectionTrial.serialUs*1000., projectionTrial.workerUs*1000.,
+        projectionChecks, projectionErrors, outerWarm);
+    projectionRuns[0] = projectionRuns[1] = projectionChecks = projectionErrors = outerWarm = 0;
+    len += SStrPrintf(line + len, sizeof(line)-len, ", distant warm %u cold %u missing surface %u distant visits %u loops %u",
+        TerrainHorizon::distantWarm, TerrainHorizon::distantCold, TerrainHorizon::fallbackCold,
+        TerrainHorizon::distantVisits, TerrainHorizon::distantLoops);
+    len += SStrPrintf(line + len, sizeof(line)-len, ", terrain blocks %u reserve stops %u sort overlap %u audits %u errors %u",
+        unsigned(CMapRenderChunk::s_chunkBlockArray.Count()), TerrainHorizon::reserveStops,
+        WorldDoodads::overlaps, WorldDoodads::audits, WorldDoodads::errors);
+    WorldDoodads::overlaps = WorldDoodads::audits = TerrainHorizon::reserveStops = 0;
+    namespace Prep = ModelPreparation;
+    len += SStrPrintf(line + len, sizeof(line)-len,
+        ", model prep %s %u models %u off-main %u checked %u errors %.1f/%.1f ns per input",
+        Prep::disabled ? "disabled" : !Prep::trial.hold ? "sampling" : Prep::trial.winner ? "parallel" : "serial",
+        Prep::jobs, Prep::offMain, Prep::checked, Prep::mismatches, Prep::trial.serialNs, Prep::trial.parallelNs);
+    Prep::jobs = Prep::offMain = Prep::checked = 0;
+    TerrainHorizon::distantVisits = TerrainHorizon::distantLoops = 0;
+    TerrainHorizon::distantWarm = TerrainHorizon::distantCold = TerrainHorizon::fallbackCold = 0;
+    terrainPrepSaved = 0;
+    GxRecording::alpha1Ms = GxRecording::alpha2Ms = GxRecording::waterMs = 0;
+    TerrainVisibility::liquidReused = 0;
+    std::sort(turnIntervals.begin(), turnIntervals.end());
+    auto turnPercentile = [](size_t p) {
+        return turnIntervals.empty() ? 0.0 : turnIntervals[(turnIntervals.size()-1)*p/100];
+    };
+    std::sort(intervals.begin(), intervals.end());
+    auto percentile = [&](size_t p) {
+        return intervals.empty() ? 0.0 : intervals[(intervals.size() - 1) * p / 100];
+    };
+    SStrPrintf(line + len, sizeof(line) - len,
+        ", world layer %.1f%% reused %.1f%% captured, frame ms p50 %.2f p95 %.2f p99 %.2f, terrain warm %u (%.2f ms/frame) cold %u blends %u, prepared meshes %u textures %u asyncReads %u, moving %u p50 %.2f p95 %.2f p99 %.2f max %.2f over100 %u, tilePrefetch %u %.2f ms"
+        ", terrain reuse/frame sort %.0f test %.0f raster %.0f, background %.1f%% capSleep %.2f ms/frame, budget60 %.1f%%"
+        ", cached %.2f ms redrawStill %.2f ms, terrain checks %u mismatches %u disabled %u\n",
+        100.0 * GxRecording::reused / n, 100.0 * GxRecording::captures / n,
+        percentile(50), percentile(95), percentile(99), TerrainHorizon::warmed, TerrainHorizon::warmMs / n,
+        TerrainHorizon::cold, TerrainHorizon::blends, warmMeshes, warmTextures, warmReads,
+        unsigned(turnIntervals.size()), turnPercentile(50), turnPercentile(95), turnPercentile(99), turnPercentile(100),
+        unsigned(turnIntervals.end() - std::upper_bound(turnIntervals.begin(), turnIntervals.end(), 100.0)),
+        g_tilePrefetches, g_tilePrefetchMs,
+        TerrainVisibility::sorted/n, TerrainVisibility::reused/n, TerrainVisibility::rasterReused/n,
+        100.0 * TurnCosts::backgroundFrames/n, TurnCosts::capSleepMs/n,
+        100.0 * (std::upper_bound(intervals.begin(), intervals.end(), 1000.0/60.0) - intervals.begin())/n,
+        restoredFrames ? restoredMs/restoredFrames : 0.0, refreshedFrames ? refreshedMs/refreshedFrames : 0.0,
+        TerrainVisibility::checks, TerrainVisibility::mismatches, unsigned(TerrainVisibility::failed));
+    if (FILE* out = fopen("Logs\\FrameBudget.log", "a")) {
+        const char* labels[] = {"cached","redraw","turn","turn50"};
+        char rows[8192]{};
+        size_t used = 0;
+        const auto stamp = static_cast<unsigned>(time(nullptr));
+        for (unsigned group = 0; group < 4; ++group) {
+            const auto& cohort = cohorts[group];
+            if (!cohort.frames || used + 1800 >= sizeof rows) continue;
+            used += SStrPrintf(rows + used, sizeof(rows) - used, "%u map %d %s %u total %.3f",
+                               stamp, s_mapId, labels[group], cohort.frames, cohort.sum.Total()/cohort.frames);
+            for (int i = 0; i < FrameBudget::Count; ++i)
+                used += SStrPrintf(rows + used, sizeof(rows) - used, " %s=%.3f",
+                                   FrameBudget::names[i], cohort.sum.ms[i]/cohort.frames);
+            rows[used++] = '\n';
+        }
+        fwrite(rows, 1, used, out);
+        fclose(out);
+    }
+    for (auto& cohort : cohorts) cohort = {};
+    lastBackground = 0;
+    restoredMs = refreshedMs = 0;
+    restoredFrames = refreshedFrames = 0;
+    TerrainVisibility::checks = TerrainVisibility::mismatches = 0;
+    TerrainVisibility::sorted = TerrainVisibility::reused = TerrainVisibility::rasterReused = 0;
+    TurnCosts::backgroundFrames = 0;
+    TurnCosts::capSleepMs = 0;
+    g_tilePrefetches = 0;
+    g_tilePrefetchMs = 0;
+    turnIntervals.clear();
+    warmMeshes = warmTextures = warmReads = 0;
+    TerrainHorizon::warmed = TerrainHorizon::cold = TerrainHorizon::blends = 0;
+    TerrainHorizon::warmMs = 0;
+    intervals.clear();
+    GxRecording::reused = GxRecording::captures = 0;
+    TerrainHorizon::replaced = TerrainHorizon::streamed = 0;
+    TerrainHorizon::textured = TerrainHorizon::drawn = 0;
+    WmoRun::submitted = WmoRun::merged = 0;
+
+    if (FILE* f = fopen("Logs\\WorldPerf.log", "a")) {
+        time_t t = time(nullptr);
+        tm local;
+        localtime_s(&local, &t);
+        fprintf(f, "%02d:%02d:%02d %s", local.tm_hour, local.tm_min, local.tm_sec, line);
+        fclose(f);
+    }
+
+    start = now;
+    frames = 0;
+    chunks = doodads = groups = 0;
+    std::memset(SwapProfile::perfMs, 0, sizeof(SwapProfile::perfMs));
+}
+
 void CWorld::Render(const C3Vector& cameraPos, float time) {
+    WorldPerfTick();
     SwapProfile::Scope profile(SwapProfile::RENDER);
     CWorldScene::Render(cameraPos, time);
     CheckAndSendBotDetected();
@@ -1197,6 +1536,9 @@ void World::PrepareAreaOfInterest(const C3Vector& position) {
     float distance = sqrtf(corners[7].z * corners[7].z + corners[7].y * corners[7].y + corners[7].x * corners[7].x);
     float farClip = s_farClip;
     float streamDistance;
+    // Not in the original: terrain streams to the detail distance, not the view distance (terrainDetailDistance).
+    const float detail = CWorldParam::cvar_terrainDetailDistance ? std::max(CWorldParam::cvar_terrainDetailDistance->m_floatValue, 300.0f) : farClip;
+    farClip = std::min(farClip, detail);
 
     if (farClip > distance) {
         streamDistance = farClip * 1.25f;
@@ -1214,6 +1556,20 @@ void World::PrepareAreaOfInterest(const C3Vector& position) {
     int32_t radius = 1 - static_cast<int32_t>(streamDistance * -0.03f);
     int32_t chunkX = static_cast<int32_t>(-(position.x - 17066.666f) * 0.03f);
     int32_t chunkY = static_cast<int32_t>(-(position.y - 17066.666f) * 0.03f);
+
+    // The far-plane corners can push the old streaming square to twice the
+    // detail distance. Keep its 25% prefetch margin, without changing farclip.
+    if (CWorldParam::cvar_terrainDetailCap && CWorldParam::cvar_terrainDetailCap->m_intValue &&
+        detail < s_farClip && (CWorld::enables & Enable_LowDetail) && CMap::s_lowDetail.m_areaOffsets) {
+        g_terrainDetailWindow = TerrainDetailWindow::Around(chunkY, chunkX, detail);
+        // Include the possible detail windows two chunks ahead in either direction.
+        auto lo = TerrainDetailWindow::Around(chunkY - 2, chunkX - 2, detail);
+        auto hi = TerrainDetailWindow::Around(chunkY + 2, chunkX + 2, detail);
+        g_terrainAheadWindow = {lo.left, lo.top, hi.right, hi.bottom};
+    } else {
+        g_terrainDetailWindow = g_terrainAheadWindow = {};
+    }
+    s_streamRadiusChunks = radius;
 
     if (SFile::IsTrial()) {
         StreamingSetAreaOfInterest(chunkY, chunkX);
@@ -1497,6 +1853,7 @@ void World::UnloadMap() {
 // VERIFY: 940255f7 manual
 // OFFSET: 0x007831A0
 void CWorld::Update(C3Vector* camPos, C3Vector* camTarget, C3Vector* position) {
+    FrameBudget::Scope updateBudget(FrameBudget::Update);
     SwapProfile::Scope profile(SwapProfile::WORLD);
     CWorld::UpdateTextureCacheBudget();
 
@@ -1559,7 +1916,10 @@ void CWorld::Update(C3Vector* camPos, C3Vector* camTarget, C3Vector* position) {
         CMap::bPreload = 1;
     }
 
-    CMap::PrepareUpdate(prepareAll);
+    {
+        SwapProfile::Scope stream(SwapProfile::STREAM);
+        CMap::PrepareUpdate(prepareAll);
+    }
 
     if (preload) {
         CMap::bPreload = 0;
@@ -1616,6 +1976,8 @@ void CWorld::Update(C3Vector* camPos, C3Vector* camTarget, C3Vector* position) {
 // VERIFY: 1eb0b466 manual
 // OFFSET: 0x007837F0
 void CWorld::Destroy() {
+    RigidDepth::Reset();
+    GroundDepth::Reset();
     CWorldScene::ClearObjectFadeoutList();
     s_fadeoutDataPool.Clear();
     CWorldParam::Destroy();
@@ -1949,7 +2311,8 @@ void CWorldScene::RenderLiquidPass() {
         // Not in the original binary: hdWater 1 takes the linear world depth and a copy of the world before the liquids
         // (the camera under water keeps Blizzard's water)
         HD::WaterBeginLiquidPass(World::SceneCamLiquidStatus(nullptr) != 0);
-        CWorldScene::s_liquidRenderer->Flush(CWorldScene::s_activeWorldView, 1);
+        GxRecording::water.Run(g_theGxDevicePtr->DeviceApi() == GxApi_Vulkan, GxRecording::sceneMode,
+            [] { CWorldScene::s_liquidRenderer->Flush(CWorldScene::s_activeWorldView, 1); });
         HD::WaterEndLiquidPass();
     }
 
@@ -2058,7 +2421,11 @@ void CWorldScene::BuildHorizonProjection(C44Matrix* projection) {
     CGCamera* camera = CGWorldFrame::GetActiveCamera();
     float farZ = camera->m_farZ;
     float fov = camera->FOV();
-    GxuXformCreateProjection_Exact(fov * 0.60000002f, camera->m_aspect, farZ - 50.0f, World::s_horizonFarClipScale * World::s_farClip, *projection);
+    // Not in the original: full detail ends at terrainDetailDistance, so the horizon starts inside it, not at the far
+    // plane. It draws in the depth range behind the scene (s_horizonMinZ), so nearer terrain still covers it.
+    const float detail = CWorldParam::cvar_terrainDetailDistance ? CWorldParam::cvar_terrainDetailDistance->m_floatValue : farZ;
+    const float nearZ = std::min(farZ - 50.0f, std::max(detail * 0.5f, 100.0f));
+    GxuXformCreateProjection_Exact(fov * 0.60000002f, camera->m_aspect, nearZ, World::s_horizonFarClipScale * World::s_farClip, *projection);
 }
 
 // VERIFY: 6cb64bd1 manual
@@ -2194,6 +2561,11 @@ void CWorldScene::AddDoodadDefModelToModelScene(CMapDoodadDef* doodadDef) {
     doodadDef->m_model->SetAnimating(1);
 
     CM2Model* model = doodadDef->m_model;
+    if (GroundDepth::collecting) {
+        const auto center = doodadDef->m_sphere.c;
+        GroundDepth::props.push_back({center.x, center.y, center.z, doodadDef->m_sphere.r});
+    }
+    if (GxRigid::enabled) WorldDoodads::Add(model);
 
     if (model->m_attachParent) {
         model->m_fFlags |= 0x80;
@@ -2232,8 +2604,8 @@ void CWorldScene::AddMapObjDefGroup(CMapObjDef* mapObjDef, CMapObjDefGroup* mapO
     if (dist > 0.0f) {
         bucket = CMath::fint_(dist * 0.03f - 0.5f);
 
-        if (bucket >= 64) {
-            return;
+        if (bucket >= 64) { // Not in the original: past the 64th bucket (~2133 yd) goes in the last one, not dropped, so view distance reaches farclip.
+            bucket = 63;
         }
     }
 
@@ -2260,8 +2632,8 @@ void CWorldScene::ComputeExteriorSortDistances() {
         if (dist > 0.0f) {
             bucket = CMath::fint_(dist * 0.03f - 0.5f);
 
-            if (bucket >= 64) {
-                return;
+            if (bucket >= 64) { // Not in the original: past the 64th bucket (~2133 yd) goes in the last one, not dropped, so view distance reaches farclip.
+                bucket = 63;
             }
         }
 
@@ -2270,13 +2642,294 @@ void CWorldScene::ComputeExteriorSortDistances() {
     }
 }
 
+static void RetainTerrainBuffer(CMapRenderChunk* chunk) {
+    if (!chunk->m_chunkBuf) {
+        chunk->m_renderChunkLink.Unlink();
+        return;
+    }
+    chunk->m_lastUpdateTime = static_cast<float>(TerrainVisibility::resourceClock);
+    CMap::s_mapRenderChunkUpdateList.LinkToTail(chunk);
+}
+
+// The list lives only between outdoor culling and the restore decision.
+// Flush before a chunk can be purged, a view changes or a second cull starts.
+static bool terrainPending = false;
+static void PrepareVisibleTerrain(bool restored);
+
+namespace TerrainVisibility {
+    // The frustum at map submission and the clipped portal frustum at
+    // render time can differ. Compare the actual planes at both stages.
+    struct View {
+        uint64_t epoch;
+        C4Plane planes[6], camera, horizontal;
+        C3Vector eye, target, direction;
+        C44Matrix clip;
+        float nearDepth, farDepth;
+        uint32_t flags;
+        int nearCorner, farCorner;
+    };
+    static bool SameView(View& old, bool render) {
+        View now{};
+        now.epoch = generation;
+        auto& f = CWorldScene::frustumStack[CWorldScene::frustumIndex];
+        std::memcpy(now.planes, f.planes, sizeof now.planes);
+        now.camera = CWorldScene::camPlane;
+        now.horizontal = CWorldScene::camPlaneXY;
+        now.eye = CWorldScene::s_activeWorldView;
+        now.target = CWorldScene::camTarget;
+        now.direction = CWorldScene::camVec;
+        now.clip = CWorldScene::s_clipBufferMatrix;
+        now.nearDepth = render ? CWorldScene::s_occlusionNearDepth : 0;
+        now.farDepth = render ? CWorldScene::s_occlusionFarDepth : 0;
+        now.flags = CWorld::enables;
+        now.nearCorner = CMapChunk::nearCornerIndex;
+        now.farCorner = CMapChunk::farCornerIndex;
+        bool match = !std::memcmp(&old, &now, sizeof now);
+        old = now;
+        return match;
+    }
+
+    struct Placement { CMapChunk* chunk; int bucket; uint32_t liquidEnd; };
+    static std::vector<Placement> order;
+    static size_t cursor;
+    static LiquidOrder liquids;
+    struct Request { CMapChunk* chunk; unsigned cell; };
+    struct JobResult { Result value; unsigned lane; };
+    static std::vector<Request> pending;
+    static std::vector<JobResult> results;
+    static std::vector<LiquidOrder::Entry> scratch[GroundJobs::lanes];
+
+    void Begin(bool enabled) {
+        pending.clear();
+        Clear();
+        collecting = enabled && !failed;
+        if (!collecting) { order.clear(); cursor = 0; return; }
+        // A skipped render may have left an unused tail from the prior view.
+        order.resize(cursor);
+        static View prior{};
+        repeat = SameView(prior, false);
+        liquids.Restart();
+        if (!repeat) liquids.Trim();
+        cursor = 0;
+    }
+
+    void Invalidate() {
+        FinishGround();
+        if (terrainPending) PrepareVisibleTerrain(false);
+        // Restore native unlink semantics before any pointer can be freed.
+        ++generation;
+        if (!collecting) return;
+        for (int i = 0; i < 64; ++i) {
+            auto& entry = CWorldScene::sortTable.m_table[i];
+            for (auto* l : buckets[i].water.current) entry.m_liquidList.LinkToTail(l);
+            for (auto* c : buckets[i].chunks.current) entry.m_mapChunkList.LinkToTail(c);
+            for (auto* c : buckets[i].occlusion.current) entry.m_holedChunkList.LinkToTail(c);
+        }
+        Clear();
+    }
+
+    void Submit(CMapChunk* chunk, unsigned cell) {
+        if (!collecting) {
+            CWorldScene::AddMapChunk(chunk);
+            chunk->CullAndBucketChunk();
+            return;
+        }
+        if (repeat) {
+            if (cursor < order.size() && order[cursor].chunk == chunk) {
+                const auto& item = order[cursor++];
+                if (item.bucket >= 0) buckets[item.bucket].chunks.current.push_back(chunk);
+                // Only replay static distance placement. Occlusion, animation
+                // and rendering still consume the live lists in native order.
+                liquidReused += item.liquidEnd - liquids.cursor;
+                liquids.Replay(item.liquidEnd, [](CChunkLiquid* liquid, int bucket) {
+                    buckets[bucket].water.current.push_back(liquid);
+                });
+                ++sorted;
+                return;
+            }
+            repeat = false;
+            liquids.Trim();
+        }
+        pending.push_back({chunk, cell});
+    }
+
+    void FinishGround() {
+        if (pending.empty()) return;
+        using Clock = std::chrono::steady_clock;
+        const auto start = Clock::now();
+        const auto count = pending.size();
+        const bool parallel = !failed && count >= groundTrial.minimum && groundTrial.UseWorker();
+        const size_t base = cursor;
+        order.resize(base + count);
+        if (parallel) {
+            results.resize(count);
+            const auto mainId = std::this_thread::get_id();
+            std::array<size_t, GroundJobs::lanes> offMain{};
+            GroundJobs::Run(count, [&](unsigned lane, size_t first, size_t last) {
+                if (std::this_thread::get_id() != mainId) offMain[lane] = last - first;
+                auto& water = scratch[lane];
+                water.clear();
+                for (size_t i = first; i < last; ++i) {
+                    results[i].lane = lane;
+                    TestGround(pending[i].chunk, results[i].value, water);
+                }
+            });
+            for (auto n : offMain) groundOffMain += n;
+            groundTotal += count;
+        }
+        // Only this thread changes scene state. Periodically run the old
+        // classification for a rotating sample and use its actual results.
+        static unsigned rotation = 0;
+        const auto audit = rotation++ & 127u;
+        uint32_t offset = 0;
+        for (size_t i = 0; i < count; ++i) {
+            auto* c = pending[i].chunk;
+            auto& item = order[cursor++];
+            item = {c, -1, 0};
+            if (!parallel || failed) {
+                Classify(c, pending[i].cell);
+            } else {
+                const auto& r = results[i];
+                const auto& values = scratch[r.lane];
+                if (!i || results[i-1].lane != r.lane) offset = 0;
+                if ((i & 127u) == audit) {
+                    const auto before = liquids.entries.size();
+                    Classify(c, pending[i].cell);
+                    bool equal = item.bucket == r.value.bucket &&
+                        (item.bucket < 0 || c->m_distToCamera == r.value.distance) &&
+                        liquids.entries.size() - before == r.value.end - offset;
+                    for (auto k = offset; equal && k < r.value.end; ++k) {
+                        const auto& ref = liquids.entries[before + k - offset];
+                        equal = ref.liquid == values[k].liquid && ref.bucket == values[k].bucket;
+                    }
+                    ++groundChecks;
+                    if (!equal) { ++groundErrors; Verify(false); }
+                } else {
+                    item.bucket = r.value.bucket;
+                    if (item.bucket >= 0) {
+                        c->m_distToCamera = r.value.distance;
+                        buckets[item.bucket].chunks.current.push_back(c);
+                    }
+                    for (auto k = offset; k < r.value.end; ++k) {
+                        const auto& l = values[k];
+                        liquids.entries.push_back(l);
+                        buckets[l.bucket].water.current.push_back(l.liquid);
+                    }
+                }
+                offset = r.value.end;
+            }
+            item.liquidEnd = static_cast<uint32_t>(liquids.entries.size());
+        }
+        pending.clear();
+        const double us = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+        if (count >= groundTrial.minimum) {
+            groundUs[parallel] += us;
+            ++groundRuns[parallel];
+            groundTrial.Observe(count, us, parallel, parallel);
+        }
+    }
+
+    int DistanceBucket(const C3Vector& pos, bool water) {
+        float distance = CWorldScene::DistanceToCamPlaneXY(&pos);
+        if (!(distance > 0.f)) return 0;
+        const float scaled = distance * (water ? 0.03f : 0.029999999f);
+        return std::min(CMath::fint_(scaled - 0.5f), 63);
+    }
+
+    // No worker may access the live clip heights. Even an unchanged
+    // projected box can become hidden after the preceding distance bucket.
+    namespace Forecast {
+        using GroundProjection::Span;
+        struct Pair { Span main, surface; };
+        static std::vector<Pair> terrain;
+        static std::vector<Span> water;
+        static size_t offsets[129];
+        static bool active, measuring;
+        static unsigned rotation;
+        using Clock = std::chrono::steady_clock;
+        static Clock::time_point start;
+        static size_t count;
+
+        void Begin() {
+            active = measuring = false;
+#if defined(_M_X64) || defined(__SSE2__)
+            if (!collecting || !eligible || stable || failed ||
+                !(CWorld::enables & Enable_Culling) || std::abs(CWorldScene::camVec.z) > .89999998f) return;
+            offsets[0] = 0;
+            for (int b = 0; b < 64; ++b)
+                offsets[b+1] = offsets[b] + buckets[b].chunks.current.size();
+            const bool wet = (CWorld::enables & Enable_Water) != 0;
+            for (int b = 0; b < 64; ++b)
+                offsets[65+b] = offsets[64+b] + (wet ? buckets[b].water.current.size() : 0);
+            count = offsets[128];
+            if (count < projectionTrial.minimum) return;
+            measuring = true;
+            start = Clock::now();
+            if (!projectionTrial.UseWorker()) return;
+            ++rotation;
+            active = true;
+            terrain.resize(offsets[64]);
+            water.resize(count - offsets[64]);
+            // Flatten by work count. The final distance bucket often holds
+            // thousands of chunks, so one job per bucket is badly unbalanced.
+            GroundJobs::Run(count, [](unsigned, size_t first, size_t last) {
+                auto& frustum = CWorldScene::frustumStack[CWorldScene::frustumIndex];
+                auto project = [&](CAaBox& box) {
+                    return Span::Project(frustum.Cull(box) != 0, box, CWorldScene::s_clipBufferMatrix);
+                };
+                size_t range = std::upper_bound(offsets, offsets+129, first) - offsets - 1;
+                for (size_t j = first; j < last; ++j) {
+                    while (j >= offsets[range+1]) ++range;
+                    const size_t k = j - offsets[range];
+                    if (range < 64) {
+                        auto* c = buckets[range].chunks.current[k];
+                        auto& pair = terrain[j];
+                        pair.main = project(c->m_bbox);
+                        pair.surface = !pair.main.inView || !std::memcmp(&c->m_bbox, &c->m_bbox2, sizeof c->m_bbox)
+                            ? pair.main : project(c->m_bbox2);
+                    } else {
+                        CAaBox box;
+                        buckets[range-64].water.current[k]->GetAaBox(box);
+                        water[j-offsets[64]] = project(box);
+                    }
+                }
+            });
+#endif
+        }
+        bool Audit(size_t i) { return ((i+rotation) & 127u) == 0; }
+        void Check(bool ok) {
+            ++projectionChecks;
+            if (!ok) { ++projectionErrors; active = false; Verify(false); }
+        }
+        void End() {
+            if (measuring && !failed) {
+                const double us = std::chrono::duration<double,std::micro>(Clock::now()-start).count();
+                ++projectionRuns[active];
+                projectionTrial.Observe(count, us, active, active);
+            }
+            measuring = active = false;
+        }
+    }
+
+    void BeginCull() {
+        static View prior{};
+        if (!collecting) return;
+        order.resize(cursor);
+        eligible = !CWorldScene::s_viewerMapObjDef && !CWorldOcclusion::GetClipVolumeCount();
+        stable = SameView(prior, true) && eligible;
+        if (stable) auditBucket = (auditBucket + 1) % 64;
+    }
+}
+
 // VERIFY: 7ea57828 manual
 // OFFSET: 0x00792D80
 void CWorldScene::AddMapChunkToRenderList(CMapChunk* mapChunk, C3Vector* pos) {
-    int32_t bucket = 0;
-    float distance = pos->y * CWorldScene::camPlaneXY.n.y + pos->z * CWorldScene::camPlaneXY.n.z + pos->x * CWorldScene::camPlaneXY.n.x + CWorldScene::camPlaneXY.d;
+    const int bucket = TerrainVisibility::DistanceBucket(*pos, false);
 
-    if (distance <= 0.0f || (bucket = CMath::fint_(distance * 0.029999999f - 0.5f)) < 64) {
+    if (TerrainVisibility::collecting) {
+        TerrainVisibility::order[TerrainVisibility::cursor-1].bucket = bucket;
+        TerrainVisibility::buckets[bucket].chunks.current.push_back(mapChunk);
+    } else {
         CWorldScene::sortTable.m_table[bucket].m_mapChunkList.LinkToTail(mapChunk);
     }
 }
@@ -2284,18 +2937,13 @@ void CWorldScene::AddMapChunkToRenderList(CMapChunk* mapChunk, C3Vector* pos) {
 // VERIFY: b58d1116 manual
 // OFFSET: 0x00792DF0
 void CWorldScene::AddToDistanceBucket(CChunkLiquid* liquid, const C3Vector& pos) {
-    int32_t bucket = 0;
-    float distance = pos.y * CWorldScene::camPlaneXY.n.y + pos.z * CWorldScene::camPlaneXY.n.z + pos.x * CWorldScene::camPlaneXY.n.x + CWorldScene::camPlaneXY.d;
+    const int bucket = TerrainVisibility::DistanceBucket(pos, true);
 
-    if (distance > 0.0f) {
-        float scaled = distance * 0.03f;
-        bucket = CMath::fint_(scaled - 0.5f);
-
-        if (bucket >= 64) {
-            return;
-        }
+    if (TerrainVisibility::collecting) {
+        TerrainVisibility::liquids.entries.push_back({liquid, bucket});
+        TerrainVisibility::buckets[bucket].water.current.push_back(liquid);
+        return;
     }
-
     CWorldScene::sortTable.m_table[bucket].m_liquidList.LinkToTail(liquid);
 }
 
@@ -2535,34 +3183,72 @@ void CWorldScene::UpdateSortedModels() {
 // VERIFY: b0cc1bd0 auto
 // OFFSET: 0x007935A0
 void CWorldScene::CullLiquid(CSortEntry* entry) {
-    if (!(CWorld::enables & Enable_Water)) {
-        CChunkLiquid* liquid = entry->m_liquidList.Head();
+    auto visible = [](CChunkLiquid* liquid) {
+        CAaBox box;
+        liquid->GetAaBox(box);
+        return CWorldScene::frustumStack[CWorldScene::frustumIndex].Cull(box) &&
+            !CWorldOcclusion::QueryBuffer(&box, 0) && !CWorldOcclusion::QueryVolumes(liquid->GetSphere());
+    };
+    auto draw = [](CChunkLiquid* liquid) {
+        liquid->RenderPrep();
+        if (CWorldScene::s_liquidRenderer && liquid->m_instance)
+            CWorldScene::s_liquidRenderer->Draw(liquid->m_instance);
+    };
 
-        while (liquid) {
-            CChunkLiquid* next = entry->m_liquidList.Next(liquid);
-            CMap::s_mapChunkLiquidUpdateList.LinkToTail(liquid);
-            liquid = next;
+    if (TerrainVisibility::collecting) {
+        using namespace TerrainVisibility;
+        const auto index = entry - CWorldScene::sortTable.m_table;
+        auto& state = buckets[index];
+        auto& input = state.water;
+        if (!(CWorld::enables & Enable_Water)) {
+            input.valid = false;
+            input.Finish();
+            return;
         }
-    } else {
-        CChunkLiquid* liquid = entry->m_liquidList.Head();
-
-        while (liquid) {
-            CChunkLiquid* next = entry->m_liquidList.Next(liquid);
-            CMap::s_mapChunkLiquidUpdateList.LinkToTail(liquid);
-
-            CAaBox box;
-            liquid->GetAaBox(box);
-
-            if (CWorldScene::frustumStack[CWorldScene::frustumIndex].Cull(box) && !CWorldOcclusion::QueryBuffer(&box, 0) && !CWorldOcclusion::QueryVolumes(liquid->GetSphere())) {
-                liquid->RenderPrep();
-
-                if (CWorldScene::s_liquidRenderer && liquid->m_instance) {
-                    CWorldScene::s_liquidRenderer->Draw(liquid->m_instance);
+        const bool cacheable = eligible && !CWorldOcclusion::GetClipVolumeCount();
+        const bool match = input.Match(stable && cacheable, s_clipBuffer, s_clipBufferMask);
+        const bool audit = match && index == auditBucket && !input.current.empty();
+        if (match && !audit) {
+            waterTestsSaved += input.current.size();
+        } else {
+            static std::vector<CChunkLiquid*> expected;
+            if (audit) expected = state.visibleWater;
+            input.Start(cacheable, s_clipBuffer, s_clipBufferMask);
+            state.visibleWater.clear();
+            for (size_t k = 0; k < input.current.size(); ++k) {
+                auto* liquid = input.current[k];
+                const bool fast = Forecast::active && cacheable;
+                bool seen = fast && Forecast::water[Forecast::offsets[64+index] - Forecast::offsets[64] + k].Visible(s_clipBuffer);
+                if (!fast || Forecast::Audit(k)) {
+                    const bool live = visible(liquid);
+                    if (fast) Forecast::Check(seen == live);
+                    seen = live;
+                }
+                if (seen) state.visibleWater.push_back(liquid);
+            }
+            if (audit) {
+                ++waterChecks;
+                if (expected != state.visibleWater) {
+                    ++waterErrors;
+                    Verify(false);
                 }
             }
-
-            liquid = next;
         }
+        input.Finish();
+        // Compact buckets leave the resource link on the expiry list.
+        // Only a newly visible or previously expired instance needs linking.
+        for (auto* liquid : state.visibleWater) {
+            if (!liquid->m_updateLink.m_next) CMap::s_mapChunkLiquidUpdateList.LinkToTail(liquid);
+            draw(liquid);
+        }
+        return;
+    }
+
+    for (auto* liquid = entry->m_liquidList.Head(); liquid;) {
+        auto* next = entry->m_liquidList.Next(liquid);
+        CMap::s_mapChunkLiquidUpdateList.LinkToTail(liquid);
+        if ((CWorld::enables & Enable_Water) && visible(liquid)) draw(liquid);
+        liquid = next;
     }
 }
 
@@ -2583,29 +3269,53 @@ void CWorldScene::UpdateOcclusion(CSortEntry* entry) {
         return;
     }
 
-    CMapChunk* chunk = entry->m_holedChunkList.Head();
+    if (TerrainVisibility::collecting) {
+        using namespace TerrainVisibility;
+        auto& state = buckets[entry - CWorldScene::sortTable.m_table];
+        auto& input = state.occlusion;
+        const bool match = input.Match(stable, s_clipBuffer, s_clipBufferMask);
+        const bool audit = match && &state == &buckets[auditBucket] && !input.current.empty();
+        if (match && !audit) {
+            state.after.Apply(s_clipBuffer, s_clipBufferMask);
+            rasterReused += input.current.size();
+        } else {
+            input.Start(eligible, s_clipBuffer, s_clipBufferMask);
+            // As in the original list, solid terrain goes first, holes last.
+            for (auto* c : input.current)
+                if (!c->m_header->m_holes && s_occlusionFarDepth > c->m_distToCamera &&
+                    s_occlusionNearDepth < c->m_distToCamera) c->ClipBufferUpdate();
+            for (auto* c : input.current)
+                if (c->m_header->m_holes) c->ClipBufferUpdate();
+            if (audit) Verify(state.after.Matches(s_clipBuffer, s_clipBufferMask));
+            if (eligible) state.after.Save(s_clipBuffer, s_clipBufferMask);
+        }
+        input.Finish();
+    } else {
+        CMapChunk* chunk = entry->m_holedChunkList.Head();
 
-    while (chunk) {
-        CMapChunk* next = entry->m_holedChunkList.Next(chunk);
+        while (chunk) {
+            CMapChunk* next = entry->m_holedChunkList.Next(chunk);
 
-        if (!chunk->m_header->m_holes) {
-            chunk->m_sortListLink.Unlink();
+            if (!chunk->m_header->m_holes) {
+                chunk->m_sortListLink.Unlink();
 
-            if (CWorldScene::s_occlusionFarDepth > chunk->m_distToCamera && CWorldScene::s_occlusionNearDepth < chunk->m_distToCamera) {
-                chunk->ClipBufferUpdate();
+                if (CWorldScene::s_occlusionFarDepth > chunk->m_distToCamera && CWorldScene::s_occlusionNearDepth < chunk->m_distToCamera) {
+                    chunk->ClipBufferUpdate();
+                }
             }
+
+            chunk = next;
         }
 
-        chunk = next;
-    }
+        chunk = entry->m_holedChunkList.Head();
 
-    chunk = entry->m_holedChunkList.Head();
+        while (chunk) {
+            CMapChunk* next = entry->m_holedChunkList.Next(chunk);
+            chunk->m_sortListLink.Unlink();
+            chunk->ClipBufferUpdate();
+            chunk = next;
+        }
 
-    while (chunk) {
-        CMapChunk* next = entry->m_holedChunkList.Next(chunk);
-        chunk->m_sortListLink.Unlink();
-        chunk->ClipBufferUpdate();
-        chunk = next;
     }
 
     CWorldOccluder* occluder = entry->m_occluderList.Head();
@@ -2621,6 +3331,211 @@ void CWorldScene::UpdateOcclusion(CSortEntry* entry) {
         }
 
         occluder = next;
+    }
+}
+
+namespace {
+    // Rebuild after portal/occlusion culling. Only tiles in this view's actual
+    // horizon queue are allowed to replace terrain. Never drop props or water.
+    const CMapAreaLow* coverage[4096];
+    float detailRadius = 0;
+
+    void PrepareTerrainCoverage() {
+        detailRadius = 0;
+        if (!TerrainHorizon::useDetailRadius || !TerrainHorizon::enabled || !g_horizonOnlyTiles ||
+            !CWorldParam::cvar_terrainDetailDistance || g_theGxDevicePtr->DeviceApi() != GxApi_Vulkan ||
+            !(CWorld::enables & Enable_LowDetail) || (CWorld::enables & Enable_ShowNormals)) return;
+
+        float detail = CWorldParam::cvar_terrainDetailDistance->m_floatValue;
+        if (detail < 300.f || detail >= World::s_farClip) return;
+        memset(coverage, 0, sizeof(coverage));
+        auto& list = CWorldScene::sortTable.m_horizonChunkList;
+        for (auto* area = list.Head(); area; area = list.Next(area)) {
+            if (area->m_indexCount && TerrainHorizon::TextureReady(*area)) {
+                coverage[64 * area->m_index.y + area->m_index.x] = area;
+                detailRadius = detail;
+            }
+        }
+    }
+
+    bool HasDistantSurface(const CMapChunk& chunk) {
+        const auto& camera = CWorldScene::s_activeWorldView;
+        const float dx = chunk.m_topLeftCoords.x - 16.666667f - camera.x;
+        const float dy = chunk.m_topLeftCoords.y - 16.666667f - camera.y;
+        if (!TerrainHorizon::Outside(dx, dy, detailRadius) || chunk.m_header->m_holes) return false;
+        const unsigned x = chunk.m_cOffset.x, y = chunk.m_cOffset.y;
+        if (x >= 1024 || y >= 1024) return false;
+        const auto* area = coverage[64 * (y >> 4) + (x >> 4)];
+        if (!area || !TerrainHorizon::Covered(x, y, area->m_holes)) return false;
+
+        // Keep full geometry near either clipping plane of the horizon pass.
+        const auto& plane = CWorldScene::camPlane;
+        const float depth = plane.n.x * dx + plane.n.y * dy;
+        const float z0 = plane.n.z * (area->m_bbox.b.z - camera.z);
+        const float z1 = plane.n.z * (area->m_bbox.t.z - camera.z);
+        return depth + std::min(z0, z1) > 0.5f * detailRadius + 25.f &&
+            depth + std::max(z0, z1) < World::s_horizonFarClipScale * World::s_farClip - 25.f;
+    }
+
+    // Main-thread scratch. The view's occlusion pass must finish before
+    // we know which textured horizon cells will actually be rendered.
+    std::vector<CMapChunk*> visibleTerrain;
+
+    // Already-loaded exterior props only. Reuse the normal upload code,
+    // without changing vertex/index bindings, animation or draw membership.
+    void WarmTurnModels(CMapChunk& chunk, std::chrono::steady_clock::time_point deadline, unsigned& budget) {
+        if (!CShaderEffect::s_enableShaders || !budget) return;
+        auto& list = chunk.m_doodadDefLinkList;
+        for (auto* link = list.Head(); link; link = list.Next(link)) {
+            auto* def = static_cast<CMapDoodadDef*>(link->m_owner);
+            if (!def || !(def->m_flags & MAPOBJ_FLAG_PREPARED)) continue;
+            auto* model = def->m_model;
+            if (!model || !(model->m_fFlags & 1) || !model->m_shared) continue;
+            auto* shared = model->m_shared;
+            if (!shared->m_data || !shared->m_skinData || !shared->m_skinSections || !shared->m_instances) continue;
+            if (!shared->m_vertexPool && !shared->m_indexPool &&
+                shared->m_skinData->m_vertices.m_count && shared->m_skinData->m_vertices.m_count <= 16384 / shared->m_instances &&
+                shared->m_skinData->m_indices.m_count <= 65536 / shared->m_instances) {
+                if (std::chrono::steady_clock::now() >= deadline) return;
+                if (shared->SetIndices(false) && shared->SetVertices(0, false)) ++warmMeshes;
+                if (!--budget) return;
+            }
+            if (!model->m_textures) continue;
+            for (unsigned i = 0; i < shared->m_data->m_textures.m_count; ++i) {
+                auto* tex = model->m_textures[i];
+                if (!tex) continue;
+                if (tex->m_asyncObject) {
+                    if (std::chrono::steady_clock::now() >= deadline) return;
+                    if (TextureTryPrefetch(tex)) {
+                        ++warmReads;
+                        if (!--budget) return;
+                    }
+                    continue;
+                }
+                if (!tex->m_filename[0] || tex->m_atlas ||
+                    !tex->m_gxTex || !tex->m_gxTex->m_needsUpdate || !tex->m_gxTex->m_needsCreation ||
+                    tex->m_gxTex->m_flags.m_renderTarget || tex->m_gxWidth > 1024 || tex->m_gxHeight > 1024) continue;
+                if (std::chrono::steady_clock::now() >= deadline) return;
+                g_theGxDevicePtr->ITexMarkAsUpdated(tex->m_gxTex);
+                ++warmTextures;
+                if (!--budget) return;
+            }
+        }
+    }
+
+    // Give nearby props their own traversal. A cold terrain batch used to
+    // consume the whole time slice before we reached the next populated tile.
+    void WarmNearbyProps(bool restored) {
+        if (!detailRadius || CMap::s_isStreamingMode || World::s_farClip < 3500.f ||
+            g_theGxDevicePtr->DeviceApi() != GxApi_Vulkan) return;
+        using Clock = std::chrono::steady_clock;
+        const auto deadline = Clock::now() + std::chrono::microseconds(restored ? 350 : 100);
+        const auto& eye = CWorldScene::s_activeWorldView;
+        const int cx = int((17066.666f - eye.y) * .03f);
+        const int cy = int((17066.666f - eye.x) * .03f);
+        static TerrainHorizon::Sweep nearby;
+        unsigned budget = restored ? 5 : 1;
+        for (unsigned i = 0; i < (restored ? 96u : 24u) && budget; ++i) {
+            if (Clock::now() >= deadline) break;
+            const unsigned x = cx + nearby.x, y = cy + nearby.y;
+            nearby.Advance(24);
+            if (x >= 1024 || y >= 1024) continue;
+            auto* area = CMap::m_areaTable[64 * (y >> 4) + (x >> 4)];
+            if (!area || area->m_asyncObject || !area->m_header) continue;
+            auto* chunk = area->m_mapChunks[(y & 15) * 16 + (x & 15)];
+            if (chunk && chunk->m_header) WarmTurnModels(*chunk, deadline, budget);
+        }
+    }
+
+    // Run after the visible lists have been consumed on a restored frame.
+    // Never wait for map files, touch grass, or queue any background draws.
+    void WarmTurnTerrain() {
+        if (!detailRadius || World::s_farClip < 3500.f || CMap::s_isStreamingMode ||
+            !CMap::gTerrainPixelShadersValid || !CMapRenderChunk::s_chunkBufBlockFreeList.Head()) return;
+        using Clock = std::chrono::steady_clock;
+        const auto start = Clock::now();
+        const auto& eye = CWorldScene::s_activeWorldView;
+        const int cx = int((17066.666f - eye.y) * .03f);
+        const int cy = int((17066.666f - eye.x) * .03f);
+        static TerrainHorizon::Sweep sweep, distant;
+        // Full geometry is also used just past the detail disk at holes,
+        // horizon boundaries and steep slopes. Warm that band only if
+        // the fixed pool has room for another camera turn.
+        static unsigned tick = 0;
+        static bool spare = false, roomForDistant = false;
+        if ((tick++ & 15u) == 0) {
+            auto& freeBlocks = CMapRenderChunk::s_chunkBufBlockFreeList;
+            auto* block = freeBlocks.Head();
+            for (unsigned i = 0; i < 3072 && block; ++i) block = freeBlocks.Next(block);
+            spare = block != nullptr;
+            for (unsigned i = 0; i < 1536 && block; ++i) block = freeBlocks.Next(block);
+            roomForDistant = block != nullptr;
+        }
+        if (!roomForDistant) ++TerrainHorizon::reserveStops;
+        constexpr int radius = 74;
+        const float reach = spare ? std::min(detailRadius + 400.f, 2400.f) : detailRadius;
+        TerrainHorizon::warming = true;
+        unsigned made = 0, modelBudget = 3;
+        const auto deadline = start + std::chrono::microseconds(650);
+        // Preserve the first 128 near and 64 distant slots. Spend only
+        // leftover time on more distant candidates. Keep both caps intact.
+        const unsigned limit = roomForDistant ? 512u : 192u;
+        for (unsigned i = 0; i < limit && made < 32; ++i) {
+            if (Clock::now() >= deadline) break;
+            const bool farScan = roomForDistant && (i >= 192 || i % 3 == 2);
+            if (farScan) {
+                distant.StartOutside(reach);
+                ++TerrainHorizon::distantVisits;
+            }
+            auto& walk = farScan ? distant : sweep;
+            const unsigned x = cx + walk.x, y = cy + walk.y;
+            walk.Advance(farScan ? 124 : radius);
+            if (farScan && !walk.x && !walk.y) ++TerrainHorizon::distantLoops;
+            if (x >= 1024 || y >= 1024) continue;
+            auto* area = CMap::m_areaTable[64 * (y >> 4) + (x >> 4)];
+            if (!area || area->m_asyncObject || !area->m_header) continue;
+            auto* chunk = area->m_mapChunks[(y & 15) * 16 + (x & 15)];
+            if (!chunk || !chunk->m_header) continue;
+            if (farScan && !chunk->m_header->m_holes && !TerrainHorizon::MissingSurface(x, y)) continue;
+            WarmTurnModels(*chunk, deadline, modelBudget);
+            if (chunk->m_header->m_holes == 0xffff) continue;
+            const float dx = eye.x - chunk->m_sphere.c.x;
+            const float dy = eye.y - chunk->m_sphere.c.y;
+            const float dz = eye.z - chunk->m_sphere.c.z;
+            const bool outer = dx*dx + dy*dy > detailRadius*detailRadius;
+            const bool beyond = outer && dx*dx + dy*dy > reach*reach;
+            if (farScan != beyond) continue;
+            if (!chunk->m_renderChunk) chunk->Batch();
+            auto* batch = chunk->m_renderChunk;
+            if (!batch) continue;
+            if (batch->m_chunkBuf) {
+                // Don't let an idle camera expire the warmed ring in waves.
+                // This sweep runs only after the render lists are consumed
+                // and stops under pool pressure. Preserve expiry list order.
+                if (TerrainVisibility::Expired(batch->m_lastUpdateTime, 15.f)) {
+                    RetainTerrainBuffer(batch);
+                    ++TerrainVisibility::refreshed;
+                }
+                continue;
+            }
+            if (CWorld::shadowMipLevel || dx*dx + dz*dz + dy*dy > 603729.f)
+                batch->m_renderFlags |= 0x10;
+            batch->RenderPrep();
+            if (!batch->m_chunkBuf) break;
+            batch->AllocLayerTextures();
+            RetainTerrainBuffer(batch);
+            if (outer) ++outerWarm;
+            if (farScan) ++TerrainHorizon::distantWarm;
+            ++made;
+        }
+        TerrainHorizon::warming = false;
+        TerrainHorizon::warmed += made;
+        TerrainHorizon::warmMs += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    }
+
+
+    bool ReplacedByHorizon(CMapRenderChunk* batch) {
+        return TerrainHorizon::CanReplace(detailRadius, batch->m_mapChunks[0], batch->m_mapChunks[1], HasDistantSurface);
     }
 }
 
@@ -2653,7 +3568,7 @@ void CWorldScene::RenderChunksSolid() {
         }
 
         renderChunk->m_renderChunkLink.Unlink();
-        CMap::s_mapRenderChunkUpdateList.LinkToTail(renderChunk);
+        RetainTerrainBuffer(renderChunk);
         renderChunk = next;
     }
 }
@@ -2675,7 +3590,7 @@ void CWorldScene::RenderChunksZoneDebug() {
         }
 
         renderChunk->m_renderChunkLink.Unlink();
-        CMap::s_mapRenderChunkUpdateList.LinkToTail(renderChunk);
+        RetainTerrainBuffer(renderChunk);
         renderChunk = next;
     }
 }
@@ -2757,6 +3672,11 @@ void CWorldScene::PrepareLiquidInstances() {
 // VERIFY: 065faca9 manual
 // OFFSET: 0x00794250
 void CSortTable::Clear() {
+    if (terrainPending) {
+        visibleTerrain.clear();
+        terrainPending = false;
+    }
+    TerrainVisibility::Clear();
     for (uint32_t i = 0; i < 64; i++) {
         CSortEntry& entry = this->m_table[i];
         entry.m_mapChunkList.UnlinkAll();
@@ -3021,7 +3941,12 @@ void CWorldScene::RenderMapObjDefGroups() {
         CMapObjDef* mapObjDef = static_cast<CMapObjDef*>(group->m_parentLinkList.Head()->m_ref);
         CMapObj* mapObj = mapObjDef->m_owner;
 
-        if (CWorld::enables & Enable_MapObjs) {
+        if (GxRecording::restored) {
+            // Keep liquid state and the frustum recycling below live.
+            s_curGroupIsInterior = (group->m_flags >> 15) & 1;
+            if (group->m_liquidInstance && group->m_liquidInstance->m_environment)
+                group->m_liquidInstance->m_environment->SetInteriorFog(s_curGroupIsInterior);
+        } else if (CWorld::enables & Enable_MapObjs) {
             C44Matrix view;
             C3Vector offset(-CWorldScene::s_activeWorldView.x, -CWorldScene::s_activeWorldView.y, -CWorldScene::s_activeWorldView.z);
             view.Translate(offset);
@@ -3045,6 +3970,7 @@ void CWorldScene::RenderMapObjDefGroups() {
             }
 
             s_curGroupIsInterior = interior;
+            g_perfGroupsDrawn++;
             mapObj->RenderGroup(group->m_groupNum, mapObjDef->m_invMat, &group->m_frustumList);
         }
 
@@ -3696,7 +4622,7 @@ void CWorldScene::RenderChunksSinglePass() {
                 if (CWorld::enables & Enable_ShowNormals) {
                     singlePassList.LinkToTail(renderChunk);
                 } else {
-                    CMap::s_mapRenderChunkUpdateList.LinkToTail(renderChunk);
+                    RetainTerrainBuffer(renderChunk);
                 }
 
                 renderChunk = next;
@@ -3719,7 +4645,7 @@ void CWorldScene::RenderChunksSinglePass() {
         while (!singlePassList.IsEnd(renderChunk)) {
             CMapRenderChunk* next = singlePassList.RawNext(renderChunk);
             renderChunk->RenderSinglePass();
-            CMap::s_mapRenderChunkUpdateList.LinkToTail(renderChunk);
+            RetainTerrainBuffer(renderChunk);
             renderChunk = next;
         }
     }
@@ -3728,6 +4654,20 @@ void CWorldScene::RenderChunksSinglePass() {
 // VERIFY: 981a5585 manual
 // OFFSET: 0x00798DA0
 void CWorldScene::RenderChunks() {
+    if (terrainPending) PrepareVisibleTerrain(GxRecording::restored);
+    if (GxRecording::restored || GxRecording::cameraChanged) WarmNearbyProps(GxRecording::restored);
+    if (GxRecording::restored) {
+        // RenderSetup normally refreshes the expiration timer and the draw
+        // walks move visible batches back to the map's resource update list.
+        for (auto& list : CWorldScene::sortTable.m_renderChunkList) {
+            while (auto* chunk = list.Head()) {
+                chunk->m_renderChunkLink.Unlink();
+                RetainTerrainBuffer(chunk);
+            }
+        }
+        WarmTurnTerrain();
+        return;
+    }
     g_theGxDevicePtr->RsPush();
     CMapRenderChunk::s_fogColor = *reinterpret_cast<CImVector*>(&g_theGxDevicePtr->m_appRenderStates[GxRs_FogColor].m_value.m_data.i[0]);
 
@@ -3860,8 +4800,8 @@ void CWorldScene::AddDoodadDefs(TSList<CMapBaseObjLink, TSGetExplicitLink<CMapBa
         if (dist > 0.0f) {
             bucket = CMath::fint_(dist * 0.03f - 0.5f);
 
-            if (bucket >= 64) {
-                continue;
+            if (bucket >= 64) { // Not in the original: past the 64th bucket (~2133 yd) goes in the last one, not dropped, so view distance reaches farclip.
+                bucket = 63;
             }
 
             if (bucket < index) {
@@ -3983,6 +4923,68 @@ void CWorldScene::CullChunks(CSortEntry* entry, uint32_t index) {
     C3Vector corner(0.0f, 0.0f, 0.0f);
     int32_t occlude = (CWorld::enables & Enable_Culling) && index < 63;
 
+    if (TerrainVisibility::collecting) {
+        using namespace TerrainVisibility;
+        auto& state = buckets[index];
+        auto& input = state.chunks;
+        const bool cacheable = eligible && !CWorldOcclusion::GetClipVolumeCount();
+        const bool match = input.Match(stable && cacheable, s_clipBuffer, s_clipBufferMask);
+        const bool audit = match && auditBucket == index && !input.current.empty();
+        if (match && !audit) {
+            reused += input.current.size();
+        } else {
+            static std::vector<Hit> expected;
+            if (audit) expected = state.hits;
+            input.Start(cacheable, s_clipBuffer, s_clipBufferMask);
+            state.hits.clear();
+            auto& frustum = frustumStack[frustumIndex];
+            for (size_t k = 0; k < input.current.size(); ++k) {
+                auto* c = input.current[k];
+                bool seen = false, surface = false;
+                const bool fast = Forecast::active && cacheable;
+                if (fast) {
+                    const auto& pair = Forecast::terrain[Forecast::offsets[index] + k];
+                    seen = pair.main.Visible(s_clipBuffer);
+                    surface = seen && pair.surface.Visible(s_clipBuffer);
+                }
+                if (!fast || Forecast::Audit(k)) {
+                    const bool live = frustum.Cull(c->m_bbox) && !CWorldOcclusion::QueryVolumes(&c->m_sphere) &&
+                        !CWorldOcclusion::QueryBuffer(&c->m_bbox, 0);
+                    const bool ground = live && (!std::memcmp(&c->m_bbox, &c->m_bbox2, sizeof(c->m_bbox)) ||
+                        (frustum.Cull(c->m_bbox2) && !CWorldOcclusion::QueryBuffer(&c->m_bbox2, 0)));
+                    if (fast) Forecast::Check(seen == live && surface == ground);
+                    seen = live;
+                    surface = ground;
+                }
+                if (!seen) continue;
+                int dest = -1;
+                if (surface && occlude) {
+                    dest = int(index);
+                    if (!c->m_header->m_holes) {
+                        c->GetVertexPosition(CMapChunk::cornerVertexIndex[CMapChunk::nearCornerIndex], &corner);
+                        float distance = DistanceToCamPlaneXY(&corner);
+                        dest = distance > 0.f ? std::min(CMath::fint_(distance * 0.029999999f - 0.5f), 63) : 0;
+                    }
+                }
+                state.hits.push_back({c, surface && c->m_header->m_holes != 0xffff, dest});
+            }
+            if (audit) Verify(expected == state.hits);
+        }
+        // Props remain dynamic. Replay the exact original traversal order.
+        for (const auto& hit : state.hits) {
+            auto* c = hit.chunk;
+            CullDoodadsExterior(&c->m_doodadDefLinkList, static_cast<uint8_t>(CWorldView::GetFadeLevelForDistance(c->m_distToCamera)));
+            if (hit.terrain) {
+                ++s_chunksRendered;
+                visibleTerrain.push_back(c);
+            }
+            if (hit.occluder >= int(index))
+                buckets[hit.occluder].occlusion.current.push_back(c);
+        }
+        input.Finish();
+        return;
+    }
+
     CMapChunk* chunk = entry->m_mapChunkList.Head();
 
     while (chunk) {
@@ -3992,24 +4994,14 @@ void CWorldScene::CullChunks(CSortEntry* entry, uint32_t index) {
         if (CWorldScene::frustumStack[CWorldScene::frustumIndex].Cull(chunk->m_bbox) && !CWorldOcclusion::QueryVolumes(&chunk->m_sphere) && !CWorldOcclusion::QueryBuffer(&chunk->m_bbox, 0)) {
             CWorldScene::CullDoodadsExterior(&chunk->m_doodadDefLinkList, CWorldView::GetFadeLevelForDistance(chunk->m_distToCamera));
 
-            if (CWorldScene::frustumStack[CWorldScene::frustumIndex].Cull(chunk->m_bbox2) && !CWorldOcclusion::QueryBuffer(&chunk->m_bbox2, 0)) {
+            // MapChunk initializes both bounds identically. No occlusion writes
+            // occur during exterior doodad traversal. Retest only distinct bounds.
+            if (std::memcmp(&chunk->m_bbox, &chunk->m_bbox2, sizeof(chunk->m_bbox)) == 0 ||
+                (CWorldScene::frustumStack[CWorldScene::frustumIndex].Cull(chunk->m_bbox2) &&
+                 !CWorldOcclusion::QueryBuffer(&chunk->m_bbox2, 0))) {
                 if (chunk->m_header->m_holes != 0xFFFF) {
                     CWorldScene::s_chunksRendered++;
-                    chunk->RenderPrep();
-
-                    CMapRenderChunk* renderChunk = chunk->m_renderChunk;
-
-                    if (renderChunk) {
-                        uint32_t layerCount = (renderChunk->m_unkFlags & 8) ? renderChunk->m_layersCount : 0;
-                        uint32_t variant = 0;
-
-                        if (layerCount) {
-                            uint32_t flags = renderChunk->m_renderFlags;
-                            variant = (flags & 1) ? ((flags & 4) | 2) >> 1 : (flags >> 1) & 2;
-                        }
-
-                        CWorldScene::sortTable.m_renderChunkList[4 * layerCount + variant].LinkToTail(chunk->m_renderChunk);
-                    }
+                    visibleTerrain.push_back(chunk);
                 }
 
                 if (occlude) {
@@ -4021,9 +5013,11 @@ void CWorldScene::CullChunks(CSortEntry* entry, uint32_t index) {
                         int32_t bucket = 0;
                         float distance = CWorldScene::DistanceToCamPlaneXY(&corner);
 
-                        if (distance <= 0.0f || (bucket = CMath::fint_(distance * 0.029999999f - 0.5f)) < 64) {
-                            CWorldScene::sortTable.m_table[bucket].m_holedChunkList.LinkToTail(chunk);
+                        if (distance > 0.0f) {
+                            bucket = std::min(CMath::fint_(distance * 0.029999999f - 0.5f), 63); // as AddMapChunkToRenderList
                         }
+
+                        CWorldScene::sortTable.m_table[bucket].m_holedChunkList.LinkToTail(chunk);
                     }
                 }
             }
@@ -4133,27 +5127,113 @@ CSortTable::CSortTable() {
     this->m_horizonMapObjList.SetLinkOffset(offsetof(CMapObjDef, m_horizonLink));
 }
 
+static void PrepareVisibleTerrain(bool restored) {
+    terrainPending = false;
+    SwapProfile::Scope prep(SwapProfile::CULLPREP);
+    if (restored) {
+        // The colour and depth already exist. Detail doodads still need
+        // their live instances. Full refreshes remain capped at 150 ms,
+        // well below the terrain buffer expiry interval.
+        terrainPrepSaved += visibleTerrain.size();
+        if (CWorld::enables & Enable_DetailDoodads) {
+            for (auto* chunk : visibleTerrain) {
+                if (CWorld::detailDoodadDist > chunk->m_distToCamera) {
+                    --terrainPrepSaved;
+                    chunk->RenderPrep();
+                    if (chunk->m_renderChunk) RetainTerrainBuffer(chunk->m_renderChunk);
+                }
+            }
+        }
+        visibleTerrain.clear();
+        return;
+    }
+    for (size_t i = 0; i < visibleTerrain.size(); ++i) {
+#if defined(_M_X64)
+        if (i + 8 < visibleTerrain.size()) {
+            _mm_prefetch(reinterpret_cast<const char*>(&visibleTerrain[i + 8]->m_renderChunk), _MM_HINT_T0);
+        }
+#endif
+        auto* chunk = visibleTerrain[i];
+        // A new chunk still needs Batch() to establish shared geometry.
+        // Preserve detail doodad creation and leave skipped buffers on their
+        // normal expiry list. No GPU allocation or list relink is needed.
+        if (detailRadius && !chunk->m_renderChunk) chunk->Batch();
+        if (chunk->m_renderChunk && ReplacedByHorizon(chunk->m_renderChunk)) {
+            if ((CWorld::enables & Enable_DetailDoodads) && CWorld::detailDoodadDist > chunk->m_distToCamera) {
+                chunk->RenderPrep();
+                RetainTerrainBuffer(chunk->m_renderChunk);
+            } else {
+                ++TerrainHorizon::replaced;
+            }
+            continue;
+        }
+        chunk->RenderPrep();
+
+        CMapRenderChunk* renderChunk = chunk->m_renderChunk;
+
+        if (renderChunk) {
+            uint32_t layerCount = (renderChunk->m_unkFlags & 8) ? renderChunk->m_layersCount : 0;
+            uint32_t variant = 0;
+
+            if (layerCount) {
+                uint32_t flags = renderChunk->m_renderFlags;
+                variant = (flags & 1) ? ((flags & 4) | 2) >> 1 : (flags >> 1) & 2;
+            }
+
+            CWorldScene::sortTable.m_renderChunkList[4 * layerCount + variant].LinkToTail(chunk->m_renderChunk);
+        }
+    }
+    visibleTerrain.clear();
+}
+
 // VERIFY: 4e2f336e manual
 // OFFSET: 0x0079A790
 void CWorldScene::CullSortTable(CRect* rect) {
+    if (terrainPending) PrepareVisibleTerrain(false);
     CWorldScene::CreateOcclusionVolumes(&CWorldScene::s_activeWorldView, CWorldScene::s_frustumCorners, 0);
     CWorldScene::frustumIndex++;
     CWorldScene::frustumStack[CWorldScene::frustumIndex] = CWorldScene::frustumStack[CWorldScene::frustumIndex - 1];
     CWorldScene::FrustumSet(rect);
 
+    TerrainVisibility::BeginCull();
+    TerrainVisibility::Forecast::Begin();
     CSortEntry* entry = CWorldScene::sortTable.m_table;
 
     for (uint32_t i = 0; i < 64; i++) {
-        CWorldScene::CullChunks(entry, i);
-        CWorldScene::CullMapObjDefGroups(entry, rect, i);
-        CWorldScene::CullLiquid(entry);
-        CWorldScene::CullEntitys(entry);
-        CWorldScene::CullDoodads(entry, CWorldView::GetFadeLevelForDistance(i * 33.333332f));
-        CWorldScene::UpdateOcclusion(entry);
+        {
+            SwapProfile::Scope profile(SwapProfile::CULLCHUNKS);
+            CWorldScene::CullChunks(entry, i);
+        }
+        {
+            SwapProfile::Scope profile(SwapProfile::CULLOBJECTS);
+            CWorldScene::CullMapObjDefGroups(entry, rect, i);
+        }
+        {
+            SwapProfile::Scope profile(SwapProfile::CULLPROPS);
+            CWorldScene::CullLiquid(entry);
+            CWorldScene::CullEntitys(entry);
+            CWorldScene::CullDoodads(entry, CWorldView::GetFadeLevelForDistance(i * 33.333332f));
+        }
+        {
+            SwapProfile::Scope profile(SwapProfile::CULLOCCLUSION);
+            CWorldScene::UpdateOcclusion(entry);
+        }
         entry++;
     }
+    TerrainVisibility::Forecast::End();
 
-    CWorldScene::CullHorizon(rect);
+    {
+        SwapProfile::Scope profile(SwapProfile::CULLCOVERAGE);
+        CWorldScene::CullHorizon(rect);
+        PrepareTerrainCoverage();
+    }
+    // Only defer a single stable outdoor view. The restore can still fail
+    // or time out, in which case RenderChunks performs normal preparation.
+    terrainPending = TerrainVisibility::collecting && TerrainVisibility::stable &&
+        TerrainVisibility::eligible && GxRecording::reuseWorld && detailRadius &&
+        visibleTerrain.size() >= 1024 && CMap::enableTerrainShaderVertex;
+    if (!terrainPending) PrepareVisibleTerrain(false);
+    TerrainVisibility::Clear();
     CWorldScene::frustumIndex--;
 }
 
@@ -4331,8 +5411,8 @@ void CWorldScene::AddEntityToSortTable(CMapEntity* entity) {
     if (distance > 0.0f) {
         bucket = static_cast<int32_t>(distance * 0.029999999f);
 
-        if (bucket >= 64) {
-            return;
+        if (bucket >= 64) { // Not in the original: past the 64th bucket (~2133 yd) goes in the last one, not dropped, so view distance reaches farclip.
+            bucket = 63;
         }
     }
 

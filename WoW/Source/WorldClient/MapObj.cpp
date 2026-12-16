@@ -1,4 +1,5 @@
 #include "MapObj.h"
+#include "OpaqueBatchRun.h"
 #include "WoW/Source/WorldClient/HD/HdMapObj.h"
 #include <cstdlib>
 #include <malloc.h>
@@ -1047,6 +1048,14 @@ void CMapObj::UnifiedRender(CMapObjGroup* group, uint32_t index) {
             draw.m_count = batch.m_indexCount;
             draw.m_minIndex = batch.m_vertexStart;
             draw.m_maxIndex = batch.m_vertexEnd;
+            ++WmoRun::submitted;
+            if (WmoRun::enabled && !material.m_blendMode && i >= group->m_transparencyBatchesCount &&
+                g_theGxDevicePtr->DeviceApi() == GxApi_Vulkan) {
+                const uint32_t start = i;
+                const uint32_t end = group->m_batchListCount;
+                WmoRun::Extend(draw, group->m_batchList, i, end, index == 0, &CMapObj::CullBatch);
+                WmoRun::merged += i - start;
+            }
             g_theGxDevicePtr->Draw(&draw, 1);
             continue;
         }
@@ -1461,6 +1470,14 @@ void CMapObj::ExteriorRender(CMapObjGroup* group, uint32_t index) {
         draw.m_count = batch.m_indexCount;
         draw.m_minIndex = batch.m_vertexStart;
         draw.m_maxIndex = batch.m_vertexEnd;
+        ++WmoRun::submitted;
+        if (WmoRun::enabled && !material.m_blendMode && i >= group->m_transparencyBatchesCount &&
+            g_theGxDevicePtr->DeviceApi() == GxApi_Vulkan) {
+            const uint32_t start = i;
+            const uint32_t end = group->m_extBatchCount;
+            WmoRun::Extend(draw, group->m_batchList, i, end, index == 0, &CMapObj::CullBatch);
+            WmoRun::merged += i - start;
+        }
         g_theGxDevicePtr->Draw(&draw, 1);
     }
 
@@ -1580,6 +1597,16 @@ void CMapObj::InteriorRender(CMapObjGroup* group, uint32_t index) {
             draw.m_count = batch.m_indexCount;
             draw.m_minIndex = batch.m_vertexStart;
             draw.m_maxIndex = batch.m_vertexEnd;
+            ++WmoRun::submitted;
+            if (WmoRun::enabled && !material.m_blendMode && i >= group->m_transparencyBatchesCount &&
+                g_theGxDevicePtr->DeviceApi() == GxApi_Vulkan) {
+                const uint32_t start = i;
+                const uint32_t split = group->m_transparencyBatchesCount + group->m_intBatchCount;
+                const uint32_t count = static_cast<uint32_t>(group->m_batchListCount);
+                const uint32_t end = interiorBatch && split < count ? split : count;
+                WmoRun::Extend(draw, group->m_batchList, i, end, index == 0, &CMapObj::CullBatch);
+                WmoRun::merged += i - start;
+            }
             g_theGxDevicePtr->Draw(&draw, 1);
             continue;
         }

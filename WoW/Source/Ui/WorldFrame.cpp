@@ -1,3 +1,9 @@
+#include "Engine/Source/Base/FrameBudget.h"
+#include "WoW/Source/WorldClient/RigidLayer.h"
+#include "Engine/Source/Base/SwapProfile.h"
+#include "Engine/Source/Base/TurnCosts.h"
+#include "Engine/Source/Gx/GxRecording.h"
+#include <optional>
 #include "WorldFrame.h"
 #include "Engine/Source/Base/ConvertUTF.h"
 #include <cstring>
@@ -1679,6 +1685,7 @@ void CGWorldFrame::UpdateObject(CGObject_C* object, uint32_t flags) {
 // VERIFY: 2ea40d3b manual
 // OFFSET: 0x004F8EA0
 void CGWorldFrame::OnWorldRender() {
+    FrameBudget::Scope stage(FrameBudget::Setup);
     CRect window = { 0.0f, 0.0f, 0.0f, 0.0f };
     g_theGxDevicePtr->CapsWindowSize(window);
 
@@ -1748,6 +1755,7 @@ void CGWorldFrame::OnWorldRender() {
     // target is stamped from the batches of the frame it is drawn in.
     CUnitOutlineGather::Update();
     CWorld::Render(this->m_camera->m_position, this->m_elapsedSec);
+    stage.Set(FrameBudget::PostScene);
     CMap::RenderFootprints();
     ClntObjMgrEnumVisibleObjects(UnitPostAnimateProc, this);
     CGUnit_C::NamePlateSetResortAll(false);
@@ -1771,43 +1779,86 @@ void CGWorldFrame::OnWorldRender() {
     scene->m_passMask = CWorld::m_M2PassMask;
     // Not in the original binary: Lumenveil takes the world's camera and viewport as the opaque models leave them.
     Lumenveil::OpaqueBegin();
-    scene->Draw(M2PASS_0);
+    stage.Set(FrameBudget::Opaque);
+    {
+        SwapProfile::Scope profile(SwapProfile::MODELS);
+        TurnCosts::OpaquePass measureModels;
+        GxRecording::opaque.Run(g_theGxDevicePtr->DeviceApi() == GxApi_Vulkan, GxRecording::sceneMode,
+            [&] { scene->Draw(M2PASS_0); });
+    }
+    RigidDepth::EndOpaque();
     Lumenveil::OpaqueDone();
+    stage.Set(FrameBudget::Effects);
     HD::CaptureCamera();
     // Not in the original binary: Azeroth Remastered's ambient occlusion on the opaque world (visuals 2 only).
-    HD::AO::World();
+    {
+        SwapProfile::Scope profile(SwapProfile::HDFX);
+        HD::AO::World();
+    }
 
     if (s_spellShadowStyle < 2) {
         DrawSpellCursorShadow(0x200122);
     }
 
-    GxuSortDrawList(GxuCat_0, GxuSort_VtxStream, *World::GetCamPos());
-    GxuFlushDrawList(GxuCat_0, *World::GetCamPos());
-    HD::ContactShadowPrepare();  // not in the original binary: the contact shadows' mask, from the depth without the grass
-    CWorldScene::RenderDetailDoodads();
+    {
+        SwapProfile::Scope profile(SwapProfile::MODELS);
+        GxuSortDrawList(GxuCat_0, GxuSort_VtxStream, *World::GetCamPos());
+        GxuFlushDrawList(GxuCat_0, *World::GetCamPos());
+    }
+    {
+        SwapProfile::Scope profile(SwapProfile::HDFX);
+        HD::ContactShadowPrepare();  // not in the original binary: the contact shadows' mask, from the depth without the grass
+    }
+    {
+        SwapProfile::Scope profile(SwapProfile::GRASS);
+        FrameBudget::Scope grassBudget(FrameBudget::Grass);
+        CWorldScene::RenderDetailDoodads();
+    }
     // Not in the original binary: Azeroth Remastered's contact shadows, then its one-bounce GI, on the opaque world and
     // the grass, before the water and the transparent models (visuals 2 only).
-    HD::ContactShadowRenderOpaque();
-    HD::GIRenderOpaque();
-    HD::Frame::Close();
+    {
+        SwapProfile::Scope profile(SwapProfile::HDFX);
+        HD::ContactShadowRenderOpaque();
+        HD::GIRenderOpaque();
+        HD::Frame::Close();
+    }
 
+    std::optional<SwapProfile::Scope> alpha(std::in_place, SwapProfile::ALPHA);
+    stage.Set(FrameBudget::Transparent);
+    // Drain each model pass separately. Water and weather must remain
+    // between the passes, including when the camera goes underwater.
+    auto drawTransparent = [&](M2PASS pass) {
+        const auto start = std::chrono::steady_clock::now();
+        auto& recorder = pass == M2PASS_1 ? GxRecording::alpha1 : GxRecording::alpha2;
+        recorder.Run(g_theGxDevicePtr->DeviceApi() == GxApi_Vulkan, GxRecording::sceneMode,
+            [&] { scene->Draw(pass); });
+        auto& ms = pass == M2PASS_1 ? GxRecording::alpha1Ms : GxRecording::alpha2Ms;
+        ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    };
+    auto drawWater = [] {
+        FrameBudget::Scope waterBudget(FrameBudget::Water);
+        const auto start = std::chrono::steady_clock::now();
+        Lumenveil::LiquidBegin();
+        CWorldScene::RenderLiquidPass();
+        Lumenveil::LiquidEnd();
+        GxRecording::waterMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    };
     if (World::SceneCamLiquidStatus(nullptr)) {
         CWorldScene::RenderBarriers(this->m_elapsedSec);
-        scene->Draw(M2PASS_1);
+        drawTransparent(M2PASS_1);
         CWorldScene::RenderWeather();
-        Lumenveil::LiquidBegin();
-        CWorldScene::RenderLiquidPass();
-        Lumenveil::LiquidEnd();
-        scene->Draw(M2PASS_2);
+        drawWater();
+        drawTransparent(M2PASS_2);
     } else {
-        scene->Draw(M2PASS_2);
-        Lumenveil::LiquidBegin();
-        CWorldScene::RenderLiquidPass();
-        Lumenveil::LiquidEnd();
+        drawTransparent(M2PASS_2);
+        drawWater();
         CWorldScene::RenderWeather();
         CWorldScene::RenderBarriers(this->m_elapsedSec);
-        scene->Draw(M2PASS_1);
+        drawTransparent(M2PASS_1);
     }
+
+    alpha.reset();
+    stage.Set(FrameBudget::Effects);
 
     if (s_spellShadowStyle < 2) {
         DrawSpellCursorShadow(0x20000);
@@ -1815,7 +1866,12 @@ void CGWorldFrame::OnWorldRender() {
 
     // Not in the original binary: Azeroth Remastered's volumetric fog over the world, its liquids and weather, before
     // the spells and particles (visuals 2 only).
-    HD::Fog::World();
+    {
+        SwapProfile::Scope profile(SwapProfile::HDFX);
+        HD::Fog::World();
+    }
+    std::optional<SwapProfile::Scope> spells(std::in_place, SwapProfile::SPELLS);
+    stage.Set(FrameBudget::Spells);
     SpellVisualsTick();
     SpellVisualsRender();
     CGUnit_C::RenderMissileTrajectoryTargetingTexture();
@@ -1823,13 +1879,21 @@ void CGWorldFrame::OnWorldRender() {
     CWorldScene::RenderParticulate();
     GxuSortDrawList(GxuCat_1, GxuSort_B2F, *World::GetCamPos());
     GxuFlushDrawList(GxuCat_1, *World::GetCamPos());
+    spells.reset();
+    stage.Set(FrameBudget::Composite);
+    stage.Set(FrameBudget::Glare);
     DayNight::RenderGlares();
+    stage.Set(FrameBudget::Names);
     PlayerNameUpdateLate();
+    stage.Set(FrameBudget::Bloom);
     // Not in the original binary: Azeroth Remastered's bloom and sun rays, then colour grading, over the finished
     // world (visuals 2 only).
-    HD::Bloom::World();
-    HD::Grade::World();
-    HD::Frame::Close();
+    {
+        SwapProfile::Scope profile(SwapProfile::HDFX);
+        HD::Bloom::World();
+        HD::Grade::World();
+        HD::Frame::Close();
+    }
 
     if (CWorld::enables & 0x20000000) {
         GxMasterEnableSet(GxMasterEnable_PolygonFill, 1);
@@ -1837,10 +1901,14 @@ void CGWorldFrame::OnWorldRender() {
 
     // Not in the original binary: the loot beam and the unit outline draw onto the finished 3D view, under the
     // interface, while the world's own projection, render target and depth are still the ones bound.
+    stage.Set(FrameBudget::Loot);
     LootBeam::Update(this->m_elapsedSec);
     // Before the outline: its full-screen composite rebinds the targets, after which depth no longer matches.
+    stage.Set(FrameBudget::Extensions);
     sExtensionMgr->OnWorldComposite();
+    stage.Set(FrameBudget::Outline);
     CUnitOutline::Composite();
+    stage.Set(FrameBudget::Chat);
 
     g_theGxDevicePtr->RsPop();
     SmartScreenRectClearGrid(1);
@@ -1848,8 +1916,11 @@ void CGWorldFrame::OnWorldRender() {
     GxXformSetViewport(minX, maxX, minY, maxY, minZ, maxZ);
     // Not in the original binary: Lumenveil's passes go onto the finished world, before the full-screen effects,
     // where the stock-client mod hooked the call to FFX::Finish.
+    stage.Set(FrameBudget::Fog);
     Lumenveil::WorldDone();
+    stage.Set(FrameBudget::Ffx);
     FFX::Finish();
+    stage.Set(FrameBudget::Composite);
     CVehiclePassenger_C::PostRenderUpdateAll();
 }
 

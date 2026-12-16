@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "SourceContext.h"
+
 namespace Retail::Iff {
 
 constexpr uint32_t Tag(const char (&s)[5]) {
@@ -75,6 +77,11 @@ struct Names {
     std::vector<uint8_t> Value() const { return blob.empty() && pad ? std::vector<uint8_t>(4) : blob; }
 };
 
-inline std::string RetailPath(uint32_t id, const char* extension) { return "retail\\" + std::to_string(id) + extension; }
+// The source being read names its own files (retail\, forever\, hots\), so a Forever tile's models stay in Forever.
+inline std::string RetailPath(uint32_t id, const char* extension) {
+    std::string prefix = SourcePrefix();
+    prefix.back() = '\\';
+    return prefix + std::to_string(id) + extension;
+}
 
 }

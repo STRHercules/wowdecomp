@@ -1,4 +1,4 @@
-// The set-0 descriptor side: one descriptor pool per frame slot with a per-frame cache of the sets
+// The set-0 descriptor side: one descriptor pool per frame slot with a persistent cache of the sets
 // written from it, and the 1x1 white images a slot without a texture binds.
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines/Internal.hpp"
 
@@ -13,9 +13,8 @@ namespace
     uint32_t HashOf(uint32_t mask, const Texture* stages)
     {
         uint32_t h = mask * 0x9E3779B1u;
-        for (uint32_t slot = 0; slot < kTextureStages; ++slot)
+        for (uint32_t slot : gxvk::vk::pipelines::Samplers(mask))
         {
-            if (!(mask & (1u << slot))) continue;
             h ^= (stages[slot].imageId + slot) * 0x85EBCA77u;
             h  = (h << 7) | (h >> 25);
             h ^= stages[slot].samplerKey * 0xC2B2AE3Du;
@@ -27,9 +26,8 @@ namespace
     bool Same(const CacheEntry& e, uint32_t mask, const Texture* stages)
     {
         if (e.mask != mask) return false;
-        for (uint32_t slot = 0; slot < kTextureStages; ++slot)
+        for (uint32_t slot : gxvk::vk::pipelines::Samplers(mask))
         {
-            if (!(mask & (1u << slot))) continue;
             if (e.imageId[slot] != stages[slot].imageId || e.samplerKey[slot] != stages[slot].samplerKey) return false;
         }
         return true;
@@ -41,8 +39,7 @@ namespace gxvk::vk::pipelines::detail
     bool CreateDescriptorObjects()
     {
         const loader::Device& d = *s.dapi;
-        // One pool per frame slot, reset when its frame begins: the frame two behind, whose sets
-        // these were, has completed by then (the frame waited its slot's fence).
+        // Each pool is recycled only after waiting for its slot fence.
         for (SlotSets& slot : s.slots)
         {
             VkDescriptorPoolSize size = {};
@@ -93,9 +90,9 @@ namespace gxvk::vk::pipelines::detail
 
     /**
      * The set-0 descriptor set of one (layout, images, samplers) tuple for the frame `serial` on
-     * slot `slot`: the set written earlier this frame, or a fresh one from the slot's pool, written
-     * now. The pool is reset at the first set of a new frame. Every slot of the layout's mask must
-     * have a view in `stages`.
+     * slot `slot`. Image creation assigns a fresh id even when Vulkan recycles a view
+     * handle. Layouts and samplers are immutable for the lifetime of these pools.
+     * Resolving the current textures still marks each image used by this frame.
      *
      * @return VkDescriptorSet set : VK_NULL_HANDLE when the pool is exhausted or a sampler could
      *         not be had (logged once)
@@ -109,20 +106,30 @@ namespace gxvk::vk::pipelines::detail
 
         if (ss.serial != serial)
         {
-            // A new frame on this slot: every set of its previous frame is free again (that frame
-            // has completed), and the cache entries carry that frame's serial, so they read as empty.
-            d.ResetDescriptorPool(s.device, ss.pool, 0);
-            ss.serial    = serial;
-            ss.allocated = 0;
+            // Every cached set stays immutable. On a busy slot, reclaim all stale
+            // entries before any draw in this frame can reference the pool.
+            if (ss.allocated > kRetainedSets)
+            {
+                if (d.ResetDescriptorPool(s.device, ss.pool, 0) != VK_SUCCESS)
+                    return VK_NULL_HANDLE;
+                ++ss.generation;
+                ss.allocated = 0;
+            }
+            ss.serial = serial;
         }
 
         uint32_t p = HashOf(layout.mask, stages);
         for (;; p = (p + 1) & (kCacheSlots - 1))
         {
             CacheEntry& e = ss.cache[p];
-            if (e.serial != serial) break;   // empty this frame
+            if (e.generation != ss.generation) break;
             if (Same(e, layout.mask, stages))
             {
+                if (e.lastUsed != serial)
+                {
+                    ++s.stats.descriptorRetained;
+                    e.lastUsed = serial;
+                }
                 ++s.stats.descriptorHits;
                 return e.set;
             }
@@ -133,7 +140,7 @@ namespace gxvk::vk::pipelines::detail
             if (!s.warnedSets)
             {
                 s.warnedSets = true;
-                Write(Warn, "vulkan: pipelines: a frame drew more than %u distinct texture/sampler tuples; further ones are skipped (logged once)", kSetsPerSlot);
+                Write(Warn, "vulkan: pipelines: a slot reached %u cached texture/sampler tuples; further ones are skipped (logged once)", kSetsPerSlot);
             }
             ++s.stats.descriptorFull;
             return VK_NULL_HANDLE;
@@ -142,9 +149,8 @@ namespace gxvk::vk::pipelines::detail
         VkDescriptorImageInfo images[kTextureStages] = {};
         VkWriteDescriptorSet  writes[kTextureStages] = {};
         uint32_t              count = 0;
-        for (uint32_t i = 0; i < kTextureStages; ++i)
+        for (uint32_t i : Samplers(layout.mask))
         {
-            if (!(layout.mask & (1u << i))) continue;
             VkSampler sampler = Sampler(stages[i].samplerKey);
             if (sampler == VK_NULL_HANDLE || stages[i].view == VK_NULL_HANDLE) return VK_NULL_HANDLE;
             // Every image a draw binds is left in SHADER_READ_ONLY_OPTIMAL by its fills (Texture.cpp).
@@ -182,7 +188,8 @@ namespace gxvk::vk::pipelines::detail
         if (count) d.UpdateDescriptorSets(s.device, count, writes, 0, nullptr);
 
         CacheEntry& e = ss.cache[p];
-        e.serial = serial;
+        e.generation = ss.generation;
+        e.lastUsed = serial;
         e.mask   = layout.mask;
         for (uint32_t i = 0; i < kTextureStages; ++i)
         {

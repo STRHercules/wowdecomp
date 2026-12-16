@@ -286,6 +286,7 @@ void CGxDeviceVulkan::IShaderConstantsFlush() {
     ShadowConstants& vs = CGxDevice::s_shadowConstants[1];
 
     if (vs.dirtyMin <= vs.dirtyMax && vs.dirtyMax < ShadowConstants::Count) {
+        this->m_paletteVersions.Dirty(vs.dirtyMin, vs.dirtyMax);
         memcpy(&this->m_vertexRegs[vs.dirtyMin * 4], &vs.constants[vs.dirtyMin * 4], (vs.dirtyMax - vs.dirtyMin + 1) * 4 * sizeof(float));
         g_stats.flushes++;
     }

@@ -58,6 +58,7 @@ class CUnitOutline {
     // this to keep those models at the end of the pass, which puts the rest of the world into the depth buffer
     // before they stamp against it.
     static bool IsTarget(CM2Model* model);
+    static bool NeedsStamp(CM2Model* model);
     // Whether this frame recorded anything to outline at all.
     static bool HasTargets();
 

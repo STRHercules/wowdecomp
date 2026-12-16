@@ -30,6 +30,7 @@
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
 #include "Engine/Source/Gx/CGxPool.h"
 #include "Engine/Source/Gx/Gx.h"
+#include "Engine/Source/Gx/GxRigid.h"
 #include "Engine/Source/Model2/M2Cache.h"
 #include "Engine/Source/Model2/M2ModelLight.h"
 #include "Engine/Source/Model2/M2Scene.h"
@@ -111,6 +112,11 @@ bool SameSkinPivot(const C3Vector& a, const C3Vector& b) {
 }
 
 void CopySkinParentPose(CM2Model* child) {
+    // Every model's animation calls this, on the animation threads: one global lock made them run one at a time
+    // (Suramar, 2026-12-14). Only a parented child carrying the skin flag can have a binding.
+    if (!child->m_attachParent || child->m_attachmentIndex != 0xffff || !(child->m_fFlags & 0x40000)) {
+        return;
+    }
     std::lock_guard<std::mutex> lock(s_skinParentMutex);
     const auto found = s_skinParents.find(child);
     if (found == s_skinParents.end()) return;
@@ -522,7 +528,9 @@ int32_t CM2Model::IsBatchDoodadCompatible(M2Batch* batch) {
         return 0; // Esteria: never instanced (M2Data.h M2SkinIsWide)
     }
 
-    if ((cacheFlags & 0x20) && (this->m_fFlags & 0x10) && (this->m_shared->m_data->m_bones.m_count > 1 || !(cacheFlags & 0x40)) && (batch->m_flags & 0x10)) {
+    const bool groups = GxRigid::WantsGroups((cacheFlags & 0x20) != 0, GxRigid::enabled,
+        GxRigid::enabled && g_theGxDevicePtr && g_theGxDevicePtr->DeviceApi() == GxApi_Vulkan);
+    if (groups && (this->m_fFlags & 0x10) && (this->m_shared->m_data->m_bones.m_count > 1 || !(cacheFlags & 0x40)) && (batch->m_flags & 0x10)) {
         CM2Lighting* lighting = this->m_currentLighting;
 
         if (!lighting || !lighting->m_lightCount) {

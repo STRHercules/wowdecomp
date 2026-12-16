@@ -1,8 +1,17 @@
 // The pipeline of a key: the blend and topology tables, the vertex input of each program family,
 // the pairing checks, the build, the pipeline table.
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines/Internal.hpp"
+#include "Engine/Source/Base/TurnCosts.h"
 
 #include <cstring>
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
 
 namespace
 {
@@ -334,7 +343,7 @@ namespace
      * Viewport, scissor, depth bias and blend constants are dynamic; the depth test and write,
      * the culling, the colour mask and the fill mode are the key's; one sample.
      */
-    bool Build(const Key& k, VkPipeline& out)
+    bool Build(const Key& k, VkPipeline& out, VkShaderModule vertex = VK_NULL_HANDLE, VkShaderModule pixel = VK_NULL_HANDLE)
     {
         VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         VkPipelineColorBlendAttachmentState blend = {};
@@ -342,31 +351,32 @@ namespace
         VkCullModeFlags cull    = VK_CULL_MODE_NONE;
         if (!Topology(k.topology, topology) || !BlendState(k.blend, k.colourMask, blend) || !DepthOp(k.depthFunc, depthOp) || !CullMode(k.cull, cull))
         {
-            Refuse(k, "the topology, the blend mode, the depth function or the cull mode is outside the tables");
+            if (!vertex) Refuse(k, "the topology, the blend mode, the depth function or the cull mode is outside the tables");
             return false;
         }
         const char* why = "";
         if (!PairingOk(k, why))
         {
-            Refuse(k, why);
+            if (!vertex) Refuse(k, why);
             return false;
         }
         VertexInput in;
         if (!BuildVertexInput(k, in, why))
         {
-            Refuse(k, why);
+            if (!vertex) Refuse(k, why);
             return false;
         }
-        const VkShaderModule vert = VertexModule(k);
-        const VkShaderModule frag = FragmentModule(k);
+        const VkShaderModule vert = vertex ? vertex : VertexModule(k);
+        const VkShaderModule frag = pixel ? pixel : FragmentModule(k);
         if (vert == VK_NULL_HANDLE || frag == VK_NULL_HANDLE)
         {
-            Refuse(k, vert == VK_NULL_HANDLE ? "the vertex module could not be loaded" : "the pixel module could not be loaded");
+            if (!vertex) Refuse(k, vert == VK_NULL_HANDLE ? "the vertex module could not be loaded" : "the pixel module could not be loaded");
             return false;
         }
-        if (k.layoutIndex >= s.layoutCount)
+        // Worker jobs have already resolved an immutable layout on the owner.
+        if (!vertex && k.layoutIndex >= s.layoutCount)
         {
-            Refuse(k, "the sampler-slot layout is gone");
+            if (!vertex) Refuse(k, "the sampler-slot layout is gone");
             return false;
         }
 
@@ -386,7 +396,8 @@ namespace
         {
             bindings[bindingCount].binding   = i;
             bindings[bindingCount].stride    = k.stride[i];
-            bindings[bindingCount].inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+            bindings[bindingCount].inputRate = (k.instanceRateMask & (1u << i))
+                ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX;
             ++bindingCount;
         }
         if (in.needConst)
@@ -463,29 +474,147 @@ namespace
         info.renderPass          = k.pass;
         info.subpass             = 0;
 
-        const VkResult r = s.dapi->CreateGraphicsPipelines(s.device, s.cache, 1, &info, nullptr, &out);
+        VkResult r;
+        if (vertex)
+            r = s.dapi->CreateGraphicsPipelines(s.device, s.cache, 1, &info, nullptr, &out);
+        else {
+            TurnCosts::Scope timer(TurnCosts::Pipeline);
+            r = s.dapi->CreateGraphicsPipelines(s.device, s.cache, 1, &info, nullptr, &out);
+        }
         if (r != VK_SUCCESS)
         {
             out = VK_NULL_HANDLE;
-            Write(Error, "vulkan: pipelines: vkCreateGraphicsPipelines failed: %s (vertex %s, pixel %s, topology %u, blend %u, %u stream(s))",
+            if (!vertex) Write(Error, "vulkan: pipelines: vkCreateGraphicsPipelines failed: %s (vertex %s, pixel %s, topology %u, blend %u, %u stream(s))",
                   ResultName(r), ProgramName(k.vertex, k.vertexRecord, true), ProgramName(k.fragment, k.fragmentRecord, false),
                   k.topology, k.blend, k.streamCount);
-            ++s.stats.refusedKeys;
+            if (!vertex) ++s.stats.refusedKeys;
             return false;
         }
-        ++s.stats.pipelineBuilds;
+        if (!vertex) ++s.stats.pipelineBuilds;
         return true;
     }
 }
 
+namespace
+{
+    // An open-addressed index over the entries (index + 1, 0 empty). The linear memcmp scan it replaces was 4% of
+    // the whole client over Suramar (28k draws a frame against ~1000 pipelines).
+    constexpr uint32_t kIndexSlots = 2 * gxvk::vk::pipelines::detail::kMaxPipelines;
+    static_assert((kIndexSlots & (kIndexSlots - 1)) == 0, "the probe masks with kIndexSlots - 1");
+    uint16_t s_index[kIndexSlots];
+
+    uint32_t HashKey(const gxvk::vk::pipelines::detail::Key& k)
+    {
+        static_assert(sizeof k % 4 == 0, "hashed four bytes at a time");
+        const uint8_t* b = reinterpret_cast<const uint8_t*>(&k);
+        uint64_t h = 1469598103934665603ull;
+        size_t i = 0;
+        for (; i + 8 <= sizeof k; i += 8)
+        {
+            uint64_t w;
+            std::memcpy(&w, b + i, 8);
+            h = (h ^ w) * 0x9E3779B97F4A7C15ull;
+            h ^= h >> 29;
+        }
+        if (i < sizeof k)
+        {
+            uint32_t w;
+            std::memcpy(&w, b + i, 4);
+            h = (h ^ w) * 0x9E3779B97F4A7C15ull;
+        }
+        return static_cast<uint32_t>(h ^ (h >> 32));
+    }
+
+    const gxvk::vk::pipelines::detail::Entry* s_last = nullptr; // consecutive draws mostly share a pipeline
+}
+
 namespace gxvk::vk::pipelines::detail
 {
+    // Only the render thread publishes entries. A worker owns its result until
+    // joined. Modules, layouts and the internally synchronized driver cache live
+    // until Shutdown, and DestroyTargets joins before freeing the render pass.
+    struct RigidJob {
+        std::thread worker;
+        std::atomic<bool> ready{false};
+        Entry* entry = nullptr;
+        VkPipeline result = VK_NULL_HANDLE;
+        uint32_t us = 0;
+    };
+    static RigidJob jobsRigid[3];
+    static unsigned activeRigid = 0;
+    static uint64_t lastPoll = 0;
+
+    void CollectRigid(bool wait, uint64_t serial)
+    {
+        if (!activeRigid || (!wait && serial == lastPoll)) return;
+        lastPoll = serial;
+        for (auto& job : jobsRigid) {
+            if (!job.entry || (!wait && !job.ready.load(std::memory_order_acquire))) continue;
+            job.worker.join();
+            job.entry->pipeline = job.result;
+            job.entry->buildUs = job.us;
+            if (job.result) {
+                ++s.stats.pipelines;
+                ++s.stats.pipelineBuilds;
+            } else ++s.stats.refusedKeys;
+            Write(Info, "vulkan: rigid worker pipeline %s in %.2f ms",
+                  job.result ? "ready" : "failed", job.us / 1000.0);
+            job.entry = nullptr;
+            --activeRigid;
+        }
+    }
+
+    // Resolve once per pipeline on the owner, including warm and async paths.
+    static bool CanRebase(const Key& key) {
+        if (key.vertex != uint32_t(VertexProgram::Translated)) return false;
+        const auto* vs = manifest::At(key.vertexRecord);
+        return vs && shaders::CanRebase(vs->spv);
+    }
+
+    static bool NeedsPush(const Key& key) {
+        if (key.vertex != uint32_t(VertexProgram::Translated) ||
+            key.fragment != uint32_t(FragmentProgram::Translated)) return true;
+        const auto* vs = manifest::At(key.vertexRecord);
+        const auto* ps = manifest::At(key.fragmentRecord);
+        return !vs || !ps || !shaders::WithoutPush(vs->spv) || !shaders::WithoutPush(ps->spv);
+    }
+
+    static bool ScheduleRigid(Entry& entry)
+    {
+        for (auto& job : jobsRigid) {
+            if (job.entry) continue;
+            auto vs = VertexModule(entry.key);
+            auto ps = FragmentModule(entry.key);
+            if (!vs || !ps) return false;
+            entry.canRebase = CanRebase(entry.key);
+            entry.needsPush = NeedsPush(entry.key);
+            job.entry = &entry;
+            job.result = VK_NULL_HANDLE;
+            job.ready.store(false, std::memory_order_relaxed);
+            try {
+                job.worker = std::thread([&job, vs, ps] {
+                    auto start = std::chrono::steady_clock::now();
+                    Build(job.entry->key, job.result, vs, ps);
+                    job.us = uint32_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now() - start).count());
+                    job.ready.store(true, std::memory_order_release);
+                });
+            } catch (...) { job.entry = nullptr; return false; }
+            ++activeRigid;
+            return true;
+        }
+        return false;
+    }
+
     /// The entry of a key: found, or built and remembered -- a refused key too, with a null
     /// pipeline, so its draws are skipped without a second attempt. Null when the table is full.
-    const Entry* Lookup(const Key& k)
+    const Entry* Lookup(const Key& k, const Attribute* original, uint64_t serial)
     {
-        for (uint32_t i = 0; i < s.entryCount; ++i)
-            if (std::memcmp(&s.entries[i].key, &k, sizeof k) == 0) return &s.entries[i];
+        if (original && activeRigid) CollectRigid(false, serial);
+        if (s_last && std::memcmp(&s_last->key, &k, sizeof k) == 0) return s_last;
+        uint32_t at = HashKey(k) & (kIndexSlots - 1);
+        for (; s_index[at]; at = (at + 1) & (kIndexSlots - 1))
+            if (std::memcmp(&s.entries[s_index[at] - 1].key, &k, sizeof k) == 0) return s_last = &s.entries[s_index[at] - 1];
         if (s.entryCount == kMaxPipelines)
         {
             if (!s.warnedFull)
@@ -495,14 +624,45 @@ namespace gxvk::vk::pipelines::detail
             }
             return nullptr;
         }
+        if (original) {
+            // Reconstruct the exact non-instanced key only on a miss.
+            Key plain;
+            std::memcpy(&plain, &k, sizeof k);
+            plain.stride[--plain.streamCount] = 0;
+            plain.instanceRateMask = 0;
+            plain.attribs[2] = *original;
+            uint32_t slot = HashKey(plain) & (kIndexSlots - 1);
+            for (; s_index[slot]; slot = (slot + 1) & (kIndexSlots - 1)) {
+                const auto& fallback = s.entries[s_index[slot] - 1];
+                if (std::memcmp(&fallback.key, &plain, sizeof plain)) continue;
+                if (!fallback.pipeline) break;
+                if (activeRigid == 3) return nullptr; // retry on a later frame
+                auto& pending = s.entries[s.entryCount];
+                std::memcpy(&pending.key, &k, sizeof k);
+                pending.pipeline = VK_NULL_HANDLE;
+                if (!ScheduleRigid(pending)) break;
+                s_index[at] = uint16_t(++s.entryCount);
+                return s_last = &pending;
+            }
+        }
         VkPipeline pipeline = VK_NULL_HANDLE;
+        const auto start = std::chrono::steady_clock::now();
         Build(k, pipeline);
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        s_index[at] = static_cast<uint16_t>(s.entryCount + 1);
         Entry& e = s.entries[s.entryCount++];
         // Bytewise, padding included: the lookup above compares the whole struct.
         std::memcpy(&e.key, &k, sizeof k);
+        e.canRebase = CanRebase(k);
+        e.needsPush = NeedsPush(k);
         e.pipeline = pipeline;
+        if (elapsed >= std::chrono::milliseconds(2))
+            Write(Info, "vulkan: blocking pipeline %.2f ms rigid %u shaders %u/%u",
+                  std::chrono::duration<double,std::milli>(elapsed).count(),
+                  unsigned(k.instanceRateMask != 0), unsigned(k.vertexRecord), unsigned(k.fragmentRecord));
+        e.buildUs = uint32_t(std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
         if (pipeline != VK_NULL_HANDLE) ++s.stats.pipelines;
-        return &e;
+        return s_last = &e;
     }
 
     /// Destroys every pipeline (the pass they were built against is gone). The caller has made the
@@ -511,8 +671,245 @@ namespace gxvk::vk::pipelines::detail
     {
         for (uint32_t i = 0; i < s.entryCount; ++i)
             if (s.entries[i].pipeline != VK_NULL_HANDLE) s.dapi->DestroyPipeline(s.device, s.entries[i].pipeline, nullptr);
+        s.scenePass = VK_NULL_HANDLE;
         s.entryCount      = 0;
+        std::memset(s_index, 0, sizeof s_index);
+        s_last = nullptr;
+        std::memset(s.recent, 0, sizeof s.recent);
         s.stats.pipelines = 0;
         s.bound           = Bound();
+    }
+}
+
+namespace gxvk::vk::pipelines::detail
+{
+    namespace
+    {
+        // Only translated pairs. The serialized range excludes both pass fields
+        // and the layout index. Recreate all handles against the live device.
+        constexpr size_t first = offsetof(Key, streamCount);
+        constexpr size_t last = offsetof(Key, layoutIndex);
+        constexpr unsigned maxRecipes = 1536;
+        constexpr size_t maxBlob = 64u << 20;
+        // The record format is unchanged. Keep the smaller Perf16 file
+        // intact so older clients can still read it on rollback.
+        constexpr char legacy[] = "Cache/Wow64-Vulkan-v1.bin";
+        constexpr char path[] = "Cache/Wow64-Vulkan-wide-v1.bin";
+        struct Recipe {
+            uint8_t state[last-first];
+            char vs[33], ps[33];
+            uint32_t us;
+        };
+        struct Header {
+            uint32_t version, vendor, device, driver;
+            uint8_t uuid[VK_UUID_SIZE];
+            uint32_t stride, count, bytes;
+            uint64_t digest;
+        };
+        Header identity{};
+        std::vector<Recipe> learned;
+
+        uint64_t Digest(const void* data, size_t n, uint64_t hash = 14695981039346656037ull) {
+            auto p = static_cast<const uint8_t*>(data);
+            while (n--) hash = (hash ^ *p++) * 1099511628211ull;
+            return hash;
+        }
+        bool ReadCache(FILE* file, std::vector<uint8_t>& blob) {
+            Header h{};
+            if (fread(&h, sizeof h, 1, file) != 1 ||
+                std::memcmp(&h, &identity, offsetof(Header, count)) ||
+                h.count > maxRecipes || h.bytes > maxBlob) return false;
+            learned.resize(h.count);
+            blob.resize(h.bytes);
+            if ((h.count && fread(learned.data(), sizeof(Recipe), h.count, file) != h.count) ||
+                (h.bytes && fread(blob.data(), 1, h.bytes, file) != h.bytes) || fgetc(file) != EOF ||
+                h.digest != Digest(blob.data(), h.bytes, Digest(learned.data(), h.count*sizeof(Recipe)))) return false;
+            if (!h.bytes) return true;
+            // Vulkan v1 cache header, little-endian. Verify the driver's own
+            // identity as well as the enclosing file before passing it back.
+            uint32_t fields[4]{};
+            if (h.bytes < 16 + VK_UUID_SIZE) return false;
+            std::memcpy(fields, blob.data(), sizeof fields);
+            return fields[0] == 16 + VK_UUID_SIZE && fields[1] == VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
+                fields[2] == h.vendor && fields[3] == h.device &&
+                !std::memcmp(blob.data()+16, h.uuid, VK_UUID_SIZE);
+        }
+
+        bool Restore(const Recipe& recipe, Key& k) {
+            std::memcpy(reinterpret_cast<uint8_t*>(&k)+first, recipe.state, sizeof recipe.state);
+            if (!k.streamCount || k.streamCount > kMaxStreams || k.instanceRateMask >> k.streamCount ||
+                k.attribMask >> kAttribCount || k.vertex != uint32_t(VertexProgram::Translated) ||
+                k.fragment != uint32_t(FragmentProgram::Translated) || (k.wireframe && !s.wireframe)) return false;
+            for (unsigned i=0; i<k.streamCount; ++i) if (k.stride[i] > 2048) return false;
+            for (unsigned i=0; i<kAttribCount; ++i) {
+                if (!(k.attribMask & (1u<<i))) continue;
+                const auto& a = k.attribs[i];
+                if (a.binding >= k.streamCount || a.offset > 2047) return false;
+                switch (a.format) {
+                    case VK_FORMAT_B8G8R8A8_UNORM: case VK_FORMAT_R8G8B8A8_USCALED:
+                    case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R32G32_SFLOAT:
+                    case VK_FORMAT_R32G32B32_SFLOAT: case VK_FORMAT_R16G16_SSCALED:
+                    case VK_FORMAT_R32_SFLOAT: break;
+                    default: return false;
+                }
+            }
+            auto vs = manifest::At(k.vertexRecord);
+            auto ps = manifest::At(k.fragmentRecord);
+            return vs && ps && vs->kind == manifest::Kind::Vertex && ps->kind == manifest::Kind::Pixel &&
+                !std::memcmp(vs->md5, recipe.vs, 33) && !std::memcmp(ps->md5, recipe.ps, 33) &&
+                LayoutFor(ps->samplerMask, k.layoutIndex);
+        }
+    }
+
+    void LoadWarmCache(const VkPhysicalDeviceProperties& props) {
+        identity = {};
+        identity.version = 1;
+        identity.vendor = props.vendorID;
+        identity.device = props.deviceID;
+        identity.driver = props.driverVersion;
+        identity.stride = sizeof(Recipe);
+        std::memcpy(identity.uuid, props.pipelineCacheUUID, VK_UUID_SIZE);
+        learned.clear();
+        std::vector<uint8_t> blob;
+        FILE* file = fopen(path, "rb");
+        if (!file) file = fopen(legacy, "rb");
+        if (file) {
+            bool ok = false;
+            try { ok = ReadCache(file, blob); } catch (...) {}
+            fclose(file);
+            if (!ok) {
+                learned.clear();
+                blob.clear();
+                Write(Info, "vulkan: ignoring incompatible or damaged pipeline cache");
+            }
+        }
+        VkPipelineCacheCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+        info.initialDataSize = blob.size();
+        info.pInitialData = blob.empty() ? nullptr : blob.data();
+        if (s.dapi->CreatePipelineCache(s.device, &info, nullptr, &s.cache) != VK_SUCCESS) {
+            info.initialDataSize = 0;
+            info.pInitialData = nullptr;
+            if (s.dapi->CreatePipelineCache(s.device, &info, nullptr, &s.cache) != VK_SUCCESS)
+                s.cache = VK_NULL_HANDLE;
+        }
+        Write(Info,"vulkan: pipeline history: %u recipes, %u driver bytes", unsigned(learned.size()), unsigned(info.initialDataSize));
+    }
+
+    void SaveWarmCache() try {
+        std::vector<Recipe> list;
+        for (unsigned i=0; i<s.entryCount; ++i) {
+            const Entry& e = s.entries[i];
+            const Key& k = e.key;
+            if (!e.pipeline || k.pass != s.scenePass || k.vertex != uint32_t(VertexProgram::Translated) ||
+                k.fragment != uint32_t(FragmentProgram::Translated)) continue;
+            auto vs = manifest::At(k.vertexRecord);
+            auto ps = manifest::At(k.fragmentRecord);
+            if (!vs || !ps) continue;
+            Recipe r{};
+            std::memcpy(r.state, reinterpret_cast<const uint8_t*>(&k)+first, sizeof r.state);
+            std::memcpy(r.vs, vs->md5, 33);
+            std::memcpy(r.ps, ps->md5, 33);
+            r.us = e.buildUs;
+            list.push_back(r);
+        }
+        if (list.empty()) return;
+        std::sort(list.begin(),list.end(),[](const Recipe& a,const Recipe& b){ return a.us>b.us; });
+        if (list.size()>maxRecipes) list.resize(maxRecipes);
+        size_t bytes = 0;
+        std::vector<uint8_t> blob;
+        if (s.cache && s.dapi->GetPipelineCacheData &&
+            s.dapi->GetPipelineCacheData(s.device,s.cache,&bytes,nullptr)==VK_SUCCESS &&
+            bytes && bytes <= maxBlob) {
+            blob.resize(bytes);
+            if (s.dapi->GetPipelineCacheData(s.device,s.cache,&bytes,blob.data())==VK_SUCCESS)
+                blob.resize(bytes);
+            else blob.clear();
+        }
+        Header h = identity;
+        h.count = unsigned(list.size());
+        h.bytes = unsigned(blob.size());
+        h.digest = Digest(blob.data(),h.bytes,Digest(list.data(),list.size()*sizeof(Recipe)));
+        std::filesystem::create_directories("Cache");
+        const auto tmp = std::string(path)+"."+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".tmp";
+        FILE* file = fopen(tmp.c_str(),"wb");
+        if (!file) return;
+        const bool ok = fwrite(&h,sizeof h,1,file)==1 &&
+            fwrite(list.data(),sizeof(Recipe),list.size(),file)==list.size() &&
+            (!h.bytes || fwrite(blob.data(),1,h.bytes,file)==h.bytes);
+        if (fclose(file) || !ok) { std::remove(tmp.c_str()); return; }
+        std::error_code ec;
+        std::filesystem::rename(tmp,path,ec);
+        if (ec) std::remove(tmp.c_str());
+        else Write(Info,"vulkan: pipeline history saved: %u recipes, %u driver bytes",h.count,h.bytes);
+    } catch (...) {
+        Write(Warn,"vulkan: could not save optional pipeline history");
+    }
+
+    void WarmPipelines(VkRenderPass pass, uint32_t generation) {
+        if (learned.empty() || s.entryCount > kMaxPipelines - maxRecipes) return;
+        const auto start = std::chrono::steady_clock::now();
+        struct Job {
+            Key key;
+            VkShaderModule vert, frag;
+            VkPipeline pipeline;
+            uint32_t us;
+        };
+        std::unique_ptr<Job[]> jobs(new(std::nothrow) Job[learned.size()]{});
+        if (!jobs) { learned.clear(); return; }
+        unsigned count = 0;
+        for (const auto& r : learned) {
+            auto& job = jobs[count];
+            std::memset(&job.key,0,sizeof(Key));
+            job.key.pass = pass;
+            job.key.passGen = generation;
+            if (!Restore(r,job.key)) continue;
+            job.vert = VertexModule(job.key);
+            job.frag = FragmentModule(job.key);
+            job.us = r.us;
+            if (job.vert && job.frag) ++count;
+        }
+        learned.clear();
+        // Resolve mutable shader and layout tables on the owner thread first.
+        // The default Vulkan pipeline cache is internally synchronized. Join
+        // before publishing any entry or allowing the render pass to change.
+        const unsigned previousCount = s.entryCount;
+        std::atomic<unsigned> next{0};
+        auto compile = [&]() {
+            for (;;) {
+                unsigned i = next.fetch_add(1,std::memory_order_relaxed);
+                if (i>=count) break;
+                auto& job = jobs[i];
+                Build(job.key,job.pipeline,job.vert,job.frag);
+            }
+        };
+        std::thread workers[3];
+        for (unsigned i=0; i<3 && i+1<count; ++i) {
+            try { workers[i] = std::thread(compile); } catch (...) { break; }
+        }
+        compile();
+        for (auto& worker : workers) if (worker.joinable()) worker.join();
+        for (unsigned i=0; i<count; ++i) {
+            const auto& job = jobs[i];
+            if (!job.pipeline) continue; // ordinary lookup retries a failed warmup
+            uint32_t at = HashKey(job.key) & (kIndexSlots-1);
+            while (s_index[at] && std::memcmp(&s.entries[s_index[at]-1].key,&job.key,sizeof(Key)))
+                at = (at+1) & (kIndexSlots-1);
+            if (s_index[at]) {
+                s.dapi->DestroyPipeline(s.device,job.pipeline,nullptr);
+                continue;
+            }
+            Entry& e = s.entries[s.entryCount++];
+            std::memcpy(&e.key,&job.key,sizeof(Key));
+            e.canRebase = CanRebase(e.key);
+            e.needsPush = NeedsPush(e.key);
+            e.pipeline = job.pipeline;
+            e.buildUs = job.us - job.us/8;
+            s_index[at] = uint16_t(s.entryCount);
+            ++s.stats.pipelines;
+            ++s.stats.pipelineBuilds;
+        }
+        Write(Info,"vulkan: prewarmed %u pipelines in %.2f ms",s.entryCount - previousCount,
+              std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
     }
 }

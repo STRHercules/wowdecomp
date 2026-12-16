@@ -1,4 +1,5 @@
 #include <cstddef>
+#include "Engine/Source/Base/TurnCosts.h"
 #include <cstdint>
 #include <cstring>
 #include "Engine/Source/BlizzardCore/SFile2-Core.h"
@@ -1081,9 +1082,22 @@ void AsyncTextureProcess(CAsyncObject* object, int32_t immediate) {
     AsyncFileReadObject(object, immediate);
 }
 
+// Main thread only. Submit an already queued file through the ordinary
+// asynchronous loader. Never wait, steal an in-flight request or exceed
+// the existing 4 MiB staging allowance for speculative reads.
+bool TextureTryPrefetch(CTexture* texture) {
+    auto* object = texture->m_asyncObject;
+    constexpr uint32_t limit = 0x400000;
+    if (!object || object->m_buffer || !object->m_size || s_asyncLoadBufferUsed >= limit ||
+        object->m_size > limit - s_asyncLoadBufferUsed) return false;
+    AsyncTextureProcess(object, 0);
+    return true;
+}
+
 // VERIFY: 22d68fde auto
 // OFFSET: 0x004B6550
 void AsyncTextureWait(CTexture* texture) {
+    TurnCosts::Scope timer(TurnCosts::TextureWait);
     CAsyncObject* object = texture->m_asyncObject;
 
     if (object) {

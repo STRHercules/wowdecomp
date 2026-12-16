@@ -659,6 +659,14 @@ void main(
 
     void ShowState(int32_t state) {
         if (!s_info) return;
+        // Avoid formatting unchanged diagnostics on every shader selection.
+        // Compilation publishes its message with the final state transition.
+        static int32_t lastState = -1, lastInUse = -1, lastStatus = -1;
+        const int32_t status = s_refusedInfo[0] != 0;
+        if (state == lastState && s_inUse == lastInUse && status == lastStatus) return;
+        lastState = state;
+        lastInUse = s_inUse;
+        lastStatus = status;
         char text[500];
         if (state == StateCompiling) snprintf(text, sizeof(text), "compiling (Blizzard shaders until done)");
         else if (state == StateIdle) snprintf(text, sizeof(text), "not started");
@@ -794,7 +802,10 @@ void HD::MapObjShaders(CShaderEffect* effect, uint32_t vertexPermute, uint32_t p
     int32_t mode = OptionCVars::Int(s_light, 0, 3, 1);
     bool want = state == StateReady && mode != 0 && Visuals::Current() == Visuals::AzerothRemastered && !s_refusedInfo[0];
     if (want) OfferAll();
-    bool wasOurs = vs->unused_0028 == kOursMark && ps->unused_0028 == kOursMark;
+    const bool vertexOurs = vs->unused_0028 == kOursMark;
+    const bool pixelOurs = ps->unused_0028 == kOursMark;
+    if (!want && !vertexOurs && !pixelOurs) return;
+    bool wasOurs = vertexOurs && pixelOurs;
     int32_t inUse = s_inUse;
     if (want && (!Replaceable(vs, true) || !Replaceable(ps, false))) {
         want = false;

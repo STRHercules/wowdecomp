@@ -72,7 +72,7 @@ def package(client, output, dll, audit):
         if index % 2000 == 0:
             print(f"Staged {index}/{len(sources)} originals", flush=True)
     groups = []
-    for product in ("wow", "wow_classic_beta"):
+    for product in ("wow", "wowf", "wow_classic_beta"):
         group, total = [], 0
         for entry in entries:
             if not entry[0].split("\\")[1].startswith(product + "-"):

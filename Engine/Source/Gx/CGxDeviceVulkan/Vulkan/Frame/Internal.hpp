@@ -153,6 +153,9 @@ namespace gxvk::vk::frame::detail
         VkImageView   views[kMaxImages]          = {};
         VkSemaphore   renderFinished[kMaxImages] = {};   ///< per IMAGE: only re-acquiring an image proves its present consumed it
         VkFence       imagesInFlight[kMaxImages] = {};
+        bool layerSupported = false;
+        memory::Buffer layer;
+        VkImage layerImage = VK_NULL_HANDLE;
         texture::Image scene;                            ///< the offscreen colour image the present pass shows
 
         // --- targets ----------------------------------------------------------------------------------

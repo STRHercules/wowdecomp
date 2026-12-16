@@ -62,7 +62,7 @@ The numbers below come from `G:\garrison-build\ref\wago_AreaTable.csv`. **Map** 
 | Un'gol Ruins | 1813 | 9469 | IslandUngolRuins |
 | Verdant Wilds | 1882 | 9440 | Suggested pilot. Inspect foliage, alpha and walkable shores first. |
 | Whispering Reef | 1883 | 9591 | Retain submerged reefs and shallow water |
-| Zephras Isle | pending | pending | Forever only. Verify spelling, source map or object assembly and underside before choosing altitude. |
+| Zephras Isle | 2991 (Forever) | WDT 7198644 | Forever only. Own map, heightfield mesa; files decrypt with WoW.txt. See ISLANDS_HANDOFF.md "Zephras Isle source". |
 
 For Forever, the bundled wotlkconv CascStorage opened `wowf`. The local RetailAssetProbe rejected that product and the historical `wow_classic_beta` preset failed to open this installation. Reading Map.db2 (1349477) encountered an encrypted chunk. Use matching available TACT keys or a verified same-build table export. Search Map, AreaTable and UiMap, then UiMapAssignment and the parent map's placements if the isle has no separate WDT. Confirm by rendering a preview. Stop this donor if identity or dependencies remain unresolved. Never silently substitute a Retail island or accept zero-filled chunks.
 

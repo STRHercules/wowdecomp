@@ -436,7 +436,9 @@ public:
     }
     void OnModelAnimated(CM2Model& root) override {
         const auto* shared = root.m_shared;
-        const unsigned count = std::getenv("WOW_RETAIL_TRACE") && IsRetailModel(shared->m_fileName) && root.IsLoaded(0, 0) ? ++m_diagnostics[&root] : 0;
+        // Launch option. Avoid scanning the process environment for every animated root every frame.
+        static const bool trace = std::getenv("WOW_RETAIL_TRACE") != nullptr;
+        const unsigned count = trace && IsRetailModel(shared->m_fileName) && root.IsLoaded(0, 0) ? ++m_diagnostics[&root] : 0;
         if (count == 1 || count == 120) {
             sExtensionMgr->Log("Retail animation %s: alpha %f, opacity %f, sections %u, first visible %u, first effect %u",
                 shared->m_fileName, root.m_alpha,

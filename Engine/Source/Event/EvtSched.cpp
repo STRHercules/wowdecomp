@@ -1,3 +1,4 @@
+#include "Engine/Source/Base/FrameBudget.h"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -640,6 +641,7 @@ int32_t SchedulerThreadProcProcess(uint32_t hThread, int32_t* watchdogStarted) {
         }
         {
             SwapProfile::Scope profile(SwapProfile::PAINT, nullptr, isMain);
+            FrameBudget::Scope paintBudget(FrameBudget::Paint);
             SynthesizePaint(context);
         }
     }

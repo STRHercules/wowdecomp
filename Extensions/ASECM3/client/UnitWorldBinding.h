@@ -11,6 +11,7 @@ class C3Vector;
 namespace ASECM3::Client {
 // Dedicated native queue entry; never takes over the player-name callback.
 inline constexpr int UnitWorldElementType=6;
+bool IsWorldProxy(CM2Model* model);
 bool QueueUnitWorldModel(CM2Scene* scene,CM2Model* model,uint32_t& elementIndex);
 void DrawUnitWorldModel(CM2Model* model,int32_t packet,uint32_t flags,uint32_t pass);
 bool HasUnitWorldModel(const CGUnit_C* unit);

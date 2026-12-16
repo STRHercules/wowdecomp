@@ -357,6 +357,15 @@ bool CUnitOutline::IsTarget(CM2Model* model) {
     return FindTarget(model) >= 0;
 }
 
+bool CUnitOutline::NeedsStamp(CM2Model* model) {
+    if (!model || s_inComposite || (!s_count && !s_playerCount) || !Enabled()) return false;
+    if (FindTarget(model) >= 0) return true;
+    for (int32_t i = 0; i < s_playerCount; ++i) {
+        if (model == s_playerModels[i]) return true;
+    }
+    return false;
+}
+
 bool CUnitOutline::HasTargets() {
     return !s_inComposite && s_count > 0 && Enabled();
 }

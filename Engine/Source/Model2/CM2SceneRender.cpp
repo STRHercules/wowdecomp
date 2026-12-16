@@ -1,5 +1,7 @@
 #include <cmath>
 #include <cstdint>
+#include "Engine/Source/Gx/GxRigid.h"
+#include "Engine/Source/Gx/RigidDepth.h"
 #include "Engine/Source/Model2/CM2SceneRender.h"
 #include "Engine/Source/Lumenveil/WetExclusions.h"
 #include "Engine/Source/Retail/SourceContext.h"
@@ -667,6 +669,34 @@ void CM2SceneRender::DrawBatchProj() {
     world.m_mtx[world.m_level] = s_identity;
 }
 
+// Only replace the repeated geometry when every local blend index is zero.
+// The per-instance stream then reproduces all four bytes of the original mesh.
+static bool CanInstanceRigid(CM2Shared* shared, M2SkinSection* section, CM2Model* model, uint32_t index) {
+    if (!GxRigid::enabled || !CShaderEffect::s_enableShaders || g_theGxDevicePtr->DeviceApi() != GxApi_Vulkan ||
+        shared->m_wideVertexStarts || !(shared->m_cache->m_flags & 8) ||
+        section->m_boneCount != 1 || section->m_boneInfluences != 1 || !section->m_vertexCount ||
+        CUnitOutline::NeedsStamp(model)) return false;
+
+    const auto* skin = shared->m_skinData;
+    const uint32_t end = uint32_t(section->m_vertexStart) + section->m_vertexCount;
+    if (end > skin->m_bones.m_count || end > skin->m_vertices.m_count)
+        return false;
+    // The skin owns these immutable indices. Cache success only for its
+    // original section, never for a substituted geometry buffer.
+    const bool original = index < skin->m_skinSections.m_count && section == &shared->m_skinSections[index];
+    if (original && shared->m_rigidBounds && shared->m_rigidBounds[index].zeroIndices) return true;
+    for (uint32_t j = section->m_vertexStart; j < end; ++j) {
+        const auto& b = skin->m_bones[j].b;
+        if (b[0] | b[1] | b[2] | b[3]) return false;
+    }
+    if (original) {
+        if (!shared->m_rigidBounds)
+            shared->m_rigidBounds = new RigidDepth::Box[skin->m_skinSections.m_count];
+        shared->m_rigidBounds[index].zeroIndices = true;
+    }
+    return true;
+}
+
 // VERIFY: 2ff5e9df manual
 // OFFSET: 0x00820AE0
 void CM2SceneRender::DrawBatchDoodad(M2Element* elements, uint32_t* indices) {
@@ -683,13 +713,26 @@ void CM2SceneRender::DrawBatchDoodad(M2Element* elements, uint32_t* indices) {
     this->SetupTextures();
 
     uint32_t total = this->m_curElement->m_count;
-    uint32_t instances = this->m_curShared->AllocInstances(total);
+    bool rigid = total > 1 && CanInstanceRigid(this->m_curShared, this->m_curSkinSection, this->m_curModel,
+                                             this->m_curBatch->m_skinSectionIndex);
+    if (GxRigid::enabled) {
+        GxRigid::coverage.grouped += total;
+        if (rigid) {
+            GxRigid::coverage.eligible += total;
+            if (this->m_curLighting->m_lightCount) {
+                GxRigid::coverage.litGrouped += total;
+                ++GxRigid::coverage.litGroups;
+            }
+        }
+    }
+    uint32_t instances = rigid ? GxRigid::Capacity
+                               : this->m_curShared->AllocInstances(total);
 
     if (instances > total) {
         instances = total;
     }
 
-    this->m_curShared->SetIndices();
+    if (!instances || !this->m_curShared->SetIndices()) return;
 
     CGxBatch batch;
     batch.m_primType = GxPrim_Triangles;
@@ -699,9 +742,9 @@ void CM2SceneRender::DrawBatchDoodad(M2Element* elements, uint32_t* indices) {
     batch.m_maxIndex = 0;
 
     if (CShaderEffect::s_enableShaders) {
-        this->m_curShared->SetVertices(0);
+        if (!this->m_curShared->SetVertices(0)) return;
 
-        for (uint32_t done = 0; done < total; done += instances) {
+        for (uint32_t done = 0; done < total; ) {
             if (done + instances > total) {
                 instances = total - done;
             }
@@ -734,6 +777,36 @@ void CM2SceneRender::DrawBatchDoodad(M2Element* elements, uint32_t* indices) {
             g_theGxDevicePtr->ShaderConstantsUnlock(GxSh_Vertex, 31, 3 * registers);
             CShaderEffect::SetShaders(this->m_curElement->m_vertexPermute, this->m_curElement->m_pixelPermute);
 
+            if (rigid && instances > 1) {
+                batch.m_count = this->m_curSkinSection->m_indexCount;
+                batch.m_maxIndex = static_cast<uint16_t>(this->m_curShared->m_skinData->m_vertices.m_count - 1);
+                auto* shared = this->m_curShared;
+                auto* skin = shared->m_skinData;
+                const uint32_t index = this->m_curBatch->m_skinSectionIndex;
+                if (RigidDepth::Active() && this->m_pass == M2PASS_0 && !(element->m_flags & 5) &&
+                    this->m_curMaterial->m_blendMode <= 1 && index < skin->m_skinSections.m_count &&
+                    this->m_curSkinSection == &shared->m_skinSections[index]) {
+                    auto& box = shared->m_rigidBounds[index];
+                    const auto& original = skin->m_skinSections[index];
+                    if (!box.checked)
+                        box.Measure(*skin, *shared->m_data, original, M2WideIndexStart(&original, skin->m_indices.m_count));
+                    if (box.valid) RigidDepth::current = &box;
+                }
+                const bool drawn = GxRigid::TryDraw(batch, instances);
+                RigidDepth::current = nullptr;
+                if (drawn) {
+                    done += instances;
+                    continue;
+                }
+                // The ordinary pipeline may already be resident while its
+                // instanced variant compiles. Reuse the original mesh and
+                // rewrite one matrix at a time without reallocating buffers.
+                GxRigid::coverage.fallback += total - done;
+                rigid = false;
+                instances = 1;
+                continue;
+            }
+            done += instances;
             batch.m_count = instances * this->m_curSkinSection->m_indexCount;
             batch.m_maxIndex = static_cast<uint16_t>(instances * this->m_curShared->m_skinData->m_vertices.m_count - 1);
             CUnitOutline::StampBatch(batch, this->m_curModel);

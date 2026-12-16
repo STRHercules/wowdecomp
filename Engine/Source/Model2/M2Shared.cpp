@@ -1,4 +1,6 @@
+#include "Engine/Source/Gx/RigidDepth.h"
 #include <cstdint>
+#include "Engine/Source/Base/TurnCosts.h"
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -391,8 +393,9 @@ void CM2Shared::WideBatch(const M2SkinSection* section, CGxBatch& batch) const {
 
 // VERIFY: 59c9e83f manual
 // OFFSET: 0x008360A0
-int32_t CM2Shared::SetIndices() {
+int32_t CM2Shared::SetIndices(bool bind) {
     if (!this->m_indexPool) {
+        TurnCosts::Scope timer(TurnCosts::Mesh);
         uint64_t indexCount = 0;
         for (uint32_t i = 0; i < this->m_skinData->m_skinSections.m_count; ++i) {
             const M2SkinSection& section = this->m_skinData->m_skinSections[i];
@@ -418,6 +421,7 @@ int32_t CM2Shared::SetIndices() {
     }
 
     if (!this->m_indexBuf->m_hasData || !this->m_indexBuf->m_valid) {
+        TurnCosts::Scope fill(TurnCosts::MeshFill);
         uint16_t* indices = reinterpret_cast<uint16_t*>(g_theGxDevicePtr->BufLock(this->m_indexBuf));
 
         if (!indices) {
@@ -452,15 +456,16 @@ section->m_skinSectionId = (section->m_skinSectionId & 0xFFFF) | (indexStart >> 
         buf->m_hasData = 1;
     }
 
-    g_theGxDevicePtr->PrimIndexPtr(this->m_indexBuf);
+    if (bind) g_theGxDevicePtr->PrimIndexPtr(this->m_indexBuf);
 
     return 1;
 }
 
 // VERIFY: fe5131e0 manual
 // OFFSET: 0x008362B0
-int32_t CM2Shared::SetVertices(uint32_t texCoordIndex) {
+int32_t CM2Shared::SetVertices(uint32_t texCoordIndex, bool bind) {
     if (!this->m_vertexPool) {
+        TurnCosts::Scope timer(TurnCosts::Mesh);
         this->m_vertexPool = g_theGxDevicePtr->PoolCreate(GxPoolTarget_Vertex, GxPoolUsage_Static, sizeof(M2Vertex) * this->m_instances * this->m_skinData->m_vertices.m_count, GxPoolHintBit_Unk1, this->m_fileNameWithoutPath);
         this->m_vertexBuf = g_theGxDevicePtr->BufCreate(this->m_vertexPool, sizeof(M2Vertex), this->m_instances * this->m_skinData->m_vertices.m_count, 0);
 
@@ -497,12 +502,13 @@ int32_t CM2Shared::SetVertices(uint32_t texCoordIndex) {
             buf->m_hasData = 1;
         }
 
-        GxPrimVertexPtr(this->m_vertexBuf, GxVBF_PNT2);
+        if (bind) GxPrimVertexPtr(this->m_vertexBuf, GxVBF_PNT2);
 
         return 1;
     }
 
     if (!this->m_vertexBuf->m_hasData || !this->m_vertexBuf->m_valid) {
+        TurnCosts::Scope fill(TurnCosts::MeshFill);
         M2Vertex* vertices = reinterpret_cast<M2Vertex*>(g_theGxDevicePtr->BufLock(this->m_vertexBuf));
 
         if (!vertices) {
@@ -530,7 +536,7 @@ int32_t CM2Shared::SetVertices(uint32_t texCoordIndex) {
         buf->m_hasData = 1;
     }
 
-    GxPrimVertexPtr(this->m_vertexBuf, GxVBF_PBNT2);
+    if (bind) GxPrimVertexPtr(this->m_vertexBuf, GxVBF_PBNT2);
 
     return 1;
 }
@@ -1299,6 +1305,8 @@ int32_t CM2Shared::InitializeSkinProfile() {
 
     // Esteria: a wide skin (M2Data.h M2SkinIsWide) needs the shader path's one shared vertex buffer, sections laid
     // back to back (the low 16 bits of each start must agree), and no instancing (one copy is already huge).
+    delete[] this->m_rigidBounds;
+    this->m_rigidBounds = nullptr;
     delete[] this->m_wideVertexStarts;
     this->m_wideVertexStarts = nullptr;
 
@@ -2129,6 +2137,8 @@ CM2Shared::~CM2Shared() {
 
     this->DestroyBuffers();
 
+    delete[] this->m_rigidBounds;
+    this->m_rigidBounds = nullptr;
     delete[] this->m_wideVertexStarts;
     this->m_wideVertexStarts = nullptr;
 

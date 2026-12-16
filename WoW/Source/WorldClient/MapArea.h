@@ -73,6 +73,7 @@ class CMapArea : public CMapBaseObj {
     CMapArea();
     ~CMapArea() override;
     void Load(const char* fileName);
+    void LoadOpened(SFileImpl* file);
     void LoadTextures(char* fileNames, uint32_t fileNamesSize);
     void LoadTerrainTexture(CMapAreaTexture* areaTexture, int32_t textureId);
     void ProcessIffChunks();
