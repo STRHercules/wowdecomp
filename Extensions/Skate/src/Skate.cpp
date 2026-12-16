@@ -965,9 +965,10 @@ class SkateClient final : public ClientScript {
 public:
     SkateClient() : ClientScript("SkateClient") {}
     void OnClientInitialized() override {
-        CVar::Register("skateAssetPath","User-owned converted Skate assets directory (rig.json)",0,"",nullptr,0,false,nullptr,false);
-        CVar::Register("skateHelperPath","User-supplied x64 wrath-skate-bridge.exe",0,"",nullptr,0,false,nullptr,false);
-        CVar::Register("skateAudioPath","User-owned exported Skate WAV bank; empty disables Skate audio",0,"",nullptr,0,false,nullptr,false);
+        // Defaults are where the Esteria launcher installs the Skate files, relative to the client folder.
+        CVar::Register("skateAssetPath","Converted Skate assets directory (rig.json)",0,"Skate/assets",nullptr,0,false,nullptr,false);
+        CVar::Register("skateHelperPath","x64 wrath-skate-bridge.exe",0,"Skate/wrath-skate-bridge.exe",nullptr,0,false,nullptr,false);
+        CVar::Register("skateAudioPath","Exported Skate WAV bank; empty disables Skate audio",0,"Skate/audio",nullptr,0,false,nullptr,false);
         CVar::Register("skatePeerTrace","Opt-in 60-second per-process movement/peer diagnostic CSV",0,"0",nullptr,0,false,nullptr,false);
         ConsoleCommandRegister("skateBail",ConsoleSkateBail,CATEGORY_GAME,"[seconds, default 3] draw the Skate bail (ragdoll) pose while skating");
         CVar::Register("skateBoardDump","Folder to write the generated Skate board M2, skin and BLPs into (debug)",0,"",nullptr,0,false,nullptr,false);

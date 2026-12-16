@@ -1,0 +1,4 @@
+## Interface: 30300
+## Title: Esteria Skate
+## Notes: Points the client's Skate extension at the Skate files the launcher installs in the Skate folder.
+EsteriaSkate.lua

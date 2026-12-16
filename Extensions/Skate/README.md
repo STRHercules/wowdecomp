@@ -4,8 +4,9 @@ Normal auto-discovered extension; disable with `WOWDECOMP_EXTENSION_SKATE=OFF`.
 The isolated helper supplies physics and poses. Client collision, movement,
 rig, board, camera, group peers and optional audio adapters are integrated; server authority and a nearby non-group relay remain separate.
 
-Set `skateHelperPath` to the user-supplied x64 `wrath-skate-bridge.exe` and
-`skateAssetPath` to the user's converted asset directory containing `rig.json`.
+`skateHelperPath`, `skateAssetPath` and `skateAudioPath` default to `Skate/wrath-skate-bridge.exe`,
+`Skate/assets` (the converted asset directory containing `rig.json`) and `Skate/audio`, where the Esteria
+launcher installs them; the `EsteriaSkate` addon fills the same values in for clients built before these defaults.
 Set these CVars before entering the world; re-enter after changing them. Relative
 paths resolve from the client working directory. Nothing is downloaded or shipped.
 The helper runs in its executable directory; stderr goes to `Logs/SkateHelper-<PID>-<instance>.log` (the filename is logged on world entry).
