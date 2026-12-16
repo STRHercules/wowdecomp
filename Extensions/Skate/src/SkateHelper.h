@@ -15,7 +15,7 @@ struct CollisionSnapshot {
 };
 // The installed client-owned session as the worker last saw it.
 struct CollisionState {
-    bool session = false, pending = false, retry = false;
+    bool session = false, pending = false, retry = false, awaiting = false; // awaiting: a refresh is not installed yet
     std::string error;
     uint32_t map = 0, installed = 0;
     float origin[3]{};
@@ -47,6 +47,10 @@ public:
     void Submit(CollisionSnapshot snapshot);
     // Main thread: retry is reported once after a rejected/failed init or refresh.
     CollisionState Collision();
+    // Main thread: moves the board by `yards` in the world without a re-init (op 48 reloads the skater, ~9 s).
+    // The client's origin gains the shift; refresh snapshots are sent shifted back into the session's frame, so the
+    // collision around the new spot lands around the board. Drops a queued refresh gathered before the shift.
+    void Rebase(const float yards[3]);
 private:
     void Run(std::wstring binary, std::wstring assets, std::wstring log, LONG epoch);
     std::wstring logPath_;
@@ -63,5 +67,6 @@ private:
     bool queued_ = false;
     CollisionSnapshot next_;
     CollisionState collision_;
+    float shift_[3]{}; // client origin = session (wire) origin + shift_; cleared when an init installs
 };
 }

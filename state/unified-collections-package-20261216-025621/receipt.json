@@ -1,0 +1,60 @@
+{
+  "archive": "R:\\Users\\Zach\\Documents\\GitHub\\wowdecomp\\state\\unified-collections-package-20261216-025621\\Patch-ZzzzzzzzzzzzzUnifiedCollections.MPQ",
+  "archive_sha256": "2c4a897ef3a38b43ce83636edde1020150da627c654b21e064001f56460125da",
+  "before": {
+    "Interface\\AddOns\\EsteriaCosmetics\\EsteriaCosmetics.lua": {
+      "archive": "G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzUnifiedCollections.MPQ",
+      "sha256": "0b9f7a620b95f7230836c2592e1e16d3870fdc5ec8047570e0d711636ffaf67b"
+    },
+    "Interface\\AddOns\\EsteriaCosmetics\\EsteriaCosmetics.toc": {
+      "archive": "G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzUnifiedCollections.MPQ",
+      "sha256": "7c8b5e5b33fdf3db351f48d5c6d791c99945643f835c604083d45d3399cea505"
+    },
+    "Interface\\AddOns\\EsteriaCosmetics\\Companions.lua": {
+      "archive": "G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzUnifiedCollections.MPQ",
+      "sha256": "ab81b47f6ff4260db184b58f907eb463a78b4a28cdc9e1a1bdf7efabe03ae804"
+    },
+    "Interface\\AddOns\\EsteriaCosmetics\\EsteriaPetsData.lua": {
+      "archive": "G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzUnifiedCollections.MPQ",
+      "sha256": "2982c92f6e8f3a0bede599b72c36773c4a4922b91fa8fa4cc66c943129f2ae94"
+    },
+    "Interface\\AddOns\\EsteriaIncarnations\\EsteriaIncarnations.lua": {
+      "loose": "G:\\3.3.5a - Dev\\Interface\\AddOns\\EsteriaIncarnations\\EsteriaIncarnations.lua",
+      "sha256": "9a04ef73f149e2f1ac3d250fbc17de3e54db24904ef7e41700710c839ec6fed1"
+    },
+    "Interface\\AddOns\\Manastorm_Transmog\\Manastorm_Transmog.lua": {
+      "archive": "G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzUnifiedCollections.MPQ",
+      "sha256": "51487bb6579460ca87805b37f0e22de8d6673783238a57d65ed35821dbf03297"
+    },
+    "Interface\\AddOns\\DragonUI\\modules\\esteria_microbuttons.lua": {
+      "archive": "G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzzzLegacy.MPQ",
+      "sha256": "91872c391b28814f6e44575e46cabd228c692bf77cece8def669ee6b54517e8c"
+    },
+    "Interface\\AddOns\\DragonUI\\modules\\micromenu.lua": {
+      "archive": "G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzzzLegacy.MPQ",
+      "sha256": "f1c75bfa2809f40f92e028583c974ea0b7845a2115f2ec2fad88e20b878af1d6"
+    }
+  },
+  "entries": {
+    "Interface\\AddOns\\EsteriaCosmetics\\EsteriaCosmetics.lua": "7d71ee7dd919e565c455897c7cd165b2fbdbf9acfb2f930281cdf9567b08d6eb",
+    "Interface\\AddOns\\EsteriaCosmetics\\EsteriaCosmetics.toc": "7c8b5e5b33fdf3db351f48d5c6d791c99945643f835c604083d45d3399cea505",
+    "Interface\\AddOns\\EsteriaCosmetics\\Companions.lua": "ab81b47f6ff4260db184b58f907eb463a78b4a28cdc9e1a1bdf7efabe03ae804",
+    "Interface\\AddOns\\EsteriaCosmetics\\EsteriaPetsData.lua": "2982c92f6e8f3a0bede599b72c36773c4a4922b91fa8fa4cc66c943129f2ae94",
+    "Interface\\AddOns\\EsteriaIncarnations\\EsteriaIncarnations.lua": "9a04ef73f149e2f1ac3d250fbc17de3e54db24904ef7e41700710c839ec6fed1",
+    "Interface\\AddOns\\Manastorm_Transmog\\Manastorm_Transmog.lua": "51487bb6579460ca87805b37f0e22de8d6673783238a57d65ed35821dbf03297",
+    "Interface\\AddOns\\DragonUI\\modules\\esteria_microbuttons.lua": "91872c391b28814f6e44575e46cabd228c692bf77cece8def669ee6b54517e8c",
+    "Interface\\AddOns\\DragonUI\\modules\\micromenu.lua": "f1c75bfa2809f40f92e028583c974ea0b7845a2115f2ec2fad88e20b878af1d6"
+  },
+  "scope": "Collections tabs, companion catalog/services, embedded Incarnations/transmog and retired DragonUI journal/buttons",
+  "validation": [
+    "Lua 5.1 compilation of all packaged Lua files",
+    "MPQ entry readback"
+  ],
+  "live_acceptance": false,
+  "previous_overlay": "R:\\Users\\Zach\\Documents\\GitHub\\wowdecomp\\state\\unified-collections-package-20261216-025621\\previous-overlay.MPQ",
+  "installed_archive": "G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzUnifiedCollections.MPQ",
+  "rollback_files": {
+    "G:\\3.3.5a - Dev\\Interface\\AddOns\\EsteriaIncarnations\\EsteriaIncarnations.lua": "R:\\Users\\Zach\\Documents\\GitHub\\wowdecomp\\state\\unified-collections-package-20261115-041006\\before\\Interface\\AddOns\\EsteriaIncarnations\\EsteriaIncarnations.lua"
+  },
+  "rollback": "After exiting the client, remove G:\\3.3.5a - Dev\\Data\\Patch-ZzzzzzzzzzzzzUnifiedCollections.MPQ and restore the loose files listed in rollback_files."
+}

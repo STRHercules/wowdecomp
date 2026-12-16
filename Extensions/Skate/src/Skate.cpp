@@ -21,6 +21,7 @@
 #include "Engine/Source/Model2/M2Shared.h"
 #include "Engine/Source/ConsoleBase/ConsoleCommand.h"
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
+#include "Engine/Source/Frame/CSimpleEditBox.h"
 #include "Engine/Source/FrameScript/FrameScript.h"
 #include "Engine/Source/Os/TimeManager.h"
 #include "WoW/Source/Extension/ExtensionMgr.h"
@@ -52,6 +53,13 @@ uint32_t gatherStatus = 0, gatherCount = 0, collisionGeneration = 0;
 // Phase 3: the collision state UpdateCollision last saw, and a requested re-init at the player.
 skate::CollisionState collision;
 bool resync = false;
+// Getting on: the board stays where the last ride ended, so it is shifted under the player (Helper::Rebase) and
+// the driver waits until the collision around the player is installed in its frame (otherwise it steers the
+// player back to the old spot). placeRefresh: the shifted refresh was submitted. PlacingMs bounds the wait.
+bool placing = false, placeRefresh = false;
+uint32_t placingAt = 0;
+constexpr uint32_t PlacingMs = 20000;
+constexpr float PlacedXY = 2.f, PlacedZ = 4.f;
 void InitializeDebugOverlay();
 skateaudio::Service audio;
 skateaudio::Status audioStatus=skateaudio::Status::Disabled;
@@ -152,6 +160,7 @@ void UpdateCollision(float elapsed) {
     if (init) sExtensionMgr->Log("Skate: collision init map %u, %u of %u triangles at (%.1f %.1f %.1f)",
         map,static_cast<uint32_t>(snapshot.tris.size()/9),gatherCount,centre[0],centre[1],centre[2]);
     resync = false;
+    if (placing) placeRefresh = true; // the gather around the player (or the first init) is on its way
     helper.Submit(std::move(snapshot));
 }
 // Phase 3: drive the local player from the board, through the stock movement calls the DLL used
@@ -176,17 +185,9 @@ skatecamera::Follow cameraFollow;
 float cameraTarget = 0, cameraSpeed = 0;
 uint32_t cameraAt = 0;
 constexpr uint32_t Unsafe = 0x100 /* walk mode */ | MOVEMENTFLAG_ONTRANSPORT | MOVEMENTFLAG_ROOT | MOVEMENTFLAG_SWIMMING | MOVEMENTFLAG_FLYING;
-// The run speed allowance, isolated for Phase 6 (server opcode). Phase 3 uses the GM command the DLL
-// used: on AzerothCore `.modify speed walk N` sets the run rate (2 = 14 yd/s). It acts on a selected
-// player, so it is skipped with another player targeted.
-void SpeedAllowance(bool on) {
-    FrameScript_Execute(on
-        ? "if not (UnitIsPlayer('target') and not UnitIsUnit('target','player')) then SendChatMessage('.modify speed walk 2','SAY') end"
-        : "if not (UnitIsPlayer('target') and not UnitIsUnit('target','player')) then SendChatMessage('.modify speed walk 1','SAY') "
-          "else DEFAULT_CHAT_FRAME:AddMessage('Skate: clear your target and type .modify speed walk 1') end",
-        "SkateSpeed",nullptr);
-    sExtensionMgr->Log("Skate: sent .modify speed walk %d (an ack shows as lease=14.00 in the drive line)",on?2:1);
-}
+// Skate runs while the player has the Skateboard aura (the item's spell, mod-esteria-skate). The aura is also the
+// run speed allowance: +100% run speed, 14 yd/s, which the lease reads back from the server.
+constexpr int32_t SkateboardAura = 914800;
 // The keyboard fallback reads W/S/A/D/arrows/Space itself; their stock bindings would also move/turn/jump.
 void KeyOverrides(bool on) {
     FrameScript_Execute(on
@@ -203,27 +204,53 @@ void StopKeys(uint32_t now) {
 void Release(const char* reason) {
     StopArc();
     if (!driving) return;
-    driving = false; driver.Clear(); cameraFollow.Clear(); cameraAt = 0;
+    driving = false; placing = false; driver.Clear(); cameraFollow.Clear(); cameraAt = 0;
     StopKeys(OsGetAsyncTimeMs());
-    const float restore = lease.Release();
+    const float applied = lease.applied;
+    float restore = lease.Release();
     auto* player = ClntObjMgrGetActivePlayerObj();
-    if (player && ClntObjMgrGetActivePlayer().m_guid == driveGuid) player->m_movementData.ChangeRunSpeed(restore);
-    if (inWorld) { SpeedAllowance(false); KeyOverrides(false); }
+    if (player && ClntObjMgrGetActivePlayer().m_guid == driveGuid) {
+        // A newer server value (the Skateboard aura's removal drops the run speed back) stands; only our own write
+        // is undone.
+        const float current = player->m_movementData.m_runSpeed;
+        if (fabsf(current - applied) < 1e-4f) player->m_movementData.ChangeRunSpeed(restore);
+        else restore = current;
+    }
+    if (inWorld) KeyOverrides(false);
     sExtensionMgr->Log("Skate: drive off (%s), run speed restored to %.2f",reason,restore);
 }
 void Drive(const skate::Controls& controls) {
     auto* player = ClntObjMgrGetActivePlayerObj();
     const uint64_t guid = ClntObjMgrGetActivePlayer().m_guid;
     if (!controls.active || !player || CGUnit_C::s_activeMover.m_guid != guid) {
-        Release(controls.active ? "not controlling the player" : "J released or focus lost"); return;
+        Release(controls.active ? "not controlling the player" : "Skateboard aura gone or focus lost"); return;
     }
     CMovement_C& movement = player->m_movementData;
     if ((movement.m_flags & Unsafe) || movement.IsOnSpline()) { Release("walk mode, swimming, flying, rooted, transport or spline"); return; }
     const uint32_t now = OsGetAsyncTimeMs();
     if (!driving) {
         driving = true; driveGuid = guid; driver.Clear(); lease = {};
-        StopKeys(now); SpeedAllowance(true); KeyOverrides(true);
+        StopKeys(now); KeyOverrides(true);
         sExtensionMgr->Log("Skate: drive on, run speed %.2f",movement.m_runSpeed);
+        placing = true; placingAt = now; placeRefresh = false;
+        // Shift the board under the player unless it already sits there; re-init only without a session.
+        skatetransport::Pose start; bool startFailed; float origin[3];
+        float board[3];
+        const C3Vector at = player->GetPosition();
+        const bool known = helper.Snapshot(start,startFailed,origin) && !startFailed && collision.session
+            && collision.map == ClntObjMgrGetMapID();
+        if (known) skatedrive::World(origin,start.position,board);
+        if (!known) {
+            resync = true; lastResync = now;
+            sExtensionMgr->Log("Skate: no board session yet, initializing it at the player");
+        }
+        else if (!(hypotf(board[0]-at.x,board[1]-at.y) < PlacedXY) || !(fabsf(board[2]-at.z) < PlacedZ)) {
+            const float shift[3]{at.x-board[0],at.y-board[1],at.z-board[2]};
+            helper.Rebase(shift);
+            haveCentre = false; gatherCooldown = 0; // gather around the player now
+            sExtensionMgr->Log("Skate: board shifted %.1f %.1f %.1f yd to the player",shift[0],shift[1],shift[2]);
+        }
+        else placeRefresh = true;
     }
     skatetransport::Pose pose; bool failed;
     skatedrive::Frame frame;
@@ -232,6 +259,17 @@ void Drive(const skate::Controls& controls) {
     for (int i = 0; i < 3; ++i) { frame.position[i] = pose.position[i]; frame.velocity[i] = pose.velocity[i]; }
     const C3Vector p = player->GetPosition();
     const float actual[3]{p.x,p.y,p.z};
+    if (placing) {
+        float board[3];
+        skatedrive::World(frame.origin,frame.position,board);
+        const bool under = frame.valid && !resync && placeRefresh && !collision.pending && !collision.awaiting
+            && hypotf(board[0]-actual[0],board[1]-actual[1]) < PlacedXY && fabsf(board[2]-actual[2]) < PlacedZ;
+        if (under || now - placingAt > PlacingMs) {
+            placing = false; driver.Clear();
+            sExtensionMgr->Log("Skate: board %s after %u ms",under ? "placed under the player" : "not placed in time",now - placingAt);
+        }
+        else return;
+    }
     const float allowance = (std::min)(lease.Observe(movement.m_runSpeed),groundtuning::MaxYards);
     // The board may not outrun the character (the donor's op 11 cap): a board 20 yd ahead forces a re-init.
     helper.Cap(allowance * skatedrive::Yards);
@@ -971,6 +1009,7 @@ public:
         CVar::Register("skateAudioPath","Exported Skate WAV bank; empty disables Skate audio",0,"Skate/audio",nullptr,0,false,nullptr,false);
         CVar::Register("skatePeerTrace","Opt-in 60-second per-process movement/peer diagnostic CSV",0,"0",nullptr,0,false,nullptr,false);
         ConsoleCommandRegister("skateBail",ConsoleSkateBail,CATEGORY_GAME,"[seconds, default 3] draw the Skate bail (ragdoll) pose while skating");
+        CVar::Register("skateDebug","1 shows the Skate state line at the top of the screen",0,"0",nullptr,0,false,nullptr,false);
         CVar::Register("skateBoardDump","Folder to write the generated Skate board M2, skin and BLPs into (debug)",0,"",nullptr,0,false,nullptr,false);
         InstallAssetReader();
     }
@@ -982,7 +1021,7 @@ public:
         std::string path;
         for(wchar_t ch:log) path+=static_cast<char>(ch); // Generated log filenames contain ASCII only.
         sExtensionMgr->Log("Skate: pid %u helper stderr %s",GetCurrentProcessId(),path.c_str());
-        sExtensionMgr->Log("Skate Phase 3: hold J, neutral controls to arm; A/W push, B/S brake, arrows/A/D steer; Y toggles mode");
+        sExtensionMgr->Log("Skate: use the Skateboard item to ride; neutral controls to arm; A/W push, B/S brake, arrows/A/D steer");
     }
     // The player and its movement are gone here; logout resets the server speed rate and the UI bindings.
     void OnLeaveWorld() override { peerTrace.Stop(); PeerClear(); audio.Stop(); StopArc(); RigRelease(); inWorld = false; driving = false; cameraFollow.Clear(); cameraAt = 0; BoardDestroy(); helper.Stop(); }
@@ -1004,10 +1043,10 @@ public:
             auto event = sExtensionMgr->GetFrameScriptEventIndex("WRATH_SKATE_PAD_CHANGED");
             if (event != UINT32_MAX) FrameScript_SignalEvent(event,"%d",connected);
         }
-        if (!connected && focused) {
+        // Typing in an edit box (chat) must not steer the board.
+        if (!connected && focused && !CSimpleEditBox::s_currentFocus) {
             if (Down('W') || Down(VK_UP)) state.pad.buttons |= 0x1000;
             if (Down('S') || Down(VK_DOWN)) state.pad.buttons |= 0x2000;
-            if (Down('Y')) state.pad.buttons |= 0x8000;
             const bool left = Down('A') || Down(VK_LEFT), right = Down('D') || Down(VK_RIGHT);
             state.pad.lx = left == right ? 0 : left ? -32767 : 32767;
             // Space: hold to crouch (stick down), release to pop (stick flicked up for 120 ms), like the donor's ollie key.
@@ -1018,18 +1057,19 @@ public:
             // Q/E held through the pop: flip left/right (the pad's right stick X).
             if (state.pad.ry) state.pad.rx = Down('Q') == Down('E') ? 0 : Down('Q') ? -32767 : 32767;
         }
-        const bool held = Down('J');
+        auto* self = ClntObjMgrGetActivePlayerObj();
+        const bool held = self && self->HasAuraBySpellId(SkateboardAura);
         const auto controls = input.Step(focused,held,true,state.pad);
         helper.Input(controls.active,controls.push,controls.brake,controls.steer,controls.pop,controls.flip);
         Drive(controls);
         UpdateTrace();
         UpdateAudio(controls.active);
         statusTime_ += elapsed;
-        if (held != previousHeld_ || (held && statusTime_ >= 1.f)) {
+        if (held != previousHeld_ || (held && statusTime_ >= 10.f)) {
             statusTime_ = 0;
             skatetransport::Pose pose; bool failed;
             const bool ready = helper.Snapshot(pose,failed);
-            sExtensionMgr->Log("Skate: J=%d focus=%d pad=%d buttons=%04x ry=%d active=%d push=%d brake=%d steer=%d pop=%d ready=%d failed=%d ground=%u air=%u gen=%u gather=%u/%u tick=%llu pos=(%.2f %.2f %.2f) vel=(%.2f %.2f %.2f)",
+            sExtensionMgr->Log("Skate: board=%d focus=%d pad=%d buttons=%04x ry=%d active=%d push=%d brake=%d steer=%d pop=%d ready=%d failed=%d ground=%u air=%u gen=%u gather=%u/%u tick=%llu pos=(%.2f %.2f %.2f) vel=(%.2f %.2f %.2f)",
                 held,focused,connected,state.pad.buttons,state.pad.ry,controls.active,controls.push,controls.brake,controls.steer,controls.pop,ready,failed,
                 pose.ground,pose.airborne,collisionGeneration,gatherCount,gatherStatus,
                 static_cast<unsigned long long>(pose.tick),pose.position[0],pose.position[1],pose.position[2],
@@ -1046,7 +1086,9 @@ public:
         if (eventTime_ >= .1f) {
             eventTime_ = 0;
             auto event = sExtensionMgr->GetFrameScriptEventIndex("WRATH_SKATE_DEBUG");
-            if (event != UINT32_MAX) FrameScript_SignalEvent(event,"%d",focused && held);
+            static CVar* debug = CVar::Lookup("skateDebug");
+            const bool show = debug && debug->m_intValue != 0;
+            if (event != UINT32_MAX) FrameScript_SignalEvent(event,"%d",focused && held && show);
         }
     }
 };

@@ -28,7 +28,7 @@ void Helper::Stop() {
     // Epoch cancellation makes the transport watchdog kill a blocked child before joining.
     if (worker_.joinable()) worker_.join();
     std::lock_guard<std::mutex> lock(mutex_);
-    queued_ = false; next_ = {}; collision_ = {};
+    queued_ = false; next_ = {}; collision_ = {}; for (float& v : shift_) v = 0;
 }
 void Helper::Input(bool active, bool push, bool brake, int16_t steer, int16_t pop, int16_t flip) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -46,16 +46,31 @@ bool Helper::Visual(VisualSnapshot& out) {
 }
 bool Helper::Snapshot(skatetransport::Pose& pose, bool& failed, float* origin) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (origin) memcpy(origin, collision_.origin, sizeof(collision_.origin));
+    if (origin) for (int i = 0; i < 3; ++i) origin[i] = collision_.origin[i] + shift_[i];
     pose = pose_; failed = failed_; return valid_;
 }
 void Helper::Submit(CollisionSnapshot snapshot) {
-    { std::lock_guard<std::mutex> lock(mutex_); if (stop_) return; next_ = std::move(snapshot); queued_ = collision_.pending = true; }
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (stop_) return;
+        if (!snapshot.init) { // gathered in client coordinates: back into the session's frame
+            for (size_t i = 0; i < snapshot.tris.size(); ++i) snapshot.tris[i] -= shift_[i % 3];
+            for (int i = 0; i < 3; ++i) { snapshot.centre[i] -= shift_[i]; snapshot.origin[i] = collision_.origin[i]; }
+        }
+        next_ = std::move(snapshot); queued_ = collision_.pending = true;
+    }
     wake_.notify_all();
 }
 CollisionState Helper::Collision() {
     std::lock_guard<std::mutex> lock(mutex_);
-    CollisionState state = collision_; collision_.retry = false; collision_.error.clear(); return state;
+    CollisionState state = collision_; collision_.retry = false; collision_.error.clear();
+    for (int i = 0; i < 3; ++i) state.origin[i] += shift_[i];
+    return state;
+}
+void Helper::Rebase(const float yards[3]) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (int i = 0; i < 3; ++i) shift_[i] += yards[i];
+    if (queued_ && !next_.init) { queued_ = false; next_ = {}; collision_.pending = false; }
 }
 void Helper::Run(std::wstring binary, std::wstring assets, std::wstring log, LONG epoch) {
     skatetransport::Pipe pipe;
@@ -80,7 +95,7 @@ void Helper::Run(std::wstring binary, std::wstring assets, std::wstring log, LON
             std::unique_lock<std::mutex> lock(mutex_);
             if (stop_ || InterlockedCompareExchange(&epoch_,0,0) != epoch) break;
             if (wire) { pose_ = pose; valid_ = true; visual_ = visual; }
-            collision_.installed = generations.installed;
+            collision_.installed = generations.installed; collision_.awaiting = generations.awaiting != 0;
             const auto deadline=wire && active_ ? nextStep : Clock::now()+std::chrono::milliseconds(16);
             wake_.wait_until(lock,deadline,[this] { return stop_ || queued_; });
             if (stop_) break;
@@ -117,11 +132,12 @@ void Helper::Run(std::wstring binary, std::wstring assets, std::wstring log, LON
             } else if (accepted && (accepted = pipe.Request(49, wire, request, reply))) generations.Queued(generation);
             if (!accepted && !pipe.Running()) break;
             std::lock_guard<std::mutex> lock(mutex_);
-            collision_.pending = queued_;
+            collision_.pending = queued_; collision_.awaiting = generations.awaiting != 0;
             if (!accepted) { collision_.retry = true; collision_.error = request.empty() ? "invalid snapshot" : pipe.Rejection(); }
             else if (world.init) {
                 collision_.session = true; collision_.map = world.map;
                 memcpy(collision_.origin, world.origin, sizeof(world.origin));
+                for (float& v : shift_) v = 0;
                 pose_ = pose; valid_ = true; visual_ = visual; // preview/frame belongs to this new session, never its predecessor
             }
         }

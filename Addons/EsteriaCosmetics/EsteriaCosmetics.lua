@@ -9,6 +9,9 @@ local known, selected, syncing, db = {}, 0, nil, nil
 local filtered = {}
 local weaponKnown,mountKnown,hearthItems,weaponSelected={},{},{},{}
 local refresh, selectTab
+local SKATE_ROWS = { { kind = "skate", name = "Skateboard", spell = 914800, item = 914800, icon = "Interface\\Icons\\Esteria_Skateboard" } }
+local skate = { owned = false, price = 0, yards = 0, seconds = 0 }
+local function skateSend(body) SendAddonMessage("ESK8", body, "WHISPER", UnitName("player")) end
 local mountType, typeButton, randomButton, customize = "All types"
 local filters = {{"all", "All appearances"}, {"known", "Collected"}, {"favorites", "Favorites"}, {"locked", "Not collected"}}
 
@@ -20,6 +23,7 @@ local function list()
     if tab=="Mounts" then return EsteriaCollectionsMounts or {} end
     if tab=="Pets" then return EsteriaCollections_Pets() end
     if tab=="Hearthstones" then return EsteriaCollectionsHearths or {} end
+    if tab=="Skate" then return SKATE_ROWS end
     return EsteriaCosmeticsData or {}
 end
 local function kind(row) return row and (row.kind or (row.spell and "wing" or "backpack")) end
@@ -50,6 +54,7 @@ local function owned(row)
     if k=="mount" then return mountKnown[row.spell] or learnedSpells[row.spell] or EsteriaCollections_Companion(row)~=nil end
     if k=="pet" then return EsteriaCollections_Companion(row)~=nil end
     if k=="hearth" then return hearthItems[row.item]~=nil end
+    if k=="skate" then return skate.owned end
     return k=="wing" and learnedSpells[row.spell] or k=="backpack" and known[row.id]
 end
 local function wingActive(row)
@@ -192,9 +197,10 @@ local SUBTITLES = {
     Weapons = "Fortnite weapon appearances. Apply to a compatible equipped weapon; normal transmog costs apply.",
     Mounts = "The realm's mount collection, shared across your account. Select a collected mount to summon it.",
     Pets = "Collect companions, mark favorites and summon them here. Drag a pet onto your action bar.",
+    Skate = "Buy a Skateboard, then use it to ride. Cancel the buff or press Leave to step off.",
     Hearthstones = "Choose a hearthstone you carry to return home with its custom visual. Item cooldowns apply.",
 }
-local KINDS = { wing = "WINGS", backpack = "BACKPACK", weapon = "WEAPON", mount = "MOUNT", pet = "COMPANION", hearth = "HEARTHSTONE" }
+local KINDS = { wing = "WINGS", backpack = "BACKPACK", weapon = "WEAPON", mount = "MOUNT", pet = "COMPANION", hearth = "HEARTHSTONE", skate = "SKATEBOARD" }
 local railRows, typeRows, typeHead = {}, {}, nil
 
 -- A rail row in the Emotes style: label, count on the right, gold accent and wash when selected.
@@ -378,12 +384,17 @@ local function buildPane()
     local customizeLeave = customize:GetScript("OnLeave")
     customize:SetScript("OnLeave", function(self) customizeLeave(self); GameTooltip:Hide() end)
     apply:SetScript("PostClick", function()
+        if tab == "Skate" and focus and not owned(focus) and skate.price > 0 then
+            StaticPopup_Show("ESTERIA_SKATE_BUY", GetCoinTextureString(skate.price)); return
+        end
         if not focus or not owned(focus) or InCombatLockdown() then return end
         if tab == "Backpacks" then send("apply\t" .. focus.id)
         elseif tab == "Weapons" then SendAddonMessage("TMOGC", "A:" .. (focus.slot or 15) .. ":" .. focus.id, "WHISPER", UnitName("player"))
         elseif tab == "Hearthstones" then
             local item = hearthItems[focus.item]
             if item and item.digital and EsteriaInventory then EsteriaInventory:Request(9, item, nil, nil, nil, 0) end
+        elseif tab == "Skate" and skate.digital and EsteriaInventory then
+            EsteriaInventory:Request(9, { entry = skate.item, guid = skate.guid, digital = true }, nil, nil, nil, 0)
         end
     end)
     remove = button(info, 100, "Remove", true, false, 30); remove:SetPoint("RIGHT", apply, "LEFT", -8, 0)
@@ -406,7 +417,7 @@ end
 local function isActive(row)
     local k = kind(row)
     return owned(row) and (k == "wing" and wingActive(row) or k == "backpack" and selected == row.id
-        or k == "weapon" and weaponSelected[row.slot or 15] == row.id or (k == "mount" or k == "pet") and wingActive(row)) or false
+        or k == "weapon" and weaponSelected[row.slot or 15] == row.id or (k == "mount" or k == "pet" or k == "skate") and wingActive(row)) or false
 end
 
 local function detail(row)
@@ -480,7 +491,7 @@ refresh = function()
             shown(card.star, isFavorite(row))
             shown(card.badge, active or not has)
             if active then
-                card.badge.text:SetText((kind(row) == "mount" or kind(row) == "pet") and "SUMMONED" or "APPLIED")
+                card.badge.text:SetText(kind(row) == "skate" and "RIDING" or (kind(row) == "mount" or kind(row) == "pet") and "SUMMONED" or "APPLIED")
                 card.badge.bg:SetVertexColor(0.16, 0.32, 0.12); ES.Tint(card.badge.lines, ES.GOOD, 1)
                 card.badge.text:SetTextColor(0.85, 1, 0.8)
             else
@@ -507,9 +518,13 @@ refresh = function()
     stage.name:SetText(focus and focus.name or "Nothing here yet")
     local state = not focus and "" or not owned(focus) and "Not collected" or tab == "Wings" and wingActive(focus) and "Applied" or tab == "Backpacks" and selected == focus.id and "Applied to cloak" or tab == "Mounts" and wingActive(focus) and "Summoned" or tab == "Weapons" and weaponSelected[focus.slot or 15] == focus.id and "Applied" or "Collected"
     if focus and tab == "Pets" and wingActive(focus) then state = "Summoned" end
+    if focus and tab == "Skate" then
+        state = (wingActive(focus) and "Riding" or owned(focus) and "Collected" or "Not collected")
+            .. ("  \194\183  %s yards, %.1f hours skated"):format(BreakUpLargeNumbers and BreakUpLargeNumbers(skate.yards) or skate.yards, skate.seconds / 3600)
+    end
     if focus and tab == "Hearthstones" and GetBindLocation then state = state .. "  ·  " .. GetBindLocation() end
     stage.state:SetText(focus and owned(focus) and ("|cff8cd97f" .. state .. "|r") or state)
-    stage.note:SetText(focus and (focus.sourceName and ("Source: " .. focus.sourceName) or focus.item and not owned(focus) and ("Requires " .. focus.name)) or "")
+    stage.note:SetText(focus and tab == "Skate" and (owned(focus) and "Use it from your bags, an action bar or here." or skate.price > 0 and ("Price: " .. GetCoinTextureString(skate.price)) or "") or focus and (focus.sourceName and ("Source: " .. focus.sourceName) or focus.item and not owned(focus) and ("Requires " .. focus.name)) or "")
     favorite:Active(focus ~= nil); favorite.label:SetText(focus and isFavorite(focus) and "Unfavorite" or "Favorite")
     -- Customize: owned mounts the client's MountCustomize extension has options for; the stage wears the saved look.
     local entry = tab == "Mounts" and focus and EsteriaCollections_Companion(focus)
@@ -525,8 +540,8 @@ refresh = function()
     if not InCombatLockdown() then
         apply:SetAttribute("type",nil); remove:SetAttribute("type",nil)
         apply:SetAttribute("spell",nil);apply:SetAttribute("macrotext",nil);remove:SetAttribute("macrotext",nil)
-        apply.label:SetText((tab=="Mounts" or tab=="Pets") and "Summon" or tab=="Hearthstones" and "Use" or "Apply")
-        remove.label:SetText(tab=="Mounts" and "Dismount" or tab=="Pets" and "Dismiss" or "Remove")
+        apply.label:SetText((tab=="Mounts" or tab=="Pets") and "Summon" or tab=="Hearthstones" and "Use" or tab=="Skate" and (skate.owned and "Use" or "Buy") or "Apply")
+        remove.label:SetText(tab=="Mounts" and "Dismount" or tab=="Pets" and "Dismiss" or tab=="Skate" and "Leave" or "Remove")
         shown(remove,tab~="Hearthstones")
         if (tab=="Mounts" or tab=="Pets") and focus and owned(focus) then
             local entry=EsteriaCollections_Companion(focus)
@@ -540,6 +555,13 @@ refresh = function()
         elseif tab=="Hearthstones" and focus and owned(focus) and not hearthItems[focus.item].digital then
             apply:SetAttribute("type","macro");apply:SetAttribute("macrotext","/stopmacro [combat]\n/use item:"..focus.item)
         end
+        if tab=="Skate" and skate.owned and not skate.digital then
+            apply:SetAttribute("type","macro");apply:SetAttribute("macrotext","/stopmacro [combat]\n/use item:"..skate.item)
+        end
+        if tab=="Skate" then
+            local name=GetSpellInfo(914800)
+            if name then remove:SetAttribute("type","macro");remove:SetAttribute("macrotext","/cancelaura "..name) end
+        end
         if tab=="Mounts" then remove:SetAttribute("type","macro");remove:SetAttribute("macrotext","/stopmacro [combat]\n/dismount") end
         if tab=="Pets" then remove:SetAttribute("type","macro");remove:SetAttribute("macrotext","/stopmacro [combat]\n/run DismissCompanion(\"CRITTER\")") end
         if tab=="Wings" and focus and owned(focus) then
@@ -549,7 +571,7 @@ refresh = function()
                 remove:SetAttribute("type","macro"); remove:SetAttribute("macrotext","/stopmacro [combat]\n/cancelaura "..name)
             end
         end
-        apply:Active(focus and owned(focus)); remove:Active(tab=="Wings" and focus and wingActive(focus) or tab=="Backpacks" and selected~=0 or tab=="Mounts" and IsMounted and IsMounted() or tab=="Pets" and focus and wingActive(focus) or tab=="Weapons" and focus and weaponSelected[focus.slot or 15]~=nil)
+        apply:Active(focus and (owned(focus) or tab=="Skate" and skate.price>0)); remove:Active(tab=="Skate" and focus and wingActive(focus) or tab=="Wings" and focus and wingActive(focus) or tab=="Backpacks" and selected~=0 or tab=="Mounts" and IsMounted and IsMounted() or tab=="Pets" and focus and wingActive(focus) or tab=="Weapons" and focus and weaponSelected[focus.slot or 15]~=nil)
     end
 end
 
@@ -562,8 +584,8 @@ local function build()
     local divider=ES.Solid(frame,"ARTWORK",ES.GOLD_DIM,0.6); divider:SetPoint("TOPLEFT",1,-41); divider:SetPoint("TOPRIGHT",-1,-41); divider:SetHeight(1)
     local title=ES.Text(frame,18,ES.GOLD); title:SetPoint("TOPLEFT",20,-12); title:SetText("Collections")
     -- Crates is the EsteriaCrates store, embedded like Dances (EsteriaEmotes) and Emotes (its spell emotes).
-    for i,name in ipairs({"Wings","Backpacks","Dances","Emotes","Hearthstones","Weapons","Mounts","Pets","Incarnations","Transmog","Crates"}) do
-        local b=tabButton(frame,86,name); b:SetPoint("TOPLEFT",160+(i-1)*88,-6); b:SetScript("OnClick",function() PlaySound("igMainMenuOptionCheckBoxOn"); selectTab(name) end); tabs[name]=b
+    for i,name in ipairs({"Wings","Backpacks","Dances","Emotes","Hearthstones","Weapons","Mounts","Pets","Skate","Incarnations","Transmog","Crates"}) do
+        local b=tabButton(frame,80,name); b:SetPoint("TOPLEFT",150+(i-1)*82,-6); b:SetScript("OnClick",function() PlaySound("igMainMenuOptionCheckBoxOn"); selectTab(name) end); tabs[name]=b
     end
     local close=CreateFrame("Button",nil,frame,"UIPanelCloseButton"); close:SetPoint("TOPRIGHT",2,2)
     -- Corner grip: scales the whole window (every tab and embedded window keeps its layout), top-left stays put.
@@ -605,7 +627,7 @@ local function build()
         if ManastormTransmog_Hide and not ManastormTransmog_Hide() then return end
         hide(self)
     end
-    frame:SetScript("OnShow",function() learnedSpells=spellbook();EsteriaCollections_RefreshCompanions(); send("sync"); selectTab(tab) end)
+    frame:SetScript("OnShow",function() learnedSpells=spellbook();EsteriaCollections_RefreshCompanions(); send("sync"); skateSend("state"); selectTab(tab) end)
     frame:SetScript("OnHide",function()
         if EsteriaEmotesFrame then EsteriaEmotesFrame:Hide() end
         if EsteriaSpellEmotesFrame then EsteriaSpellEmotesFrame:Hide() end
@@ -689,7 +711,7 @@ events:SetScript("OnEvent",function(_,event,prefix,message,_,sender)
         EsteriaCollections_RefreshCompanions()
         if db then EsteriaCollections_MigrateFavorites(db.favorites) end
         refresh();return
-    elseif event=="BAG_UPDATE" then if frame and frame:IsShown() and tab=="Hearthstones" then send("sync") end;return
+    elseif event=="BAG_UPDATE" then if frame and frame:IsShown() and tab=="Hearthstones" then send("sync") end; if frame and frame:IsShown() and tab=="Skate" then skateSend("state") end;return
     elseif event=="UNIT_AURA" then if prefix=="player" then refresh() end; return
     elseif event=="PLAYER_REGEN_ENABLED" then refresh(); return end
     if event=="PLAYER_EQUIPMENT_CHANGED" then
@@ -708,6 +730,15 @@ events:SetScript("OnEvent",function(_,event,prefix,message,_,sender)
         end
         return
     end
+    if prefix=="ESK8S" and sender==UnitName("player") then
+        local what,a,b,c,d,e,f=strsplit("\t",message)
+        if what=="state" then
+            skate.owned,skate.guid,skate.digital=a=="1",tonumber(b),c=="1"
+            skate.yards,skate.seconds,skate.price=tonumber(d) or 0,tonumber(e) or 0,tonumber(f) or 0
+            skate.item=914800
+        elseif what=="err" then UIErrorsFrame:AddMessage(a or "The Skateboard is unavailable.",1,0.1,0.1) end
+        refresh(); return
+    end
     if prefix~=PREFIX or sender~=UnitName("player") then return end
     local kind,a=strsplit("\t",message)
     if kind=="reset" then syncing={known={},weapons={},mounts={},hearths={},selected=selected,weaponSelected={}}
@@ -725,3 +756,9 @@ events:SetScript("OnEvent",function(_,event,prefix,message,_,sender)
     elseif kind=="err" then UIErrorsFrame:AddMessage(a or "That cosmetic is unavailable.",1,0.1,0.1) end
     refresh()
 end)
+
+StaticPopupDialogs["ESTERIA_SKATE_BUY"] = {
+    text = "Buy a Skateboard for %s?", button1 = ACCEPT, button2 = CANCEL,
+    OnAccept = function() skateSend("buy\t" .. skate.price) end,
+    timeout = 0, whileDead = false, hideOnEscape = true,
+}

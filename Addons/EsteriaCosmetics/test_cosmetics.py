@@ -9,7 +9,8 @@ def main():
     lua = LuaRuntime(unpack_returned_tuples=True)
     lua.execute(r'''
 unpack=unpack or table.unpack; tinsert=table.insert
-SlashCmdList={}; UISpecialFrames={}; sent={}; regions={}; combat=false
+SlashCmdList={}; StaticPopupDialogs = {}
+UISpecialFrames ={}; sent={}; regions={}; combat=false
 BOOKTYPE_SPELL="spell"
 function InCombatLockdown() return combat end
 function UnitName() return "Tester" end
@@ -31,7 +32,7 @@ function GetCursorPosition() return cursorX,cursorY end
 function GetBindingAction(key) return key=="CTRL-H" and "" or "taken" end
 function strsplit(sep,s)
  local p=s:find(sep,1,true); if not p then return s end
- return s:sub(1,p-1),s:sub(p+1)
+ return s:sub(1,p-1),strsplit(sep,s:sub(p+1))
 end
 local methods={}
 local function new(kind,name,parent)
@@ -283,6 +284,17 @@ assert(EsteriaEmotesFrame:IsShown() and not EsteriaSpellEmotesFrame:IsShown())
         assert(hearthModels==3 and #sent==beforePreview,"Previewing must not use a hearthstone or send a cast request")
         hearthReady=true
         assert(action().attributes.macrotext:find("/use item:1002337",1,true))
+        -- Skate tab: Buy asks first and sends the shown price; once owned, Use is the bag item's /use.
+        GetCoinTextureString=function(c) return tostring(c) end
+        StaticPopup_Show=function(name) StaticPopupDialogs[name].OnAccept() end
+        dispatch("CHAT_MSG_ADDON","ESK8S","state\t0\t0\t0\t0\t0\t5000000","WHISPER","Tester")
+        EsteriaCosmetics_Toggle("Skate")
+        assert(action().label.text=="Buy" and action().enabled~=0,"An unowned Skateboard can be bought")
+        action().scripts.PostClick(action())
+        assert(sent[#sent][1]=="ESK8" and sent[#sent][2]=="buy\t5000000")
+        dispatch("CHAT_MSG_ADDON","ESK8S","state\t1\t77\t0\t1234\t7200\t5000000","WHISPER","Tester")
+        assert(action().label.text=="Use" and action().attributes.macrotext:find("/use item:914800",1,true))
+        EsteriaCosmetics_Toggle("Hearthstones");chooseCollection(1002337)
         EsteriaInventory={Request=function(_,kind,row,_,_,_,scope)digitalUse={kind,row,scope} end}
         chooseCollection(1002338);assert(action().attributes.type==nil);action().scripts.PostClick(action())
         for _,f in ipairs(regions)do

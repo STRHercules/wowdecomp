@@ -11,14 +11,16 @@ Set these CVars before entering the world; re-enter after changing them. Relativ
 paths resolve from the client working directory. Nothing is downloaded or shipped.
 The helper runs in its executable directory; stderr goes to `Logs/SkateHelper-<PID>-<instance>.log` (the filename is logged on world entry).
 
-Hold J, release all controls to arm, then use pad A/B and left stick, or keyboard
-W/S and A/D (arrow keys also work). Ollie: right stick down then up, or hold/release Space. Y toggles simulation mode. Releasing J or
-losing window focus suspends helper input. Resume requires neutral controls.
-The on-screen text reports grounded state, engine position and velocity on the client's own
-collision (Phase 2: ops 48/49/50, see `docs/SKATE_INTEGRATION.md`); the board waits until that world is installed.
-Phase 3: while J is held the board drives the local player through stock movement calls
-(`SkateDrive.h`, `Drive` in `Skate.cpp`); the 14 yd/s run allowance uses the GM command
-`.modify speed walk 2/1` until Phase 6 (see `docs/SKATE_INTEGRATION.md`).
+Skate runs while the player has the Skateboard aura (spell 914800): use the Skateboard item (914800, bought for gold
+in Collections > Skate; EsteriaWoW `modules/mod-esteria-skate`), cancel the buff or press the EsteriaSkate addon's Leave
+button to stop. Release all controls to arm, then use pad A/B and left stick, or keyboard W/S and A/D (arrow keys also
+work); the keyboard is ignored while an edit box (chat) has focus. Ollie: right stick down then up, or hold/release
+Space. Pad Y toggles simulation mode. Losing the aura or window focus suspends helper input; resume requires neutral
+controls. `skateDebug 1` shows the state line (grounded state, engine position and velocity on the client's own
+collision, Phase 2: ops 48/49/50, see `docs/SKATE_INTEGRATION.md`); the board waits until that world is installed.
+Phase 3: while the aura is up the board drives the local player through stock movement calls
+(`SkateDrive.h`, `Drive` in `Skate.cpp`); the aura's +100% run speed is the 14 yd/s allowance (it replaced the
+`.modify speed walk 2/1` GM command).
 Phase 5: the board is drawn as a real client-only M2 (`SkateBoard.h`), generated in memory at run time from the
 helper's own op 7 mesh and first frame and served through `VirtualAssets`; no Skate data is stored in git, an MPQ or a
 loose file. The camera follows the board's heading through `WorldScript::OnCameraTargetFacing` (`SkateCamera.h`).
@@ -30,7 +32,7 @@ No hooks, client offsets or proprietary geometry are used by the adapter.
 `WrathSkatePadConnected()` and `WrathSkateGetPose()` are registered Lua functions.
 The pose function returns valid, failed, position xyz, velocity xyz.
 `WRATH_SKATE_FOCUS_CHANGED` and `WRATH_SKATE_PAD_CHANGED` carry a 0/1 state;
-`WRATH_SKATE_DEBUG` carries whether J is held while focused.
+`WRATH_SKATE_DEBUG` carries whether the debug line should show (aura up, focused, `skateDebug` 1).
 
 The worker owns all pipe reads/writes and only publishes the latest snapshot.
 Its job object and watchdog bound startup/request hangs; serial and epoch checks
