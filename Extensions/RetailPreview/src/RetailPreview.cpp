@@ -36,6 +36,9 @@
 #include "Engine/Source/Gx/Gx.h"
 #include "Engine/Source/lua-5.1/src/lauxlib.h"
 #include "Engine/Source/lua-5.1/src/lua.h"
+#include "WoW/Source/Glue/InnWmoBackdrop.h"
+extern void (*g_previewWorldDraw)(CSimpleModel*, const C3Vector&);
+extern void (*g_previewWorldClear)(CSimpleModel*);
 #include <charconv>
 #include <algorithm>
 #include <cstdio>
@@ -158,6 +161,128 @@ int ReportLoaded(lua_State* L) {
     return 1;
 }
 
+struct ShipPreview {
+    InnWmo::Settings settings;
+    InnWmo::State state;
+    float radius;
+    float centerZ;
+    bool reported = false;
+};
+
+std::map<CSimpleModel*, ShipPreview> shipPreviews;
+
+void ClearWorldPreview(CSimpleModel* frame) {
+    auto it = shipPreviews.find(frame);
+    if (it == shipPreviews.end()) return;
+    auto& state = it->second.state;
+    for (auto& part : state.doodads)
+        if (part.model) part.model->Release();
+    InnWmo::Forget(state);
+    shipPreviews.erase(it);
+}
+
+// Use the native loaded skin in bind pose. The sail and the WMO share a single
+// depth buffer and turn together even when the scene has its own UI camera.
+bool AddShipPart(InnWmo::State& state, InnWmo::Doodad& part) {
+    auto* shared = part.model->m_shared;
+    auto* skin = shared->m_skinData;
+    auto* data = shared->m_data;
+    if (!skin || !data || !shared->m_textures || M2SkinIsWide(skin)) return false;
+    C44Matrix local;
+    local.Translate(part.pos);
+    local.Rotate(part.rot);
+    local.Scale(part.scale);
+    InnWmo::Group group;
+    for (uint32_t i = 0; i < skin->m_vertices.m_count; ++i) {
+        const auto index = skin->m_vertices[i];
+        if (index >= data->m_vertices.m_count) return false;
+        auto& vertex = data->m_vertices[index];
+        group.pos.push_back(vertex.m_position * local);
+        group.uv.push_back(vertex.m_texcoord[0]);
+    }
+    std::set<uint16_t> seen;
+    for (uint32_t i = 0; i < skin->m_batches.m_count; ++i) {
+        auto& batch = skin->m_batches[i];
+        if (batch.m_skinSectionIndex >= skin->m_skinSections.m_count ||
+            batch.m_textureComboIndex >= data->m_textureCombos.m_count ||
+            !seen.insert(batch.m_skinSectionIndex).second) continue;
+        auto tex = data->m_textureCombos[batch.m_textureComboIndex];
+        if (tex >= data->m_textures.m_count || !shared->m_textures[tex] || state.materials.size() >= 256) continue;
+        auto& section = skin->m_skinSections[batch.m_skinSectionIndex];
+        auto start = M2WideIndexStart(&section, skin->m_indices.m_count);
+        if (start + section.m_indexCount > skin->m_indices.m_count || !section.m_indexCount) continue;
+        auto* begin = skin->m_indices.Data() + start;
+        auto* end = begin + section.m_indexCount;
+        const auto range = std::minmax_element(begin, end);
+        if (*range.second >= group.pos.size()) continue;
+        group.batches.push_back({uint32_t(group.idx.size()), section.m_indexCount, *range.first, *range.second,
+            0, uint8_t(state.materials.size())});
+        group.idx.insert(group.idx.end(), begin, end);
+        InnWmo::Material mat;
+        mat.flags = 4; // canvas is visible from both sides
+        mat.blend = 1;
+        mat.texture = reinterpret_cast<CTexture*>(HandleDuplicate(reinterpret_cast<HOBJECT>(shared->m_textures[tex])));
+        state.materials.push_back(mat);
+    }
+    if (group.batches.empty()) return false;
+    state.groups.push_back(std::move(group));
+    state.litBright = -1;
+    return true;
+}
+
+void DrawWorldPreview(CSimpleModel* frame, const C3Vector& eye) {
+    auto it = shipPreviews.find(frame);
+    if (it == shipPreviews.end() || !(frame->m_model->m_fFlags & 1)) return;
+    auto& ship = it->second;
+    auto& state = ship.state;
+    const auto& mat = frame->m_model->m_worldTransform;
+    if (!frame->m_camera) return;
+    for (auto& part : state.doodads) {
+        if (part.failed || part.hidden) continue;
+        if (!part.model) part.model = frame->GetScene()->CreateModel(InnWmo::ToM2(part.name).c_str(), 1);
+        if (!part.model) { part.failed = true; continue; }
+        if (!part.model->IsLoaded(0, 0)) continue;
+        part.hidden = AddShipPart(state, part);
+        part.failed = !part.hidden;
+        part.model->Release();
+        part.model = nullptr;
+    }
+    InnWmo::Draw(ship.settings, mat, eye, InnWmo::FadeSettings{}, state);
+    if (!ship.reported && state.drawnBatches && std::all_of(state.doodads.begin(), state.doodads.end(),
+        [](const InnWmo::Doodad& d) { return d.hidden; })) {
+        sExtensionMgr->Log("Ship preview %s drew %u batches, %u parts", ship.settings.path.c_str(),
+            state.drawnBatches, uint32_t(state.doodads.size()));
+        ship.reported = true;
+    }
+}
+
+int SetWorldShip(lua_State* L) {
+    auto* frame = static_cast<CSimpleModel*>(FrameScript_GetObjectThis(L, CSimpleModel::GetObjectType()));
+    const int id = luaL_checkint(L, 2);
+    if (id != 1699814 && id != 1699695) return luaL_error(L, "Unknown ship");
+    // Use the same invisible anchor as the in-world vehicle for the widget's camera and yaw.
+    frame->SetModel("Creature/InvisibleStalker/InvisibleStalker.m2");
+    if (!frame->m_model) return 0;
+    auto& ship = shipPreviews[frame];
+    ship.settings.path = Retail::FileName(id, ".wmo");
+    ship.settings.clearRadius = 0;
+    ship.settings.doodadSet = 0;
+    ship.settings.bright = 1.45f;
+    ship.radius = id == 1699814 ? 49.f : 104.f;
+    ship.centerZ = id == 1699814 ? 21.f : 42.f;
+    InnWmo::Load(ship.settings, frame->GetScene(), ship.state);
+    // MOCV is baked for world lighting. Light the hull in the widget instead.
+    for (auto& group : ship.state.groups) group.raw.clear();
+    // Keep the actual sail models and omit the deck's small interactive props.
+    auto& parts = ship.state.doodads;
+    parts.erase(std::remove_if(parts.begin(), parts.end(), [](const InnWmo::Doodad& part) {
+        return part.name.find("2060716") == std::string::npos && part.name.find("2168087") == std::string::npos &&
+               part.name.find("2058595") == std::string::npos && part.name.find("2058447") == std::string::npos;
+    }), parts.end());
+    lua_pushboolean(L, ship.state.ok);
+    return 1;
+}
+
 // RetailModelFit(modelFrame[, zoom]) -> true once the model has loaded and is framed. Frames the bind-pose vertex box
 // rather than the header radius, which converted models inflate with effect and collision extents (tiny previews).
 // zoom > 1 moves the camera closer. Used by the incarnation picker's cards and stage.
@@ -171,7 +296,14 @@ int Fit(lua_State* L) {
     bool pending=false;
     const bool m3=ASECM3::Client::PreviewModelBounds(frame->m_model,sourceBounds,pending);
     if (pending) { lua_pushboolean(L,false); return 1; }
-    if (m3) { lo=sourceBounds.b; hi=sourceBounds.t; }
+    auto preview = shipPreviews.find(frame);
+    if (preview != shipPreviews.end()) {
+        const auto& ship = preview->second;
+        if (!ship.state.ok) { lua_pushboolean(L, false); return 1; }
+        lo = C3Vector(-ship.radius, 0, ship.centerZ);
+        hi = C3Vector(ship.radius, 0, ship.centerZ);
+    }
+    else if (m3) { lo=sourceBounds.b; hi=sourceBounds.t; }
     else {
         for (uint32_t i = 0; i < data->m_vertices.m_count; ++i) {
             const C3Vector& p = data->m_vertices[i].m_position;
@@ -183,7 +315,7 @@ int Fit(lua_State* L) {
     const C3Vector center((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f);
     const float dx = hi.x - lo.x, dy = hi.y - lo.y, dz = hi.z - lo.z;
     const float radius = std::max(0.1f, 0.5f * std::sqrt(dx * dx + dy * dy + dz * dz));
-    const float fov = 0.8f, distance = radius / std::sin(fov * 0.5f) * 1.02f / zoom;
+    const float fov = 0.8f, distance = radius / std::sin(fov * 0.5f) * (preview != shipPreviews.end() ? 1.85f : 1.02f) / zoom;
     // front three-quarter view, slightly above
     C3Vector dir(0.84f, -0.46f, 0.28f);
     const float len = std::sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
@@ -374,6 +506,9 @@ public:
         sExtensionMgr->RegisterLuaFunction("RetailModelBindTexture", BindTexture, FRAMESCRIPT_CONTEXTS_ALL);
         sExtensionMgr->RegisterLuaFunction("RetailModelBindDisplay", BindDisplay, FRAMESCRIPT_CONTEXTS_ALL);
         sExtensionMgr->RegisterLuaFunction("RetailModelReportLoaded", ReportLoaded, FRAMESCRIPT_CONTEXTS_ALL);
+        g_previewWorldDraw = &DrawWorldPreview;
+        g_previewWorldClear = &ClearWorldPreview;
+        sExtensionMgr->RegisterLuaFunction("RetailWorldShip", SetWorldShip, FRAMESCRIPT_CONTEXTS_ALL);
         sExtensionMgr->RegisterLuaFunction("RetailModelFit", Fit, FRAMESCRIPT_CONTEXTS_ALL);
         if (const char* request = std::getenv("WOW_RETAIL_EQUIP_PREVIEW")) {
             Retail::HandItemAppearance appearance;

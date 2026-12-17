@@ -43,6 +43,11 @@ local SPECS = {
         click = 'EsteriaHousing_ToggleNeighborhood', tip = 'EsteriaHousing_MicroTooltip',
     },
     {
+        stem = 'Ship', sheet = SHEETS .. 'esteria-ship',
+        title = 'Ship', text = 'Manage your ship, crew and cargo.',
+        click = 'EsteriaShips_Toggle',
+    },
+    {
         -- The Battlemon window (EsteriaWoW modules/mod-battlemon/addon/Battlemon defines Battlemon_MicroClick).
         stem = 'Battlemon', sheet = SHEETS .. 'esteria-battlemon',
         title = 'Battlemon', text = 'Your Pokemon, the Pokedex, the bag, the shop and battles.',

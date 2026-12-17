@@ -30,6 +30,9 @@ def patch_micromenu(text):
         old = 'MicroButtonFor("Fate"),'
         assert text.count(old) == 1, "micromenu.lua: the Fate button is not in the strip list once"
         text = text.replace(old, old + ' MicroButtonFor("Legacy"),')
+    if 'MicroButtonFor("Ship")' in text:
+        assert text.count("-414") == 3 and "or 12, 19)" in text
+        return text
     if "-388" not in text:
         assert text.count("-362") == 3, "micromenu.lua: expected the strip offset -362 three times"
         text = text.replace("-362", "-388")
@@ -38,7 +41,8 @@ def patch_micromenu(text):
         assert text.count(old) == 1
         text = text.replace(old, "math.max(tonumber(config.columns) or 12, 18)")
     assert "math.max(tonumber(config.columns) or 12, 18)" in text, "micromenu.lua: the column floor was not found"
-    return text
+    return text.replace('MicroButtonFor("Battlemon"),', 'MicroButtonFor("Ship"), MicroButtonFor("Battlemon"),').replace(
+        "-388", "-414").replace("or 12, 18)", "or 12, 19)")
 
 
 def package(client, out):
@@ -49,6 +53,7 @@ def package(client, out):
     real_create = stage.mc.ed.storm().__class__.create_archive
 
     def create_with_addon(self, archive, entries):
+        entries[SHEET.replace("esteria-legacy", "esteria-ship")] = shell.tga(real_sheet(shell.ship))
         for name in ("EsteriaLegacy.toc", "EsteriaLegacy.lua"):
             entries[ADDON + name] = (REPO / "Addons" / "EsteriaLegacy" / name).read_bytes()
         entries[ADDON + "esteria_style.lua"] = (REPO / "Tools" / "RetailAssets" / "glue" / "esteria_style.lua").read_bytes()

@@ -1,3 +1,4 @@
+#include "WoW/Source/Object/ObjectClient/ShipArt.h"
 // Foundation: a stone skirt under every house that stands on uneven ground, so a home placed on a slope never floats.
 //
 // A gameobject whose model has a sibling "<model>.foundation" file (World\Esteria\Houses\Retail\<id>.foundation for a
@@ -11,6 +12,10 @@
 // any other art kit keeps the outline's own texture. Nothing is sent by the server; the walls and cap join the client's own
 // collision (CMap::s_extraFacets), so the local player walks into them as into the house.
 
+#include "Engine/Source/Model2/M2Model.h"
+#include "WoW/Source/Object/ObjectClient/Unit_C.h"
+#include "Extensions/Housing/src/DeckObjects.h"
+#include "Extensions/Foundation/src/ShipSurfaces.h"
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -329,7 +334,7 @@ bool Overlap(const CAaBox& a, const CAaBox& b) {
 
 // CMap::GetFacets' hook: every skirt triangle (walls and cap) whose bounds touch the query box, as solid as the
 // house's own collision. Triangles already face outward (walls) and up (cap), as the plane's winding wants.
-void ExtraFacets(const CAaBox& box, World::FacetData* facets) {
+void FoundationFacets(const CAaBox& box, World::FacetData* facets) {
     const uint32_t first = facets->facets.Count();
     for (auto& [guid, skirt] : s_skirts) {
         if (!skirt.outline || skirt.index.empty() || !Overlap(box, skirt.bounds))
@@ -359,9 +364,67 @@ void ExtraFacets(const CAaBox& box, World::FacetData* facets) {
     }
 }
 
+// Reuse the existing visibility pass. A hull can despawn between rendering and movement.
+std::vector<WOWGUID> s_hulls;
+
+void ExtraFacets(const CAaBox& box, World::FacetData* facets) {
+    FoundationFacets(box, facets);
+    for (WOWGUID guid : s_hulls) {
+        if (guid == CGUnit_C::s_activeMover)
+            continue; // never collide with the hull being steered
+        auto* ship = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(guid, TYPEMASK_UNIT, __FILE__, __LINE__));
+        if (!ship || !ship->GetObjectModel() || !ship->GetObjectModel()->IsLoaded())
+            continue;
+        C44Matrix world = ship->GetMatrix(); // transport space is already in yards
+        const float radius = 95.0f;
+        if (world.d0 + radius < box.b.x || world.d0 - radius > box.t.x ||
+            world.d1 + radius < box.b.y || world.d1 - radius > box.t.y ||
+            world.d2 + radius < box.b.z || world.d2 - radius > box.t.z)
+            continue;
+        uint32_t first = facets->facets.Count();
+        auto mesh = ShipSurface(ship->m_obj->m_entryID);
+        if (mesh.native) {
+            C44Matrix art = ShipArt(ship->m_obj->m_entryID);
+            art.Scale(ship->GetTrueScale());
+            world = art * world;
+            ship->GetObjectModel()->GetCollisionFacets(box, world, facets->facets);
+        } else {
+            for (size_t i = 0; i < mesh.count; ++i) {
+                C3Vector v[3];
+                for (int j = 0; j < 3; ++j) {
+                    const short* p = mesh.faces[i] + 3 * j;
+                    v[j] = C3Vector(p[0] * .01f, p[1] * .01f, p[2] * .01f) * world;
+                }
+                CAaBox bounds;
+                bounds.b = bounds.t = v[0];
+                for (int j = 1; j < 3; ++j) {
+                    bounds.b.x = std::fmin(bounds.b.x, v[j].x);
+                    bounds.b.y = std::fmin(bounds.b.y, v[j].y);
+                    bounds.b.z = std::fmin(bounds.b.z, v[j].z);
+                    bounds.t.x = std::fmax(bounds.t.x, v[j].x);
+                    bounds.t.y = std::fmax(bounds.t.y, v[j].y);
+                    bounds.t.z = std::fmax(bounds.t.z, v[j].z);
+                }
+                if (!Overlap(box, bounds))
+                    continue;
+                CFacet* f = facets->facets.New();
+                f->plane.From3Pos(v[0], v[1], v[2]);
+                for (int j = 0; j < 3; ++j)
+                    f->v[j] = v[j];
+            }
+        }
+        if (DeckObjects::facets)
+            DeckObjects::facets(guid.m_guid, box, facets);
+        facets->facetIds.SetCount(facets->facets.Count());
+        for (uint32_t i = first; i < facets->facets.Count(); ++i)
+            facets->facetIds.m_data[i] = guid.m_guid;
+    }
+}
+
 // Finds the houses in view and keeps their skirts current; forgets the ones that left.
 void Update() {
     ++s_frame;
+    s_hulls.clear();
     if (!s_stylesLoaded)
         LoadStyles();
     ObjectMgr* mgr = ClntObjMgrGetCurrent();
@@ -369,6 +432,9 @@ void Update() {
         return s_skirts.clear();
 
     for (CGObject_C* object = mgr->m_visibleObjects.Head(); object; object = mgr->m_visibleObjects.Next(object)) {
+        if ((object->m_obj->m_type & TYPEMASK_UNIT) &&
+            ShipIndex(object->m_obj->m_entryID) >= 0)
+            s_hulls.push_back(object->m_obj->m_guid);
         if (!(object->m_obj->m_type & TYPEMASK_GAMEOBJECT))
             continue;
         auto* go = static_cast<CGGameObject_C*>(object);

@@ -256,7 +256,8 @@ int32_t CVehicle_C::GetVehicleAndSeatFromVirtualSeatsRemaining(int32_t& remainin
         CVehicle_C* unitVehicle = unit->m_vehicle;
 
         if (unitVehicle && unitVehicle->m_vehicleRec && !(unit->m_obj->m_type & TYPEMASK_PLAYER)) {
-            seatUnits[static_cast<uint8_t>(unit->m_movementData.m_transportSeat)] = unit;
+            if (static_cast<uint8_t>(unit->m_movementData.m_transportSeat) < 8)
+                seatUnits[static_cast<uint8_t>(unit->m_movementData.m_transportSeat)] = unit;
         }
     }
 
@@ -448,7 +449,8 @@ void CVehicle_C::UpdateFreeSeatMask() {
         CGUnit_C* unit = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(*passenger->m_ownerGuid, TYPEMASK_UNIT, __FILE__, __LINE__));
 
         if (unit) {
-            occupied |= 1 << static_cast<uint8_t>(unit->m_movementData.m_transportSeat);
+            if (static_cast<uint8_t>(unit->m_movementData.m_transportSeat) < 8)
+                occupied |= 1 << static_cast<uint8_t>(unit->m_movementData.m_transportSeat);
         }
     }
 

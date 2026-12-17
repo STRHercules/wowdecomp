@@ -43,6 +43,8 @@ namespace TerrainHorizon {
     inline bool useDetailRadius = true;
     inline uint64_t replaced = 0, streamed = 0;
     bool TextureReady(const CMapAreaLow& area);
+    void BlendOcean();
+    const int16_t* CoastHeights(int col, int row);
     void WarmHorizon(int cx, int cy);
 
     // Point-to-square distance. Keep any chunk intersecting the detail disk.

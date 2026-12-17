@@ -137,6 +137,7 @@
 #include "WoW/Source/Ui/UILCD/LCD.h"
 #include "WoW/Source/Ui/UIMacros.h"
 #include "WoW/Source/Ui/VideoOptions.h"
+#include "Extensions/Housing/src/DeckObjects.h"
 #include "WoW/Source/Ui/WorldFrame.h"
 #include "WoW/Source/Ui/WorldMap.h"
 #include "WoW/Source/UIUtil/Camera.h"
@@ -2324,6 +2325,9 @@ int32_t CGGameUI::OnSpriteRightClick(WOWGUID guid) {
         return 0;
     }
 
+    if (CGGameUI::m_cursorItemType == UICURSOR_EMPTY && DeckObjects::click && DeckObjects::click(guid.m_guid))
+        return 1;
+
     CGGameUI::Target(guid);
     object->OnRightClick();
     return 1;
@@ -2332,6 +2336,10 @@ int32_t CGGameUI::OnSpriteRightClick(WOWGUID guid) {
 // VERIFY: a9387b84 auto
 // OFFSET: 0x00527830
 int32_t CGGameUI::HandleTerrainClick(const CTerrainClickEvent& evt) {
+    if (evt.m_button == MOUSE_BUTTON_RIGHT && CGGameUI::m_cursorItemType == UICURSOR_EMPTY &&
+        DeckObjects::click && DeckObjects::click(0))
+        return 1;
+
     if (evt.m_button == MOUSE_BUTTON_RIGHT || CGGameUI::m_cursorVirtualID) {
         CGGameUI::ClearCursor(1, 1);
     }
@@ -2359,6 +2367,10 @@ int32_t CGGameUI::HandleSpriteClick(const CSpriteClickEvent& evt) {
 // VERIFY: 3b71543e manual
 // OFFSET: 0x005278C0
 int32_t CGGameUI::HandleWorldClick(const CWorldClickEvent& evt) {
+    if (evt.m_button == MOUSE_BUTTON_RIGHT && CGGameUI::m_cursorItemType == UICURSOR_EMPTY &&
+        DeckObjects::click && DeckObjects::click(0))
+        return 1;
+
     int32_t noCursorItem = CGGameUI::m_cursorItemType == UICURSOR_EMPTY;
     CGUnit_C* mover = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(CGUnit_C::s_activeMover, TYPEMASK_PLAYER, __FILE__, __LINE__));
     C3Vector direction(evt.m_segEnd.x - evt.m_segStart.x, evt.m_segEnd.y - evt.m_segStart.y, evt.m_segEnd.z - evt.m_segStart.z);

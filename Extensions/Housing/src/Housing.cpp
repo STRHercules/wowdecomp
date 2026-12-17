@@ -23,6 +23,19 @@
 #include "Engine/Source/Gx/Gx.h"
 #include "Engine/Source/Services/Texture.h"
 #include "Engine/Source/Tempest/C4Quaternion.h"
+#include "WoW/Source/Extension/ScriptDefines/UnitScript.h"
+#include <map>
+#include "Engine/Source/Tempest/C4Plane.h"
+#include "Extensions/Housing/src/DeckObjects.h"
+#include "Engine/Source/Tempest/CFacet.h"
+#include "Engine/Source/Model2/M2Data.h"
+#include "Engine/Source/Model2/M2Shared.h"
+#include "WoW/Source/Ui/WorldMap.h"
+#include "Extensions/Foundation/src/ShipSurfaces.h"
+#include "WoW/Source/Object/ObjectClient/ShipArt.h"
+#include "WoW/Source/Object/ObjectClient/ShipShot.h"
+#include "WoW/Source/Object/ObjectClient/Vehicle_C.h"
+#include "WoW/Source/Ui/GameUI.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -214,6 +227,8 @@ std::string DecorModelPath(uint32_t fdid) {
     return "retail/" + std::to_string(fdid) + ".m2";
 }
 
+#include "Shipyard.inl"
+
 struct Ghost {
     CM2Model* model = nullptr;
     CMapEntity* entity = nullptr;
@@ -302,6 +317,7 @@ struct Gizmo;
 void HideGizmo();
 
 void Reset() {
+    ClearShipyard();
     DestroyGhost();
     DestroyBounds();
     s_bounds.wanted = false;
@@ -1468,8 +1484,55 @@ CImVector AxisColor(int axis) {
     return c;
 }
 
+struct ShotGuide {
+    C3Vector from, to;
+};
+
+CGUnit_C* ShotUnit(WOWGUID guid) {
+    return guid.m_guid ? static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(guid, TYPEMASK_UNIT, __FILE__, __LINE__)) : nullptr;
+}
+
+// Only the helm or the player controlling a mount sees the guides.
+bool ShipGuide(ShotGuide& guide) {
+    auto* player = ClntObjMgrGetActivePlayerObj();
+    if (!player || !player->m_unit || !player->IsInVehicle()) return 0;
+    auto* control = ShotUnit(WOWGUID{player->GetTransportGUID()});
+    if (!control || !control->m_unit || control->m_unit->m_unitFieldCharmedby != player->m_obj->m_guid) return 0;
+    bool const gunner = ShipShot::Mounted(control->m_obj->m_entryID);
+    if (!gunner && (ShipIndex(control->m_obj->m_entryID) < 0 || !control->m_vehicle)) return 0;
+    auto const hull = gunner ? control->GetTransportGUID() : control->m_obj->m_guid.m_guid;
+    auto* target = ShotUnit(CGGameUI::m_lockedTarget);
+    if (target && target->m_obj->m_guid.m_guid != hull && target->m_unit && target->m_unit->m_unitFieldHealth > 0 &&
+        ShipShot::Hull(target->m_obj->m_entryID)) {
+        auto distanceSq = [target](CGUnit_C* unit) {
+            auto d = unit->GetPosition() - target->GetPosition();
+            return d.x*d.x + d.y*d.y + d.z*d.z;
+        };
+        CGUnit_C* source = gunner ? control : nullptr;
+        if (!gunner && ShipShot::Battery(control->m_obj->m_entryID)) source = control;
+        else if (!gunner) {
+            // Match the server's nearest unoccupied mount for Aimed Cannon.
+            auto& passengers = control->m_vehicle->m_passengers;
+            for (auto* p = passengers.Head(); p; p = passengers.Next(p)) {
+                auto* mount = p->m_ownerGuid ? ShotUnit(*p->m_ownerGuid) : nullptr;
+                if (!mount || !ShipShot::Mounted(mount->m_obj->m_entryID) || !mount->m_unit ||
+                    mount->m_unit->m_unitFieldCharmedby.m_guid || mount->m_unit->m_unitFieldHealth <= 0) continue;
+                if (!source || distanceSq(mount) < distanceSq(source)) source = mount;
+            }
+        }
+        if (source && distanceSq(control) <= 100.0f * 100.0f) {
+            guide = {ShipShot::Start(source, target), ShipShot::Impact(target)};
+            return true;
+        }
+    }
+    return false;
+}
+
 void DrawGizmo() {
-    if (!s_gizmo.mode || !CGWorldFrame::GetActiveCamera()) return;
+    if (!CGWorldFrame::GetActiveCamera() || LoadingScreenDrawing()) return;
+    ShotGuide guide;
+    bool const aiming = ShipGuide(guide);
+    if (!s_gizmo.mode && !aiming) return;
     if (!s_white) {
         CStatus status;
         s_white = TextureCreate("Interface\\Buttons\\WHITE8X8", CGxTexFlags(GxTex_Linear, 1, 1, 0, 0, 0, 1, 0, 0, 0), &status, 0);
@@ -1490,6 +1553,23 @@ void DrawGizmo() {
     GxRsSet(GxRs_BlendingMode, 3);
     g_theGxDevicePtr->RsSet(GxRs_Texture0, white);
     GxRsSet(GxRs_TextureShader0, 1);
+    if (aiming) {
+        C3Vector delta = guide.to - guide.from;
+        float length = std::sqrt(delta.x*delta.x + delta.y*delta.y + delta.z*delta.z);
+        CImVector tint;
+        tint.r = 255; tint.g = 223; tint.b = 115; tint.a = 158;
+        if (length > 0.1f && length < 300.0f) {
+            for (int k = 0; k < 18; ++k) {
+                C3Vector dash[2] = {guide.from + delta * (k / 18.0f), guide.from + delta * ((k + 0.58f) / 18.0f)};
+                Ribbon(dash, 2, tint, 0.105f, eye);
+            }
+        }
+    }
+    if (!s_gizmo.mode) {
+        GxXformPop(GxXform_World);
+        g_theGxDevicePtr->RsPop();
+        return;
+    }
     float const r = s_gizmo.radius, width = r * 0.045f;
     C3Vector const c = s_gizmo.pos;
     C3Vector const axes[3] = { C3Vector(1, 0, 0), C3Vector(0, 1, 0), C3Vector(0, 0, 1) };
@@ -1566,6 +1646,7 @@ class Ticks : public ClientScript {
 public:
     Ticks() : ClientScript("HousingTicks") { }
     void OnUpdate(float elapsedSec) override {
+        TickShipyard(elapsedSec);
         TickBounds();
         if (s_ghost.wmo) {
             // A map object has collision: park it far below while the cursor's ray looks for the floor, so the ray
@@ -1676,6 +1757,9 @@ void AddHousingExtension() {
     sExtensionMgr->RegisterLuaFunction("EsteriaHousing_Upgrade", UpgradeHouse, FRAMESCRIPT_CONTEXTS_GAME);
     sExtensionMgr->RegisterLuaFunction("EsteriaHousing_SetPlotStyle", SetPlotStyle, FRAMESCRIPT_CONTEXTS_GAME);
     sExtensionMgr->RegisterLuaFunction("EsteriaHousing_PlacePlotHouse", PlacePlotHouse, FRAMESCRIPT_CONTEXTS_GAME);
+    sExtensionMgr->RegisterLuaFunction("EsteriaShips_SetPiece", SetDeckProp, FRAMESCRIPT_CONTEXTS_GAME);
+    sExtensionMgr->RegisterLuaFunction("EsteriaShips_SetRig", SetShipRig, FRAMESCRIPT_CONTEXTS_GAME);
+    sExtensionMgr->RegisterLuaFunction("EsteriaShips_PickDeck", PickDeck, FRAMESCRIPT_CONTEXTS_GAME);
     sExtensionMgr->RegisterLuaFunction("EsteriaHousing_GetCursorWorld", GetCursorWorld, FRAMESCRIPT_CONTEXTS_GAME);
     sExtensionMgr->RegisterLuaFunction("EsteriaHousing_SetGhost", SetGhost, FRAMESCRIPT_CONTEXTS_GAME);
     sExtensionMgr->RegisterLuaFunction("EsteriaHousing_DecorModelPath", DecorModel, FRAMESCRIPT_CONTEXTS_GAME);
@@ -1692,6 +1776,12 @@ void AddHousingExtension() {
     sExtensionMgr->RegisterFrameScriptEvent("ESTERIA_HOUSING_LAYOUT", FRAMESCRIPT_CONTEXTS_GAME);
     sExtensionMgr->RegisterFrameScriptEvent("ESTERIA_HOUSING_NEIGHBORHOOD", FRAMESCRIPT_CONTEXTS_GAME);
     new Maps();
+    DeckObjects::facets = DeckFacets;
+    DeckObjects::click = DeckClick;
+    DeckObjects::onDeck = OnDeckHull;
+    sExtensionMgr->RegisterLuaFunction("EsteriaShips_DeckAction", DeckAction, FRAMESCRIPT_CONTEXTS_GAME);
+    sExtensionMgr->RegisterLuaFunction("EsteriaShips_MapPoint", ShipMapPoint, FRAMESCRIPT_CONTEXTS_GAME);
+    new DeckAttachments();
     new Ticks();
     new GizmoRender();
     new Lifecycle();

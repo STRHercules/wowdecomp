@@ -1,4 +1,5 @@
 #include "Missile_C.h"
+#include "ShipShot.h"
 #include <cfloat>
 #include <cmath>
 #include "Engine/Source/Base/ObjectAlloc.h"
@@ -596,7 +597,9 @@ void CMissile::UpdateImpactPos() {
     C3Vector position(0.0f, 0.0f, 0.0f);
     CM2Model* model = target->m_worldModel;
 
-    if (this->m_attachmentID != -1 && model && model->HasAttachment(this->m_attachmentID) && (model->m_fFlags & 0x8000)) {
+    if (ShipShot::Projectile(this->m_spellID) && ShipShot::Hull(target->m_obj->m_entryID)) {
+        position = ShipShot::Impact(target);
+    } else if (this->m_attachmentID != -1 && model && model->HasAttachment(this->m_attachmentID) && (model->m_fFlags & 0x8000)) {
         position = this->m_attachOffset * model->GetAttachmentWorldTransform(this->m_attachmentID);
     } else {
         position = this->m_attachOffset;
@@ -1969,6 +1972,17 @@ void CMissile::FireMissiles(const C3Vector* position) {
     }
 
     this->DetermineMissType();
+    C3Vector origin;
+    if (ShipShot::Projectile(this->m_spellID)) {
+        // The shared gunship motion script adds random vertical and lateral displacement.
+        this->m_motionScriptFunction = -1;
+        auto* caster = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(this->m_casterGuid, TYPEMASK_UNIT, __FILE__, __LINE__));
+        if (caster && !this->m_currentTarget &&
+            (ShipShot::Mounted(caster->m_obj->m_entryID) || ShipShot::Hull(caster->m_obj->m_entryID))) {
+            origin = ShipShot::Start(caster, ClntObjMgrObjectPtr(m_targetGuid, TYPEMASK_OBJECT, __FILE__, __LINE__));
+            position = &origin;
+        }
+    }
     this->m_launchPos = *position;
     this->m_position = *position;
     this->Link(&CMissile::s_inFlightMissileList);
@@ -2008,6 +2022,8 @@ void CMissile::FireMissiles(const C3Vector* position) {
 
     this->m_progress = 0.0f;
     this->m_horizontalProgress = 0.0f;
+    if (target && ShipShot::Projectile(this->m_spellID) && ShipShot::Hull(target->m_obj->m_entryID))
+        this->m_impactPos = ShipShot::Impact(target);
     C3Vector impact = this->TransformPositionByTransport();
     C3Vector delta(impact.x - this->m_position.x, impact.y - this->m_position.y, impact.z - this->m_position.z);
     this->m_fireTime = OsGetAsyncTimeMs();

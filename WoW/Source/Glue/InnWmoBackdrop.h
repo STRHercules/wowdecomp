@@ -3,7 +3,7 @@
 // (those need the world initialised; the glue screens never run CMap::Initialize). It reads the root and group files itself, keeps the
 // geometry in plain vectors, and draws with the fixed-function-style path the world's RenderGroupColorTex uses (raw vertex arrays,
 // no shaders), with the WMO's baked vertex colours as the lighting. Doodads (tables, bar, lamps) are created as scene M2 models.
-// Driven by InnCast.cfg (WOW_INN_WMO...), off unless WOW_INN_WMO is set. Nothing here runs outside the character select.
+// Driven by InnCast.cfg (WOW_INN_WMO...), off unless WOW_INN_WMO is set. Ship previews pass their own state and use the global doodad set.
 
 #include <algorithm>
 #include <cmath>
@@ -137,8 +137,7 @@ inline bool ParseGroup(const std::vector<uint8_t>& data, Group& g) {
     return !g.pos.empty() && !g.idx.empty() && !g.batches.empty();
 }
 
-inline void Load(const Settings& cfg, CM2Scene* scene) {
-    State& s = S();
+inline void Load(const Settings& cfg, CM2Scene* scene, State& s = S()) {
     s.attempted = true;
     s.ok = false;
     s.groups.clear();
@@ -227,8 +226,7 @@ inline void Load(const Settings& cfg, CM2Scene* scene) {
     (void)scene;
 }
 
-inline void Relight(const Settings& cfg) {
-    State& s = S();
+inline void Relight(const Settings& cfg, State& s = S()) {
     const bool deviceRgba = g_theGxDevicePtr && g_theGxDevicePtr->Caps().m_colorFormat == GxCF_rgba;
     const int32_t swap = cfg.swapRB >= 0 ? cfg.swapRB : (deviceRgba ? 1 : 0);
     if (s.litBright == cfg.bright && s.litSwap == swap) return;
@@ -260,8 +258,7 @@ inline C44Matrix Placement(const Settings& cfg, const C44Matrix& parent) {
     return local * parent;
 }
 
-inline void PlaceDoodads(const Settings& cfg, const C44Matrix& placement, CM2Scene* scene, void* lightArg, void (*lightCallback)(CM2Model*, CM2Lighting*, void*)) {
-    State& s = S();
+inline void PlaceDoodads(const Settings& cfg, const C44Matrix& placement, CM2Scene* scene, void* lightArg, void (*lightCallback)(CM2Model*, CM2Lighting*, void*), State& s = S()) {
     if (!cfg.doodads || !scene) return;
     int32_t made = 0;
     for (Doodad& d : s.doodads) {
@@ -447,10 +444,9 @@ inline void UpdateDoodadFade(const FadeSettings& f, const C3Vector& cam, float d
 // The engine draws camera-relative: CM2Scene::Animate builds its view as Translate(-cameraPos) * (the Gx view matrix, which has no
 // translation of its own), so a model matrix is a plain world matrix. Raw Gx draws must do the same, or the geometry stays glued to
 // the camera while everything in the scene moves (what the first inn build did).
-inline void Draw(const Settings& cfg, const C44Matrix& placement, const C3Vector& cameraPos, const FadeSettings& fade) {
-    State& s = S();
+inline void Draw(const Settings& cfg, const C44Matrix& placement, const C3Vector& cameraPos, const FadeSettings& fade, State& s = S()) {
     if (!s.ok) return;
-    Relight(cfg);
+    Relight(cfg, s);
     // v43: the camera -> character line in WMO-local space (building triangles on it are left out of the draw)
     bool cut = fade.walls != 0 && fade.mode > 0 && s.focusActive;
     float la[3] = { 0, 0, 0 }, lb[3] = { 0, 0, 0 }, lradius = 0.0f, ltriMax = 0.0f;
@@ -556,8 +552,7 @@ inline void Draw(const Settings& cfg, const C44Matrix& placement, const C3Vector
 }
 
 // Forget everything without touching the scene models (the select scene frees them with itself).
-inline void Forget() {
-    State& s = S();
+inline void Forget(State& s = S()) {
     for (Material& m : s.materials) if (m.texture) HandleClose(reinterpret_cast<HOBJECT>(m.texture));
     s = State();
 }

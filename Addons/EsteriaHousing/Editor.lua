@@ -337,11 +337,8 @@ end
 
 local function Coins(copper) return GetCoinTextureString(copper) end
 
-local tiles = {}
-for i = 1, COLS * ROWS do
-  local t = CreateFrame("Button", nil, chest)
-  t:SetSize(TILE, TILE)
-  t:SetPoint("TOPLEFT", 64 + ((i - 1) % COLS) * (TILE + GAP), -50 - math.floor((i - 1) / COLS) * (TILE + GAP))
+-- Shared with the Shipyard. Selection and inventory remain with the caller.
+function H.StyleDecorTile(t)
   t.frame = H.Atlas(t:CreateTexture(nil, "BORDER"), "house-chest-list-item-default"); t.frame:SetAllPoints()
   local hl = H.ButtonTexture(t, "Highlight", "house-chest-list-item-active")
   if hl then hl:SetBlendMode("ADD") end
@@ -351,6 +348,33 @@ for i = 1, COLS * ROWS do
   t.thumb:SetPoint("TOPLEFT", 6, -6); t.thumb:SetPoint("BOTTOMRIGHT", -6, 14)
   t.count = t:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
   t.count:SetPoint("BOTTOMRIGHT", -6, 5)
+end
+
+function H.PaintDecorTile(t, decorId, fileDataId)
+  local thumb = H.THUMBNAILS and H.THUMBNAILS[H.SHOP_MODEL[decorId] or decorId]
+  if thumb then
+    t.thumb:SetTexture("retail/" .. thumb[1] .. ".blp"); t.thumb:SetTexCoord(0, thumb[2], 0, thumb[2])
+    t.thumb:Show(); t.model:Hide()
+  elseif fileDataId >= 2147483648 then -- a WMO decor (high bit) without a picture: no M2 to preview
+    t.thumb:Hide(); t.model:Hide()
+  else
+    t.thumb:Hide(); t.model:Show()
+    if t.fdid ~= fileDataId then
+      t.fdid = fileDataId
+      t.model:ClearModel()
+      t.model:SetModel(EsteriaHousing_DecorModelPath and EsteriaHousing_DecorModelPath(fileDataId)
+        or ("retail/" .. fileDataId .. ".m2"))
+      FitModel(t.model)
+    end
+  end
+end
+
+local tiles = {}
+for i = 1, COLS * ROWS do
+  local t = CreateFrame("Button", nil, chest)
+  t:SetSize(TILE, TILE)
+  t:SetPoint("TOPLEFT", 64 + ((i - 1) % COLS) * (TILE + GAP), -50 - math.floor((i - 1) / COLS) * (TILE + GAP))
+  H.StyleDecorTile(t)
   t:SetScript("OnClick", function(self)
     local e = self.entry
     if not e then return end
@@ -430,22 +454,7 @@ function H.RedrawDecor()
       else
         t.count:SetText(e.available); t:SetAlpha(e.available > 0 and 1 or 0.45)
       end
-      local thumb = H.THUMBNAILS and H.THUMBNAILS[H.SHOP_MODEL[e.decorId] or e.decorId]
-      if thumb then
-        t.thumb:SetTexture("retail/" .. thumb[1] .. ".blp"); t.thumb:SetTexCoord(0, thumb[2], 0, thumb[2])
-        t.thumb:Show(); t.model:Hide()
-      elseif e.fileDataId >= 2147483648 then -- a WMO decor (high bit) without a picture: no M2 to preview
-        t.thumb:Hide(); t.model:Hide()
-      else
-        t.thumb:Hide(); t.model:Show()
-        if t.fdid ~= e.fileDataId then
-          t.fdid = e.fileDataId
-          t.model:ClearModel()
-          t.model:SetModel(EsteriaHousing_DecorModelPath and EsteriaHousing_DecorModelPath(e.fileDataId)
-            or ("retail/" .. e.fileDataId .. ".m2"))
-          FitModel(t.model)
-        end
-      end
+      H.PaintDecorTile(t, e.decorId, e.fileDataId)
       t:Show()
     else
       t:Hide()

@@ -39,6 +39,9 @@ int32_t CSimpleModel::s_objectType;
 
 // Set by the inn character select (WoW/Source/Glue/CharacterSelection.cpp) to draw its room before the scene; null otherwise.
 void (*g_innSelectBackdropHook)(CSimpleModel*) = nullptr;
+// Optional world-object previews own their textures and doodads until the widget changes model.
+void (*g_previewWorldDraw)(CSimpleModel*, const C3Vector&) = nullptr;
+void (*g_previewWorldClear)(CSimpleModel*) = nullptr;
 
 // STATIC: 0x00DCE42C
 CDataAllocator CSimpleModel::s_allocator(sizeof(CSimpleModel), 3);
@@ -109,6 +112,7 @@ int32_t CSimpleModel::AdvanceTime() {
 // VERIFY: d4b291b5 auto
 // OFFSET: [0x0095F3A0, 0x0095F670, 0x0095F7D0]
 CSimpleModel::~CSimpleModel() {
+    if (g_previewWorldClear) g_previewWorldClear(this);
     ASECM3::Client::RemovePreviewModel(this->m_model);
     if (this->m_camera) {
         HandleClose(reinterpret_cast<HOBJECT>(this->m_camera));
@@ -516,6 +520,7 @@ void CSimpleModel::RenderModelImpl(CSimpleModel* simpleModel, bool offscreen) {
     ASECM3::Client::UpdatePreviewModel(simpleModel->m_model);
 
     if (simpleModel->m_pendingCameraIndex == 0xFFFFFFFF) {
+        if (g_previewWorldDraw) g_previewWorldDraw(simpleModel, cameraPos);
         if (g_innSelectBackdropHook) g_innSelectBackdropHook(simpleModel);
         simpleModel->GetScene()->Animate(cameraPos);
         simpleModel->GetScene()->Draw(M2PASS_0);
@@ -545,6 +550,7 @@ void CSimpleModel::LightingCallback(CM2Model* model, CM2Lighting* lighting, void
 // VERIFY: 45e34e76 manual
 // OFFSET: 0x009600E0
 void CSimpleModel::SetModel(CM2Model* model) {
+    if (g_previewWorldClear) g_previewWorldClear(this);
     if (model != this->m_model) ASECM3::Client::RemovePreviewModel(this->m_model);
     if (model) {
         model->m_refCount++;

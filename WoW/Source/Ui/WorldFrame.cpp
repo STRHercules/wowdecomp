@@ -1,3 +1,4 @@
+#include "Extensions/Housing/src/DeckObjects.h"
 #include "Engine/Source/Base/FrameBudget.h"
 #include "WoW/Source/WorldClient/RigidLayer.h"
 #include "Engine/Source/Base/SwapProfile.h"
@@ -662,6 +663,11 @@ uint32_t CGWorldFrame::GetHitTestFilterFlags(int32_t a1) {
 // VERIFY: d619b75b manual
 // OFFSET: 0x004F7A50
 void __stdcall CGWorldFrame::CursorTrackUnit(CGUnit_C* unit) {
+    if (DeckObjects::onDeck && DeckObjects::onDeck(unit->m_obj->m_guid.m_guid)) {
+        CursorResetMode();
+        return;
+    }
+
     CGPlayer_C* player = static_cast<CGPlayer_C*>(ClntObjMgrObjectPtr(ClntObjMgrGetActivePlayer(), TYPEMASK_PLAYER, __FILE__, __LINE__));
 
     if (!player) {

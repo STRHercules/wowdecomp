@@ -37,6 +37,7 @@
 #include "WoW/Source/WorldClient/CWorldMath.h"
 #include "WoW/Source/WorldClient/CWorldOcclusion.h"
 #include "WoW/Source/WorldClient/Map.h"
+#include "OceanFloor.h"
 #include "WoW/Source/WorldClient/MapArea.h"
 #include "WoW/Source/WorldClient/MapDoodadDef.h"
 #include "WoW/Source/WorldClient/MapObjDef.h"
@@ -1100,6 +1101,29 @@ void CMapChunk::Create(SIffChunk* headerChunk, bool a3) {
     this->m_topLeftCoords.y = 17066.666f - this->m_cOffset.x * 33.333332f;
     this->m_topLeftCoords.z = 0.0f;
     this->m_topLeftCoords.z = this->m_header->m_position.z;
+    // Modify the actual terrain before bounds, liquid occlusion, collision
+    // and GPU buffers are built. MCVT alternates 9 corners and 8 centers.
+    if (auto const* frame = OceanFloor::Find(s_mapId); frame && m_height) {
+        for (int i = 0; i < 145; ++i) {
+            int center = i % 17 >= 9;
+            int col = m_cOffset.x * 16 + 2 * (i % 17 - 9 * center) + center;
+            int row = m_cOffset.y * 16 + 2 * (i / 17) + center;
+            float old = m_topLeftCoords.z + m_height[i];
+            float floor = OceanFloor::Raised(*frame, col, row, old);
+            if (floor <= old) continue;
+            m_height[i] = floor - m_topLeftCoords.z;
+            if (!m_normals) continue;
+            // Differentiate across chunk boundaries as well as within them.
+            auto sample = [&](int x, int y) { return OceanFloor::Raised(*frame, x, y, -500.f); };
+            float nx = sample(col, row + 1) - sample(col, row - 1);
+            float ny = sample(col + 1, row) - sample(col - 1, row);
+            float nz = 25.f / 6.f;
+            float k = 127.f / sqrtf(nx * nx + ny * ny + nz * nz);
+            m_normals[i * 3] = int8_t(nx * k);
+            m_normals[i * 3 + 1] = int8_t(ny * k);
+            m_normals[i * 3 + 2] = int8_t(nz * k);
+        }
+    }
     this->m_lowQualityTexMap = this->m_header->m_lowQualityTextureMap;
     this->m_predTexture = reinterpret_cast<uint8_t*>(&this->m_header->m_predTex);
 

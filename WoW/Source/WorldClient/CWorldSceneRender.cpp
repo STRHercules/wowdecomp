@@ -165,7 +165,34 @@ bool SeamlessOceanBlocks(const C3Vector& from, const C3Vector& to) {
 // it exactly like a tile's ocean. Rebuilt every frame from the cell list.
 class OpenOceanGeomFactory : public Liquid::IGeomFactory {
     public:
-    std::vector<C2Vector> m_cells; // world (x, y) of each cell's top-left corner
+    struct Rect { float x, y, sizeX, sizeY; };
+    std::vector<Rect> m_cells;
+
+    // Keep waves around islands right up to the low-detail coastline.
+    // Only fully submerged cells qualify. Merge adjacent cells into strips.
+    void AddWater(float x, float y, const int16_t* heights) {
+        constexpr float tile = 1600.f / 3.f;
+        constexpr float step = tile / 16;
+        if (m_cells.size() >= 16383) return;
+        if (!heights) {
+            m_cells.push_back({x, y, tile, tile});
+            return;
+        }
+        for (int r = 0; r < 16; ++r) {
+            int start = -1;
+            for (int c = 0; c <= 16; ++c) {
+                const auto* h = heights + 17 * r + c;
+                const bool wet = c < 16 && h[0] <= 0 && h[1] <= 0 && h[17] <= 0 && h[18] <= 0 &&
+                    heights[289 + 16 * r + c] <= 0;
+                if (wet && start < 0) start = c;
+                if (!wet && start >= 0) {
+                    if (m_cells.size() >= 16383) return;
+                    m_cells.push_back({x - r * step, y - start * step, step, (c - start) * step});
+                    start = -1;
+                }
+            }
+        }
+    }
 
     void Release() override {
     }
@@ -178,7 +205,6 @@ class OpenOceanGeomFactory : public Liquid::IGeomFactory {
     }
 
     void GetBuffers(EGxVertexBufferFormat format, CGxBuf** vertexBuf, CGxBuf** indexBuf, CGxBatch* batch) override {
-        constexpr float kTile = 1600.0f / 3.0f;
         uint32_t count = static_cast<uint32_t>(this->m_cells.size());
         uint32_t stride = GxVertexSize(format);
         *vertexBuf = g_theGxDevicePtr->BufStream(GxPoolTarget_Vertex, stride, count * 4);
@@ -194,11 +220,11 @@ class OpenOceanGeomFactory : public Liquid::IGeomFactory {
         bool hasTex1 = GxVertexHasAttrib(format, GxVA_TexCoord1);
 
         for (uint32_t cell = 0; cell < count; cell++) {
-            const C2Vector& corner = this->m_cells[cell];
+            const Rect& corner = this->m_cells[cell];
 
             for (uint32_t k = 0; k < 4; k++) {
                 char* v = data + (cell * 4 + k) * stride;
-                C3Vector pos(corner.x - (k & 1 ? kTile : 0.0f), corner.y - (k & 2 ? kTile : 0.0f), 0.0f);
+                C3Vector pos(corner.x - (k & 1 ? corner.sizeX : 0.0f), corner.y - (k & 2 ? corner.sizeY : 0.0f), 0.0f);
                 *reinterpret_cast<C3Vector*>(v + GxVertexAttribOffset(format, GxVA_Position)) = pos;
 
                 if (hasNormal) {
@@ -271,8 +297,9 @@ static void RenderOpenOcean() {
         for (int32_t col = eyeCol - reach; col <= eyeCol + reach; col++) {
             bool inFrame = row >= 0 && row < 64 && col >= 0 && col < 64;
 
-            if (!inFrame || !(CMap::m_areaInfo[64 * row + col].m_flags & 1)) {
-                s_factory.m_cells.push_back(C2Vector(kOrigin - row * kTile, kOrigin - col * kTile));
+            if (!inFrame || !(CMap::m_areaInfo[64 * row + col].m_flags & 1) ||
+                !CMap::GetLoadedArea(col, row)) {
+                s_factory.AddWater(kOrigin - row * kTile, kOrigin - col * kTile, TerrainHorizon::CoastHeights(col, row));
             }
         }
     }
@@ -632,6 +659,7 @@ void CWorldScene::Render(const C3Vector& cameraPos, float time) {
 
         if ((CWorld::enables & 0x1000000) && CWorldScene::s_liquidRenderer) {
             CWorldScene::s_liquidRenderer->Flush(CWorldScene::s_activeWorldView, 0);
+            if (!s_liquidTypeId && !s_viewerMapObjDef) TerrainHorizon::BlendOcean();
         }
     }
 

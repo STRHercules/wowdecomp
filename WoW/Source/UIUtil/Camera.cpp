@@ -2384,7 +2384,14 @@ void CGCamera::CalcTargetCamera(CGObject_C* target, uint32_t time) {
     // STATIC: 0x00C24EA8
     static uint8_t s_aboveFlightBounds;
 
-    if (flightLower <= safePos.z) {
+    // Flight bounds also act as a void camera. A submerged target can
+    // legitimately swim below them in deep ocean trenches.
+    int32_t waterType, waterFlags;
+    float surface;
+    bool const submerged = safePos.z < flightLower && target &&
+        World::QueryObjectLiquid(target->m_worldObject, &waterType, &surface, &waterFlags) &&
+        safePos.z < surface;
+    if (flightLower <= safePos.z || submerged) {
         s_aboveFlightBounds = 1;
     } else {
         safePos = C3Vector(this->m_targetPosition.x, this->m_targetPosition.y, flightLower);

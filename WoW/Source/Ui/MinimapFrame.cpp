@@ -44,6 +44,7 @@
 #include "Engine/Source/Services/Camera.h"
 #include "Engine/Source/Gx/Gx.h"
 #include "WoW/Source/WorldClient/World.h"
+#include "WoW/Source/WorldClient/OceanAtlas.h"
 #include "WoW/Source/Ui/WorldMap.h"
 #include "WoW/Source/Ui/BattlefieldInfo.h"
 #include "WoW/Source/Client.h"
@@ -202,6 +203,9 @@ static const float s_indoorZoomRadius[6] = { 150.0f, 120.0f, 90.0f, 60.0f, 40.0f
 
 // STATIC: 0x00AF4E48
 static int32_t s_mapId = -1;
+// MinimapUpdate updates s_mapId before outdoor tiles are selected.
+static int32_t s_outdoorTileMap = -1;
+static CTexture* s_oceanFallback = nullptr;
 
 // STATIC: 0x00AF4E4C
 static int32_t s_outdoorZoom = 3;
@@ -991,7 +995,7 @@ void MinimapShutdown() {
     s_playerPosition.y = FLT_MAX;
     s_tileMaxY = -1;
     s_tileMinY = -1;
-    s_mapId = -1;
+    s_mapId = s_outdoorTileMap = -1;
     s_tileMaxX = -1;
     s_tileMinX = -1;
     s_mapObjId = 0;
@@ -1120,11 +1124,21 @@ void MINIMAPTILE::BuildQuad(const CRect& rect, uint32_t index, const C2Vector* c
 // VERIFY: 92f7692a auto
 // OFFSET: 0x0057E540
 void MINIMAPTILE::Render(uint32_t index, const CImVector* color) {
-    if (!(this->m_flags & 1) || !this->m_texture) {
+    if (!(this->m_flags & 1)) {
         return;
     }
 
-    CGxTex* gxTex = TextureGetGxTex(this->m_texture, 0, nullptr);
+    CGxTex* gxTex = this->m_texture ? TextureGetGxTex(this->m_texture, 0, nullptr) : nullptr;
+    // Keep the mask intact while streaming. Never store the substitute in a
+    // tile slot: a late coastline must win as soon as its texture is ready.
+    if (!gxTex && OceanAtlas::Find(s_outdoorTileMap)) {
+        if (!s_oceanFallback) {
+            CStatus status;
+            s_oceanFallback = TextureCreate("Textures\\Minimap\\67ba43d493e62a8fad5de319e6d4cb05.blp",
+                CGxTexFlags(GxTex_Linear, 0, 0, 0, 0, 0, 1), &status, 1);
+        }
+        if (s_oceanFallback) gxTex = TextureGetGxTex(s_oceanFallback, 1, nullptr);
+    }
 
     if (!gxTex) {
         return;
@@ -1275,7 +1289,7 @@ static void SetupTextureHandles(const int32_t* tile, int32_t reset, MINIMAPTILE*
             int32_t y = tile[1] + s_tileOffsets[i][1];
 
             for (uint32_t j = 0; j < 4; j++) {
-                if (tiles[j].m_x == x && tiles[j].m_y == y) {
+                if (tiles[j].m_texture && tiles[j].m_x == x && tiles[j].m_y == y) {
                     if (j != i) {
                         if (tiles[i].m_texture) {
                             HandleClose(reinterpret_cast<HOBJECT>(tiles[i].m_texture));
@@ -1288,6 +1302,7 @@ static void SetupTextureHandles(const int32_t* tile, int32_t reset, MINIMAPTILE*
                     }
 
                     tiles[i].m_flags |= 2;
+                    break;
                 }
             }
         }
@@ -1304,12 +1319,11 @@ static void SetupTextureHandles(const int32_t* tile, int32_t reset, MINIMAPTILE*
         char path[260];
         MinimapBuildSource(source, path, sizeof(path));
 
+        if (tiles[i].m_texture) {
+            HandleClose(reinterpret_cast<HOBJECT>(tiles[i].m_texture));
+            tiles[i].m_texture = nullptr;
+        }
         if (path[0]) {
-            if (tiles[i].m_texture) {
-                HandleClose(reinterpret_cast<HOBJECT>(tiles[i].m_texture));
-                tiles[i].m_texture = nullptr;
-            }
-
             CStatus status;
             CTexture* texture = TextureCreate(path, CGxTexFlags(GxTex_Linear, 0, 0, 0, 0, 0, 1), &status, 1);
             tiles[i].m_flags |= 2;
@@ -1325,7 +1339,7 @@ static void SetupTextureHandles(const int32_t* tile, int32_t reset, MINIMAPTILE*
 // VERIFY: db65bbd1 manual
 // OFFSET: 0x007F5930
 static int32_t MinimapUpdatePosition(int32_t mapId, const C3Vector* position, C2Vector* center, float* scale, MINIMAPTILE* tiles) {
-    int32_t mapChanged = mapId != s_mapId;
+    int32_t mapChanged = mapId != s_outdoorTileMap;
     s_playerPosition = *position;
     s_mapId = mapId;
     UpdatePointsOfInterest();
@@ -1357,8 +1371,9 @@ static int32_t MinimapUpdatePosition(int32_t mapId, const C3Vector* position, C2
         }
     }
 
-    if ((s_updateFlags & 1) || s_tileMinX != baseTile[0] || s_tileMinY != baseTile[1] || s_tileMaxX != endX || s_tileMaxY != endY) {
+    if (mapChanged || (s_updateFlags & 1) || s_tileMinX != baseTile[0] || s_tileMinY != baseTile[1] || s_tileMaxX != endX || s_tileMaxY != endY) {
         SetupTextureHandles(baseTile, mapChanged, tiles);
+        s_outdoorTileMap = mapId;
         s_tileMinX = baseTile[0];
         s_tileMinY = baseTile[1];
         s_tileMaxX = endX;
@@ -3649,6 +3664,11 @@ void RefreshWorldStatePOIs(uint32_t state) {
 // VERIFY: ac080634 manual
 // OFFSET: 0x0057BD90
 void CGMinimapFrame::ShutdownGame() {
+    if (s_oceanFallback) {
+        HandleClose(reinterpret_cast<HOBJECT>(s_oceanFallback));
+        s_oceanFallback = nullptr;
+    }
+    s_outdoorTileMap = -1;
     if (s_maskTexture) {
         HandleClose(reinterpret_cast<HOBJECT>(s_maskTexture));
     }

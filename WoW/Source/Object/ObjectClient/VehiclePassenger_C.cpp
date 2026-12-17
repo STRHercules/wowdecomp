@@ -1,3 +1,5 @@
+#include "ShipRig.h"
+#include "ShipShot.h"
 #include "VehiclePassenger_C.h"
 #include "Engine/Source/Base/CDataStore.h"
 #include "Engine/Source/Base/ObjectAlloc.h"
@@ -416,6 +418,9 @@ int32_t CVehiclePassenger_C::ChooseSeatExitAnim(uint32_t flags, uint32_t* anim) 
 // VERIFY: f673db8c auto
 // OFFSET: 0x00747B20
 int32_t CVehiclePassenger_C::GetLowerAnim(const VehicleSeatRec* seat) const {
+    if (auto* rig = HelmRig(m_transitionVehicleGuid.m_guid, m_transitionSeat); m_state == 3 && rig && rig->stance >= 0)
+        return rig->stance;
+
     if (!seat) {
         return 506;
     }
@@ -769,6 +774,9 @@ void CVehiclePassenger_C::StartAddingPendingRescueTransitions() {
 // VERIFY: f56a1f77 auto
 // OFFSET: 0x00747BD0
 int32_t CVehiclePassenger_C::GetUpperAnim(const VehicleSeatRec* seat) const {
+    if (auto* rig = HelmRig(m_transitionVehicleGuid.m_guid, m_transitionSeat); m_state == 3 && rig && rig->stance >= 0)
+        return ANIM_COUNT;
+
     if (!seat || this->m_state != 3 || !(seat->m_flags & 0x4)) {
         return ANIM_COUNT;
     }
@@ -1914,6 +1922,29 @@ void CVehiclePassenger_C::UpdateModel() {
             parent = nullptr;
             attachment = 0;
         }
+    }
+
+    // Use this passenger's replicated local transform, never a shared seat record, for movable guns.
+    if (vehicle && m_state == 3 && ShipShot::Mounted(m_unit->m_obj->m_entryID) &&
+        m_unit->GetTransportGUID() == vehicle->m_obj->m_guid.m_guid && ShipIndex(vehicle->m_obj->m_entryID) >= 0) {
+        position = m_unit->m_movementData.m_position * vehicle->GetMatrix();
+        facing = vehicle->GetFacing() + m_unit->m_movementData.m_facing;
+        scale = m_unit->GetTrueScale();
+        up = C3Vector(0, 0, 1);
+        attachment = 0;
+        parent = nullptr;
+        useMatrix = 0;
+    }
+
+    // Fits use absolute ship-local yards, independent of the model's bone and display scale.
+    if (auto* rig = HelmRig(m_transitionVehicleGuid.m_guid, m_transitionSeat); rig && vehicle && m_state == 3) {
+        position = C3Vector(rig->x, rig->y, rig->z) * vehicle->GetMatrix();
+        facing = vehicle->GetFacing() + rig->yaw;
+        scale = m_unit->GetTrueScale();
+        up = C3Vector(0, 0, 1);
+        attachment = 0;
+        parent = nullptr;
+        useMatrix = 0;
     }
 
     if (model->m_attachParent != parent || model->m_attachmentId != attachment) {

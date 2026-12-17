@@ -1,3 +1,4 @@
+#include "WoW/Source/Object/ObjectClient/ShipArt.h"
 #include "Engine/Source/Retail/BodyShape.h"
 #include "Extensions/ASECM3/client/UnitWorldBinding.h"
 #include "WoW/Common/ComponentCore/RetailRace.h"
@@ -1425,6 +1426,26 @@ int32_t CGUnit_C::Animate(float elapsed) {
     }
 
     CMovement_C* movement = this->m_movement;
+
+    // The ship's transport matrix is yaw-only. Swimming pitch inherited on a helm
+    // transition would lift the bow away from the collision mesh and the passengers.
+    if (ShipIndex(this->m_obj->m_entryID) >= 0) {
+        this->m_groundNormal = C3Vector(0.0f, 0.0f, 1.0f);
+        if (CM2Model* hull = this->GetObjectModel())
+        {
+            C44Matrix frame = C44Matrix::RotationAroundZ(this->GetRenderFacing());
+            const auto pos = this->GetPosition();
+            frame.d0 = pos.x;
+            frame.d1 = pos.y;
+            frame.d2 = pos.z;
+            C44Matrix art = ShipArt(this->m_obj->m_entryID);
+            art.Scale(this->GetTrueScale());
+            hull->SetWorldTransform(art * frame);
+        }
+        sExtensionMgr->OnUnitWorldTransformUpdated(this, elapsed);
+        this->UpdateMountTransitionModel();
+        return 1;
+    }
 
     if (!this->m_kyrianFlightTransition && (movement->m_flags & 0x2200000) && ((movement->m_flags & 0x3) || (this->m_animStateFlags & 0x7))) {
         C44Matrix matrix;
@@ -8698,7 +8719,17 @@ void CGUnit_C::VehiclePassengerOnUninit() {
 // VERIFY: 014f995c auto
 // OFFSET: 0x0074B8B0
 int32_t CGUnit_C::HasVehicleTransport() const {
-    uint32_t high = static_cast<uint32_t>(this->m_movementData.m_transportGuid.m_guid >> 32);
+    const uint64_t guid = this->m_movementData.m_transportGuid.m_guid;
+    uint32_t high = static_cast<uint32_t>(guid >> 32);
+
+    // A ship can carry a player in its coordinate frame without controlling their input.
+    // Keep the actual transport GUID for movement, collision and network updates.
+    if ((high & 0xF0F00000) == 0xF0500000 && static_cast<uint8_t>(this->m_movementData.m_transportSeat) == 0xFF) {
+        const uint32_t entry = static_cast<uint32_t>(guid >> 24) & 0xFFFFFF;
+        if (ShipIndex(entry) >= 0)
+            return 0;
+    }
+
     return (high & 0xF0F00000) == 0xF0500000 || (!(high & 0xF0000000) && ((high & 0xF07FFFFF) | static_cast<uint32_t>(this->m_movementData.m_transportGuid.m_guid)));
 }
 

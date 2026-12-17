@@ -41,16 +41,16 @@ PATCHES = {
         # the strip: Esteria's five buttons sit after Collections (Transmog lives in the Collections window, the
         # Manastorm in the Adventure Finder behind the Dungeon Finder button)
         ('MicroButtonFor("MainMenu"), (MicroButtonFor("Help")),',
-         'MicroButtonFor("Cosmetics"), MicroButtonFor("Flight"), MicroButtonFor("Fate"), MicroButtonFor("Legacy"), MicroButtonFor("Radio"), MicroButtonFor("Neighborhood"),\n    MicroButtonFor("Battlemon"),\n    MicroButtonFor("MainMenu"), (MicroButtonFor("Help")),', 1),
+         'MicroButtonFor("Cosmetics"), MicroButtonFor("Flight"), MicroButtonFor("Fate"), MicroButtonFor("Legacy"), MicroButtonFor("Radio"), MicroButtonFor("Neighborhood"),\n    MicroButtonFor("Ship"), MicroButtonFor("Battlemon"),\n    MicroButtonFor("MainMenu"), (MicroButtonFor("Help")),', 1),
         ('-- The strip\'s default anchor allows for an eleventh button, which Pets & Mounts now supplies.',
          'for i = #MICRO_BUTTONS, 1, -1 do\n'
          '    if MICRO_BUTTONS[i] == _G.CollectionsMicroButton then table.remove(MICRO_BUTTONS, i) end\n'
          'end\n\n'
          '-- The strip\'s default anchor allows for an eleventh button, which Pets & Mounts now supplies.', 1),
         # seven more buttons of 26 px each: the strip starts further left
-        ("-180", "-388", 3),
+        ("-180", "-414", 3),
         # one row, however many buttons the profile's saved column count allows
-        ("local columns = math.floor(tonumber(config.columns) or 12)", "local columns = math.floor(math.max(tonumber(config.columns) or 12, 18))", 1),
+        ("local columns = math.floor(tonumber(config.columns) or 12)", "local columns = math.floor(math.max(tonumber(config.columns) or 12, 19))", 1),
         # atlas rows for the new sheets
         ("-- The fifth field names the file: DragonUI's colour sheet predates the professions icon.",
          '''for _, spec in pairs(addon.EsteriaMicro or {}) do
@@ -208,6 +208,15 @@ def house(d, S, c):
     house_at(d, 32 * S, 41 * S, S, c)
 
 
+def ship(d, S, c):
+    # Pennant, mast, sails, hull and wake in the same four states as the strip.
+    for points in ([(30,14),(46,18),(30,22)], [(30,17),(33,17),(33,51),(30,51)],
+                   [(27,24),(27,48),(8,48)], [(36,24),(54,47),(36,47)],
+                   [(7,52),(57,52),(48,62),(16,62)]):
+        d.polygon([(x*S,y*S) for x,y in points], fill=c)
+    d.line([(x*S,y*S) for x,y in [(12,68),(22,65),(32,68),(42,65),(52,68)]], fill=c, width=2*S)
+
+
 def pokeball(d, S, c):
     # a Poke Ball: the Battlemon mark (top half in the state tint, a dark band, a white button)
     edge = (60, 40, 10, 255)
@@ -289,6 +298,7 @@ def main():
     entries = patched_dragonui(args.client)
     entries[DUI + "modules" + B + "esteria_microbuttons.lua"] = (REPO / "Addons" / "EsteriaShell" / "esteria_microbuttons.lua").read_bytes()
     entries[DUI + "Textures" + B + "Micromenu" + B + "esteria-transmog.tga"] = tga(sheet(tunic))
+    entries[DUI + "Textures" + B + "Micromenu" + B + "esteria-ship.tga"] = tga(sheet(ship))
     entries[DUI + "Textures" + B + "Micromenu" + B + "esteria-flight.tga"] = tga(sheet(wing))
     entries[DUI + "Textures" + B + "Micromenu" + B + "esteria-speed.tga"] = tga(sheet(speed))
     entries[DUI + "Textures" + B + "Micromenu" + B + "esteria-fate.tga"] = tga(sheet(compass))

@@ -1,3 +1,4 @@
+#include "WoW/Source/Object/ObjectClient/ShipArt.h"
 #include "UnitVehicle_C.h"
 #include "Engine/Source/Base/CDataStore.h"
 #include "Engine/Source/FrameScript/FrameScript.h"
@@ -445,6 +446,13 @@ void CGUnit_C::VehiclePassengerOnUpdateTransport(WOWGUID transport, uint8_t seat
             }
         }
     } else {
+        vehicle = nullptr;
+    }
+
+    // A walker uses the hull's movement frame without a vehicle pose or camera.
+    // Still finish any transition from a real seat.
+    if (vehicle && seat == 0xFF && ShipIndex(vehicle->m_obj->m_entryID) >= 0) {
+        guid = WOWGUID();
         vehicle = nullptr;
     }
 

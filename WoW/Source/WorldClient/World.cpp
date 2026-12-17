@@ -32,6 +32,7 @@
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
 #include "Engine/Source/Gx/CGxMatrixStack.h"
 #include "Engine/Source/Gx/CGxVertexPC.h"
+#include "Engine/Source/Gx/CGxVertexPCT.h"
 #include "Engine/Source/Tempest/CWFrustum.h"
 #include "Engine/Source/Gx/Gx.h"
 #include "Engine/Source/Gx/Types.h"
@@ -119,6 +120,7 @@
 #include "WoW/Source/WorldClient/WorldParam.h"
 #include "WoW/Source/WorldClient/TerrainStreamRadius.h"
 #include "WoW/Source/WorldClient/TerrainHorizon.h"
+#include "WoW/Source/WorldClient/OceanAtlas.h"
 #include "OpaqueBatchRun.h"
 #include "Engine/Source/Gx/GxRigid.h"
 #include "WoW/Source/WorldClient/WorldView.h"
@@ -3342,6 +3344,8 @@ namespace {
 
     void PrepareTerrainCoverage() {
         detailRadius = 0;
+        // Submerged views have no horizon geometry to replace terrain.
+        if (s_liquidTypeId) return;
         if (!TerrainHorizon::useDetailRadius || !TerrainHorizon::enabled || !g_horizonOnlyTiles ||
             !CWorldParam::cvar_terrainDetailDistance || g_theGxDevicePtr->DeviceApi() != GxApi_Vulkan ||
             !(CWorld::enables & Enable_LowDetail) || (CWorld::enables & Enable_ShowNormals)) return;
@@ -6045,9 +6049,162 @@ void CWorldScene::CullModelRecursive(CM2Model* model) {
     }
 }
 
+// The normal liquid pass ends at the scene far plane. Give the horizon
+// its own continuous sea-level depth surface, behind normal terrain and
+// waves but in front of submerged WDL geometry. No per-ADT water budget.
+static void DrawHorizonOcean(bool transition) {
+    const auto& eye = CWorldScene::s_activeWorldView;
+    if (eye.z < 0.f || !(CWorld::enables & Enable_Water) || !OceanAtlas::Find(s_mapId)) return;
+
+    auto* device = g_theGxDevicePtr;
+    const float farZ = World::s_farClip * World::s_horizonFarClipScale;
+    const auto& light = *DayNight::GetInfo();
+    const auto& deep = light.m_bands.m_waterColors[3];
+    const auto& haze = light.m_fog.m_color;
+    // Concentric rings keep the water dark at the normal liquid cutoff
+    // and blend into the sky at the horizon, including wide camera angles.
+    constexpr unsigned sides = 96, rings = 12;
+    constexpr unsigned vertices = (rings + 1) * sides, indices = rings * sides * 6;
+    // Both passes interpolate the very same colours. Split the inner
+    // rings by scene distance so even a long horizon has a smooth join.
+    const float scene = World::s_farClip;
+    const float radii[rings + 1] = {0.f, .36f * scene, .44f * scene, .52f * scene,
+        .60f * scene, .68f * scene, .76f * scene, .84f * scene, .35f * farZ,
+        .55f * farZ, .8f * farZ, farZ, 4.f * farZ};
+    constexpr uint8_t opacity[rings + 1] = {0, 0, 17, 62, 128, 193, 238, 255, 255, 255, 255, 255, 255};
+    float blends[rings + 1] = {};
+    for (unsigned i = 0; i <= 7; ++i) {
+        const float f = radii[i] / farZ;
+        blends[i] = f < .08f ? .02f + .25f * f :
+            f < .18f ? .04f + .5f * (f - .08f) : .09f + (.16f / .17f) * (f - .18f);
+    }
+    blends[8] = .25f;
+    blends[9] = .48f;
+    blends[10] = .8f;
+    blends[11] = blends[12] = 1.f;
+    // Sit just above the animated waves without raising the waterline
+    // when the camera is right down on deck.
+    const float z = transition ? std::min(1.25f, eye.z * .01f) : 0.f;
+    CGxBuf* vb = device->BufStream(GxPoolTarget_Vertex, sizeof(CGxVertexPC), vertices);
+    CGxBuf* ib = device->BufStream(GxPoolTarget_Index, sizeof(uint16_t), indices);
+    auto* v = reinterpret_cast<CGxVertexPC*>(device->BufLock(vb));
+    auto* idx = reinterpret_cast<uint16_t*>(device->BufLock(ib));
+    for (unsigned side = 0; side < sides; ++side) {
+        const float angle = side * (6.2831853f / sides);
+        const float dx = cosf(angle), dy = sinf(angle);
+        for (unsigned ring = 0; ring <= rings; ++ring) {
+            const unsigned i = ring * sides + side;
+            auto blend = [t = blends[ring]](float a, float b) { return uint8_t(a + t * (b - a)); };
+            v[i].p = C3Vector(eye.x + radii[ring] * dx, eye.y + radii[ring] * dy, z);
+            v[i].c = CImVector(blend(deep.b, haze.b), blend(deep.g, haze.g), blend(deep.r, haze.r), transition ? opacity[ring] : 255);
+            if (!ring) continue;
+            const unsigned j = ring * sides + (side + 1) % sides;
+            *idx++ = uint16_t(i - sides); *idx++ = uint16_t(i); *idx++ = uint16_t(j);
+            *idx++ = uint16_t(i - sides); *idx++ = uint16_t(j); *idx++ = uint16_t(j - sides);
+        }
+    }
+    device->BufUnlock(vb, 0);
+    device->BufUnlock(ib, 0);
+    vb->m_hasData = ib->m_hasData = 1;
+    device->RsPush();
+    device->RsSet(GxRs_Texture0, static_cast<void*>(nullptr));
+    device->RsSet(GxRs_Texture1, static_cast<void*>(nullptr));
+    GxRsSet(GxRs_Fog, 0);
+    GxRsSet(GxRs_Lighting, 0);
+    GxRsSet(GxRs_Culling, 0);
+    GxRsSet(GxRs_BlendingMode, transition ? GxBlend_Alpha : 0);
+    GxUpdateAlphaRef(GxRs_AlphaRef);
+    GxRsSet(GxRs_DepthTest, 3);
+    GxRsSet(GxRs_DepthWrite, transition ? 0 : 1);
+    GxPrimVertexPtr(vb, GxVBF_PC);
+    device->PrimIndexPtr(ib);
+    CGxBatch batch;
+    batch.m_primType = GxPrim_Triangles;
+    batch.m_start = transition ? sides * 6 : 0;
+    batch.m_count = indices - batch.m_start;
+    batch.m_minIndex = 0;
+    batch.m_maxIndex = vertices - 1;
+    device->Draw(&batch, 1);
+    device->RsPop();
+}
+
+// Run after the liquid queue, independent of which material rendered each
+// tile. The normal scene depth, including DrawCoastDepth, protects land.
+void TerrainHorizon::BlendOcean() {
+    const auto& eye = CWorldScene::s_activeWorldView;
+    if (eye.z <= 0.f || !OceanAtlas::Find(s_mapId) || !(CWorld::enables & Enable_LowDetail)) return;
+    C44Matrix matrix;
+    matrix.Translate(C3Vector(-eye.x, -eye.y, -eye.z));
+    g_theGxDevicePtr->XformPushAndSet(GxXform_World, matrix);
+    DrawHorizonOcean(true);
+    GxXformPop(GxXform_World);
+}
+
+// Horizon colour uses a reserved viewport depth range. Without a matching
+// scene-depth silhouette, liquid drawn later always wins over that colour,
+// even for water behind a mountain. Replay just the overlapping land cells.
+static void DrawCoastDepth(CMapAreaLow* area, float nearDepth) {
+    const auto& eye = CWorldScene::s_activeWorldView;
+    const auto& n = CWorldScene::camPlane.n;
+    const auto& sphere = area->m_sphere;
+    const float depth = n.x * (sphere.c.x - eye.x) + n.y * (sphere.c.y - eye.y) + n.z * (sphere.c.z - eye.z);
+    if (depth - sphere.r >= World::s_farClip || depth + sphere.r <= nearDepth) return;
+
+    const int x = area->m_index.x, y = area->m_index.y;
+    const int slot = y * 64 + x;
+    const bool loaded = CMap::s_lowDetail.m_areas[slot] == area && CMap::GetLoadedArea(x, y);
+    if (loaded && (!detailRadius || coverage[slot] != area)) return;
+
+    uint16_t skip[16] = {};
+    unsigned count = 0;
+    for (int row = 0; row < 16; ++row) {
+        for (int col = 0; col < 16; ++col) {
+            const auto* h = area->m_heights + 17 * row + col;
+            const float dx = area->m_topLeft.x - (row + .5f) * (100.f / 3.f) - eye.x;
+            const float dy = area->m_topLeft.y - (col + .5f) * (100.f / 3.f) - eye.y;
+            const float z0 = n.z * (area->m_bbox.b.z - eye.z);
+            const float z1 = n.z * (area->m_bbox.t.z - eye.z);
+            const bool submerged = h[0] <= 0 && h[1] <= 0 && h[17] <= 0 && h[18] <= 0 &&
+                area->m_heights[289 + 16 * row + col] <= 0;
+            if (submerged || !TerrainHorizon::Covered(col, row, area->m_holes) ||
+                (loaded && !TerrainHorizon::Outside(dx, dy, detailRadius)) ||
+                n.x * dx + n.y * dy + std::min(z0, z1) <= nearDepth + 25.f) {
+                skip[row] |= uint16_t(1u << col);
+            } else {
+                count += 12;
+            }
+        }
+    }
+    if (!count) return;
+
+    auto* device = g_theGxDevicePtr;
+    auto* vb = area->m_block ? area->m_block->m_buf : nullptr;
+    if (!vb || !vb->m_hasData || !vb->m_valid) {
+        vb = device->BufStream(GxPoolTarget_Vertex, sizeof(CGxVertexPCT), 545);
+        CMap::BuildLowDetailGridVertices(area, vb);
+    }
+    GxPrimVertexPtr(vb, GxVBF_PCT);
+    auto* ib = device->BufStream(GxPoolTarget_Index, sizeof(uint16_t), count);
+    CMap::BuildLowDetailGridIndices(skip, 0, ib);
+    device->PrimIndexPtr(ib);
+    CGxBatch batch{};
+    batch.m_primType = GxPrim_Triangles;
+    batch.m_count = count;
+    batch.m_maxIndex = 544;
+    device->Draw(&batch, 1);
+}
+
 // VERIFY: 545e3065 manual
 // OFFSET: 0x00795F80
 void CWorldScene::RenderHorizon() {
+    // Match the sky pass at the camera waterline. Drain both queues so
+    // resurfacing starts with only the current view's distant geometry.
+    if (s_liquidTypeId) {
+        sortTable.m_horizonChunkList.UnlinkAll();
+        sortTable.m_horizonMapObjList.UnlinkAll();
+        return;
+    }
+
     C44Matrix savedProjection;
     C44Matrix projection;
     CWorldScene::BuildHorizonProjection(&projection);
@@ -6065,11 +6222,16 @@ void CWorldScene::RenderHorizon() {
     world.Translate(C3Vector(-CWorldScene::s_activeWorldView.x, -CWorldScene::s_activeWorldView.y, -CWorldScene::s_activeWorldView.z));
     g_theGxDevicePtr->XformPushAndSet(GxXform_World, world);
 
+    DrawHorizonOcean(false);
+    const bool ocean = OceanAtlas::Find(s_mapId) && s_activeWorldView.z > 0.f && (CWorld::enables & Enable_Water);
+    static std::vector<CMapAreaLow*> coastDepth;
+    coastDepth.clear();
     CMapAreaLow* nextArea;
 
     for (CMapAreaLow* area = CWorldScene::sortTable.m_horizonChunkList.Head(); area; area = nextArea) {
         nextArea = CWorldScene::sortTable.m_horizonChunkList.Next(area);
         CMap::RenderLowDetail(area);
+        if (ocean && area->m_indexCount && area->m_bbox.t.z > 0.f) coastDepth.push_back(area);
         area->m_horizonLink.Unlink();
     }
 
@@ -6114,6 +6276,24 @@ void CWorldScene::RenderHorizon() {
     g_theGxDevicePtr->RsPop();
     GxXformSetViewport(minX, maxX, minY, maxY, minZ, maxZ);
     g_theGxDevicePtr->XformSetProjection(savedProjection);
+
+    if (!coastDepth.empty()) {
+        const float detail = CWorldParam::cvar_terrainDetailDistance ?
+            CWorldParam::cvar_terrainDetailDistance->m_floatValue : World::s_farClip;
+        const float nearDepth = std::min(World::s_farClip - 50.f, std::max(detail * .5f, 100.f));
+        g_theGxDevicePtr->RsPush();
+        g_theGxDevicePtr->XformPushAndSet(GxXform_World, world);
+        GxRsSet(GxRs_ColorWrite, 0);
+        GxRsSet(GxRs_DepthWrite, 1);
+        GxRsSet(GxRs_DepthTest, 3);
+        GxRsSet(GxRs_Culling, 0);
+        GxRsSet(GxRs_BlendingMode, 0);
+        GxRsSet(GxRs_Lighting, 0);
+        for (auto* area : coastDepth) DrawCoastDepth(area, nearDepth);
+        GxXformPop(GxXform_World);
+        g_theGxDevicePtr->RsPop();
+        coastDepth.clear();
+    }
 }
 
 // VERIFY: 8f0548db manual

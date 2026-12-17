@@ -1,3 +1,4 @@
+#include "WoW/Source/Object/ObjectClient/Unit_C.h"
 #include <chrono>
 #include "Engine/Source/Base/TurnCosts.h"
 #include <cstdio>
@@ -4906,6 +4907,9 @@ bool CMap::GetMapObjFacets(CAaBox* queryBox, CAaBox* box, World::FacetData* face
     }
 
     for (CMapObjDef* def = CMap::mapObjDefHash.m_fulllist.Head(); def; def = CMap::mapObjDefHash.m_fulllist.Next(def)) {
+        // Moving ship WMOs use the vehicle GUID. Do not block their own active mover.
+        if (def->m_objectGuid.m_guid && def->m_objectGuid == CGUnit_C::s_activeMover)
+            continue;
         if (def->m_flags & 0x100) {
             continue;
         }
