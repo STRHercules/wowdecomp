@@ -1,6 +1,6 @@
 # Esteria client fork
 
-A C++ reconstruction of the 3.3.5a client (build 12340, June 2010), maintained for the Esteria private realm.
+A C++ reconstruction of the 3.3.5a client (build 12340, June 2010), maintained for the [EsteriaWoW realm](https://github.com/STRHercules/EsteriaWoW).
 
 **Esteria is classless.** Every character is a single Hero class that can learn all of the Conquest of Azeroth abilities and talents,
 on top of [more than 30 races](#races), [player housing](#player-housing) and [speedflying](#flight-and-loot).
@@ -22,7 +22,10 @@ Join the `Custom Race` discord for other clients and to show off what you build:
 
 **Features**
 - [Classless play](#classless-play)
-- [Player housing](#player-housing)
+- [The Great Sea and player ships](#the-great-sea-and-player-ships)
+- [Progression and activities](#progression-and-activities)
+- [Player housing](#player-housing) and [world homes and garrisons](#world-homes-and-garrisons)
+- [Interface shortcuts](#interface-shortcuts)
 - [Retail races and character creation](#retail-races-and-character-creation)
 - [Races](#races): [on Retail models](#races-on-retail-models), [Esteria's own](#esterias-own-races)
 - [Interface and gameplay](#interface-and-gameplay): [flight, loot and outlines](#flight-and-loot)
@@ -43,6 +46,8 @@ the client never modifies your original MPQs.
 | Area | What you get | Needs |
 |---|---|---|
 | [Classless play](#classless-play) | One Hero class with all of the Conquest of Azeroth abilities and talents, built from the Character Advancement panel | Esteria realm |
+| [The Great Sea](#the-great-sea-and-player-ships) | Seamless sailing, ship ownership, walkable decks, naval combat, ship decoration, fishing and salvage | Matching sea maps, ship data and realm |
+| [Progression and activities](#progression-and-activities) | Legacy talents, Battlemon, Manastorm, crime, Skate, arcade cabinets, casino games and crates | Corresponding realm modules and optional content |
 | [Player housing](#player-housing) | Buy a plot, build a house room by room, decorate it with Retail decor, run shops, train on dummies and show off your collections | Esteria realm, Retail assets |
 | [Characters](#retail-races-and-character-creation) | Retail appearance customization, a restyled creator with Body, Fate and Zone pages, two-form races | Esteria realm |
 | [Races](#races) | More than 30 playable races beyond the stock ten | Esteria realm |
@@ -67,49 +72,55 @@ the client never modifies your original MPQs.
 From a Developer PowerShell or any shell with `cmake` on `PATH`:
 
 ```powershell
-git clone <this repository's URL>
-cd <the cloned folder>
+git clone --branch Esteria https://github.com/STRHercules/wowdecomp.git
+cd wowdecomp
 
 # x64 (main target)
 cmake -S . -B build/x64 -G "Visual Studio 17 2022" -A x64
-cmake --build build/x64 --config Release --target <client target> --parallel
+cmake --build build/x64 --config Release --target Wow --parallel
 
 # Win32 (optional, needs NASM)
 cmake -S . -B build/win32 -G "Visual Studio 17 2022" -A Win32
-cmake --build build/win32 --config Release --target <client target> --parallel
+cmake --build build/win32 --config Release --target Wow --parallel
 ```
 
-The client targets and the project's CMake options are named in `CMakeLists.txt` and `Tools/`; the names below are described, not spelled out.
+The [Wow target](WoW/Source/CMakeLists.txt) writes `Wow64.exe` or `Wow32.exe` to `bin/Win/`.
+The alternative [WowClient target](Tools/WowClient/CMakeLists.txt) builds `WowClient64.exe` or
+`WowClient32.exe` with a configurable crash logger. Use a separate build directory for each profile.
 
-In-source builds are refused, so keep the build directory separate (`build/` above).
+#### Matching the Esteria realm
 
-The client is written to `bin/Win/`:
+The [current server](https://github.com/STRHercules/EsteriaWoW/blob/main/src/server/game/Quests/QuestDef.h) uses 1,000 active quest slots. For an x64 build with the expanded inventory layout,
+Retail asset support and the matching quest fields, configure a separate build as follows.
 
-| Target | x64 | Win32 |
-|---|---|---|
-| The client with a crash logger | `<client>64.exe` | `<client>32.exe` |
-| The same client without it | `<name>64.exe` | `<name>32.exe` |
+```powershell
+cmake -S . -B build/esteria -G "Visual Studio 17 2022" -A x64 `
+  -DWOWDECOMP_EXTENDED_LIMITS=ON -DWOWDECOMP_QUEST_LOG_SLOTS=1000 `
+  -DWOWDECOMP_CONTAINER_SLOTS=254 -DWOWDECOMP_MAX_UPDATE_MASKS=194 `
+  -DWOWDECOMP_RETAIL_ASSETS=ON
+cmake --build build/esteria --config Release --target Wow --parallel
+```
 
-The first target is the client with a crash logger: it opens a console window and writes a crash log
-when the client crashes. The second is the same client without it. You can also turn the logger off
-with its CMake option.
+Use the corresponding realm data pack, interface files, enabled extensions and asset registries.
+For custom MPQs and interface packages that require it, the signature setting is documented under
+[Options](#options). Install only packages from trusted sources. Stage the content and addons separately after compiling.
 
 ### Options
 
-Every option starts with the project's prefix (see `CMakeLists.txt`); only the part after it is shown.
+See [project defaults](CMakeLists.txt) and [extended layout options](cmake/ExtendedLimits.cmake). Extension availability also depends on local dependencies.
 
 | CMake option | Default | Effect |
 |---|---|---|
-| `<prefix>_DISABLE_SIGNATURE_CHECKS` | `OFF` | Skip the MPQ file and `.toc.sig` signature checks, so modified game data and interface files load |
-| `<prefix>_RETAIL_ASSETS` | `OFF` | Enable local CASC/CDN access and the first Retail model adapter; see [support boundaries and setup](docs/retail-casc.md) |
-| `<prefix>_EXTENDED_LIMITS` | `OFF` | Opt into custom player/container layouts; requires a matching server |
-| `<prefix>_QUEST_LOG_SLOTS` | `25` | Active quest ceiling, up to 1000 with extended limits |
-| `<prefix>_CONTAINER_SLOTS` | `36` | Container ceiling, up to 254 with extended limits; adds no bag content or art |
-| `<prefix>_MAX_CLASSES` | `32` | Maximum class ID, up to 254 with extended limits; widens class masks and requires matching server/DBC formats |
-| `<prefix>_MAX_UPDATE_MASKS` | derived (`42` stock) | Accepted mask blocks; 1000 quests require 194 |
-| `<client>_CRASH_LOG` | `ON` | Build the client with the crash logger |
-| `<client>_OUTPUT_OVERRIDE` | empty | Name the crash-logger client's executable something other than its default |
-| `<prefix>_EXTENSION_HELLOWORLD` | `ON` | Compile the imported extension hook examples into the client |
+| `WOWDECOMP_DISABLE_SIGNATURE_CHECKS` | `OFF` | Skip the MPQ file and `.toc.sig` signature checks, so modified game data and interface files load |
+| `WOWDECOMP_RETAIL_ASSETS` | `OFF` | Enable local CASC/CDN access and the first Retail model adapter; see [support boundaries and setup](docs/retail-casc.md) |
+| `WOWDECOMP_EXTENDED_LIMITS` | `OFF` | Opt into custom player/container layouts; requires a matching server |
+| `WOWDECOMP_QUEST_LOG_SLOTS` | `25` | Active quest ceiling, up to 1000 with extended limits |
+| `WOWDECOMP_CONTAINER_SLOTS` | `36` | Container ceiling, up to 254 with extended limits; adds no bag content or art |
+| `WOWDECOMP_MAX_CLASSES` | `32` | Maximum class ID, up to 254 with extended limits; widens class masks and requires matching server/DBC formats |
+| `WOWDECOMP_MAX_UPDATE_MASKS` | derived (`42` stock) | Accepted mask blocks; 1000 quests require 194 |
+| `WOWCLIENT_CRASH_LOG` | `ON` | Build the client with the crash logger |
+| `WOWCLIENT_OUTPUT_OVERRIDE` | empty | Name the crash-logger client's executable something other than its default |
+| `WOWDECOMP_EXTENSION_HELLOWORLD` | `ON` | Compile the imported extension hook examples into the client |
 
 See [extended limits](docs/uncaps.md) for the 1000-quest/254-class configuration, generated
 server field contract, and pending server/UI acceptance work. Extended descriptor
@@ -130,7 +141,7 @@ See [native cursor textures](Addons/Cursors/README.md) for conversion and behavi
 
 The extension hook system from upstream pull request #10
 discovers extensions under `Extensions/<Name>/src/`. Each has a
-`<prefix>_EXTENSION_<UPPERCASE_NAME>` CMake option; the bundled `HelloWorld` extension
+`WOWDECOMP_EXTENSION_<UPPERCASE_NAME>` CMake option; the bundled `HelloWorld` extension
 demonstrates the hooks and writes to `Logs/Extensions.log`.
 
 The experimental Vulkan backend from upstream pull request #11
@@ -151,6 +162,64 @@ Conquest of Azeroth abilities and talents. The abilities, talents and their rule
 | Hero class | The class picker is removed from the character creator, so a character is defined by its race, its [Fate](#interface-and-gameplay) and what it learns |
 | Character Advancement | Replaces the talent window. The Talents button on the micro strip opens this panel, and DragonUI's talent window is switched off |
 | Conquest of Azeroth spell support | Native client support for spell charges, live aura amounts in tooltips, spell text markup and spell visual overrides. [Details](#interface-and-gameplay) |
+
+## The Great Sea and player ships
+
+Open the world map to see the Great Sea atlas. The client carries the camera, passengers and visible objects across
+ocean map boundaries. It can reuse overlapping terrain or shift to another coordinate frame as the ship moves.
+The [world map notes](docs/GREAT_SEA_WORLD_MAP.md) cover the chart and coastline artwork.
+
+The atlas connects Eastern Kingdoms, Kalimdor and Northrend with ten sea maps. The places registry brings in the
+Broken Isles, Kul Tiras, Zandalar, Pandaria, the Dragon Isles, the surface of Khaz Algar (Isle of Dorn and Dornogal),
+Draenor and smaller destinations including the Isle of Thunder, Siren Isle, Exile's Reach and the Wandering Isle.
+Zephras Isle uses the Forever source. The client reads native tiles from the configured asset sources. The realm
+needs matching terrain and handoff rules. Quest and NPC coverage depends on the realm.
+
+### Taking a ship out
+
+1. Visit a **Shipwright** in Stormwind Harbor, Booty Bay, Ratchet, Valiance Keep or Vengeance Landing to preview and buy an individual hull. The Shipwright also sells repairs, upgrades,
+   Salvaged Timber and a **Ship Hearth**. Pick the ship you want to sail and use the **Ship's Whistle** in deep water.
+2. Open **Ship** from the micro menu or type `/ship` for your vessel's name, condition, upgrades, cargo and logbook.
+   The sailing controls include autopilot, salvage, the helm and Shipyard. Drag the ship control to reposition it.
+3. Use **Autopilot** to maintain course while you walk on deck. Leaving the helm lets you stay aboard.
+   Right-click your ship or a party ship from the water to reboard. The captain gets a map and minimap marker
+   when away from the vessel. The Ship Hearth casts for ten seconds and returns you to a deployed ship.
+4. Use the whistle again to pack up. Your vessel keeps its name and decorations. An unpacked ship leaves the
+   world at logout and returns at its saved berth when you log back in.
+
+| Activity | Controls and feedback |
+|---|---|
+| Deck building | Open `/shipyard` to browse nautical pieces, position and rotate them, or edit existing placements. Ship-relative attachment keeps furniture and collision with the moving deck. Shipyard starts at Sloop, with exceptions for the Vrykul Longboat, Longship and Ghostship. |
+| Naval combat | Use aimed cannon fire or a broadside. Dotted trajectories preview the shot. Supported hulls have built-in captain-operated guns. Placed guns can be crewed independently. Ship PvP is opt-in. |
+| Exploration | Small minimap icons distinguish ships and salvage. The salvage control lights up in range. Choose what to take from wrecks before closing the loot window. Fish from a stationary deck or shore. |
+| Fleet encounters | Watch for roaming Alliance, Horde and pirate formations, additional pirate attacks and the wrecks left by defeated ships. |
+| GM fitting | Shipyard includes per-hull adjustments for the helm, operating pose and dismount position. These settings affect all users of that hull. |
+
+The [ship addon](Addons/EsteriaShips/) handles controls, the [Foundation extension](Extensions/Foundation/src/)
+handles ship surfaces and [Housing](Extensions/Housing/src/Shipyard.inl) supports editing.
+The [server module](https://github.com/STRHercules/EsteriaWoW/tree/main/modules/mod-seamless-ocean)
+owns purchases, movement rules, inventory, damage and persistence.
+
+### Visibility and depth
+
+Distant coastlines use textured low-detail terrain across map boundaries. Horizon water fills uncovered tiles,
+and coastline depth keeps it from covering distant land. Submerging the camera suppresses distant terrain and
+sky while retaining nearby geometry. The underwater camera can follow a swimmer below the old flight limit.
+The [shared seabed calculation](WoW/Source/WorldClient/OceanFloor.h) blends generated ocean terrain into
+authored regions. Ship the same shelf data on both sides so visible terrain agrees with server collision.
+
+## Progression and activities
+
+| Where to start | What the client supports |
+|---|---|
+| [Legacy](Addons/EsteriaLegacy/) · `/legacy` | Account-wide ranks and points, a main tree and a separate PvP tree. Inspect Legacy from character select or the micro menu. Convenience perks stay active. PvE combat bonuses switch off in PvP. The PvP tree applies when flagged, in free-for-all areas or in the Wilderness, and switches off in battlegrounds, arenas and duels. The [talent guide](docs/legacy-talents.md) lists 52 main and 21 PvP talents and explains where effects apply. |
+| [Battlemon](https://github.com/STRHercules/EsteriaWoW/tree/main/modules/mod-battlemon) | Micro-menu access and badge counts. The realm module supplies the collection, battles, trainers, breeding, trading and raid UI, including a lobby, partner selection, boss shields and encounter markers. |
+| [Dungeon Finder](Addons/EsteriaFinder/) · `/finder` | Switch between regular group finding and [Manastorm](Addons/EsteriaManastorm/). Use `/manastorm` to select depth, equip gadgets and track a run. The integrated panel expects `Manastorm.ClientMode = 2`. |
+| [World PvP](Addons/EsteriaWanted/) · `/crime` | Check notoriety, wanted sightings and bounties. Crime and Wilderness banners show which rules are in effect. Penalties depend on realm settings. |
+| [Skate](Extensions/Skate/README.md) | Buy the Skateboard in Collections → Skate, then use the item to ride. The helper drives physics and poses. The extension supplies collision, board rendering, camera and [group replication](docs/SKATE_GROUP_PEERS.md). The Leave button ends the ride. Requires the helper and its assets. |
+| [Arcade](Addons/EsteriaArcade/) | Interact with a cabinet to play a configured game. The native libretro frontend handles gameplay, the addon captures input and the server stores resume data. Requires a matching core and game package. |
+| [Casino](Addons/EsteriaCasino/) | Blackjack, slots and Goblin Dice, player chess, checkers and Texas Hold'em, plus the lottery. The matching realm module manages gold wagers. |
+| [Crates](Addons/EsteriaCrates/) · `/crates` | Inspect odds, buy keys and watch the opening reel. The server selects and delivers the reward. |
 
 ## Player housing
 
@@ -207,6 +276,18 @@ Status: rooms, plots and Retail maps were confirmed in game during development. 
 show a name and tooltip rather than a model, because 3.3.5a only draws an item's model on a character. The phase status table is in
 [docs/housing](docs/housing/README.md#status).
 
+### World homes and garrisons
+
+- **World Home** in the Neighborhood window or `/worldhome` places an account's open-world home. Choose a
+  new house or mirror a neighborhood house. The exterior is visible to visitors and the door leads into the
+  instanced interior. The editor offers 3D style previews, optional foundations, floating homes and StarCraft II
+  styles. Map markers show upkeep status. GMs can manage apartments with `/apartments`.
+  See [world homes](docs/housing/world-homes.md).
+- **Household services** add storage, mail, banking, repairs, crafting stations, trainers and auction access.
+  A service's furnishings and NPC appearance are part of the house.
+- **Garrison** or `/garr` opens [Lunarfall or Frostwall](Addons/EsteriaGarrison/) with a landing page,
+  architect and missions. This uses its own realm module, maps and Retail art.
+
 ## Retail races and character creation
 
 | Feature | What it does |
@@ -217,7 +298,7 @@ show a name and tooltip rather than a model, because 3.3.5a only draws an item's
 | Faction race browser | Race selection with three factions (Alliance, Horde and the Freeborn): a sliding faction rail and a detail view for each race |
 | Body sliders | A Body page in the creator, saved per character and synced to nearby players, with saved looks per race and sex and shareable body codes ([plan](docs/body-sliders-creator-plan.md)) |
 | Eye lightning toggle | Per-character toggle for glowing eyes |
-| Two forms | Worgen/Gilnean and Dracthyr/Visage, with both looks saved on the server ([design](TWOFORMS.md), [server](docs/two-forms-server.md), [test plan](docs/two-forms-e2e-test.md)). Work in progress |
+| Two forms | Worgen/Gilnean and Dracthyr/Visage, with both looks saved on the server ([design](docs/TWOFORMS.md), [server](docs/two-forms-server.md), [test plan](docs/two-forms-e2e-test.md)). Work in progress |
 | Character select | `GetCharacterInfo` returns a pending-rename flag as an 11th value, for a rename service icon beside the re-customize, race change and faction change ones. Mouse-wheel zoom and right-drag camera panning, and each character's active cosmetic wings are shown |
 | Paths of Fate page | A Fate step in the creator picks a background trait that goes to the server with the new character. See [Paths of Fate](#interface-and-gameplay) |
 | Starting zones | A Zone step picks where the character starts, or the race's own zone |
@@ -226,6 +307,10 @@ Retail looks travel to the server and to other players in a 132-byte `RLK1` foot
 features need the matching Esteria server. Every custom race, with its IDs and what it offers, is listed under [Races](#races).
 
 ## Races
+
+The tables below describe **client model support**. The [realm registry](https://github.com/STRHercules/EsteriaWoW/blob/main/modules/mod-custom-server/data/races/race_registry.json)
+controls the playable set alongside creator visibility rules. A supported appearance can also be used for
+an NPC or a preview. Check the realm registry before assuming every faction variant is selectable.
 
 The stock 3.3.5a client has ten playable races. This fork adds many more, in three families that differ in where their models and looks
 come from. All of them use the creator, character select and in-world rendering described under
@@ -321,6 +406,20 @@ appearance data for them.
 | GM Tool Chest | In-client building tools for GM accounts (`/tc`). The panel opens only after the server answers, and it answers GM accounts alone |
 | Bundled addons | The body shape and view distance addons in `Addons/` |
 
+### Interface shortcuts
+
+The [Esteria shell](Addons/EsteriaShell/) groups replacement panels and micro buttons. Install the corresponding
+addons with the shell. Some panels also require server packets, external services or asset packs.
+
+| Command or panel | What opens |
+|---|---|
+| `/character` · `/ach` | Gear, equipment sets, titles, reputation, skills and currencies, plus the achievement summary and statistics. |
+| `/questlog` · `/spellbook` · `/prof` | Search and filter active quests, browse spells, and use one profession window for recipes, reagents and crafting. |
+| [Social](Addons/EsteriaSocial/) · `/social` | Character friends, Who, guild and ignores. The EsteriaChat transport adds account friends, requests, whispers and community channels with invitations. Character features work without that service. |
+| [Collections](Addons/EsteriaCosmetics/) · `/collections` | Mounts, pets, forms, transmogs, hearthstones, weapon appearances, wings, backpacks, dances and emotes. Use `/emotes` for the collections and wheels. Local appearance fitting tools include `/backpackfit` and `/pickaxefit`. See [cosmetic packs](docs/COSMETICS.md). |
+| `/incarnation` | Choose appearances for shapeshifts and summoned demons. The realm stores and shares the selections. |
+| Mount Journal → Customize | Configure supported drakes, D.R.I.V.E. and other customizable mounts. See the [mount addon](Addons/EsteriaMountCustomize/) and [native mount support](docs/retail-native-mounts.md). |
+
 ### Flight and loot
 
 | Feature | What it does |
@@ -343,13 +442,21 @@ appearance data for them.
 | Native M3 models | The [ASECM3](Extensions/ASECM3/README.md) extension loads and animates M3 models in-process: materials, skinning, particles, ribbons, cloth and rigid-body physics. Still in progress |
 | Retail model adapter | Loads supported Retail M2 models (mounts, creatures such as Darkfallen and the Writhing Brood) straight from Blizzard's CDN, with no export step and no generated MPQ |
 
+### Vulkan performance and effects
+
+The renderer supports pipeline caching, asynchronous command recording, instancing for rigid M2 models
+and terrain visibility and streaming optimizations. The performance overlay reports frame cost, while
+profiling tools separate terrain, horizon and handoff work. [Volumetric Clouds](docs/VOLUMETRIC_CLOUDS.md)
+is an independent, optional Effects setting (`skyClouds`, off by default). M3 rendering includes StarCraft II
+material shading and HDR bloom.
+
 ### Lumenveil (Vulkan)
 
 A port of [Lumenveil](https://github.com/lumenveil/Lumenveil) 0.1.1, a Direct3D 9 `version.dll` mod for the stock client (itself
 a modified [CoAVolFog](https://github.com/jealous-sound/coa-vfog)), running natively in this client's Vulkan backend. It draws
 through `GxEffects`, a small backend-neutral layer for full-screen and point passes over the world's target (`Engine/Source/Gx/GxEffects.h`;
 Vulkan implements it, other backends have none and Lumenveil stays off). The code is in `Engine/Source/Lumenveil/`; the port's design,
-the shader translation, what differs from the mod and what is left are in [LUMENVEIL_PORT.md](LUMENVEIL_PORT.md).
+the shader translation, what differs from the mod and what is left are in [LUMENVEIL_PORT.md](docs/LUMENVEIL_PORT.md).
 
 | Part | What it does |
 |---|---|
@@ -379,7 +486,7 @@ source under the same licence.
 Selected with `visuals 2`. These are the effects of the Azeroth Remastered client (a 3.3.5a client with its own Vulkan backend),
 ported onto this client's `GxEffects` post-pass layer (now with compute passes) instead of taking its backend; the donor's
 formulas, CVars and tuned defaults are kept. The code is in the `WorldClient/HD/` folder of the game modules; the port's design, status and what is left
-are in [AZEROTH_REMASTERED_PORT.md](AZEROTH_REMASTERED_PORT.md). Stock (0) and Lumenveil (1) are untouched.
+are in [AZEROTH_REMASTERED_PORT.md](docs/AZEROTH_REMASTERED_PORT.md). Stock (0) and Lumenveil (1) are untouched.
 
 | Effect | What it does |
 |---|---|
@@ -451,7 +558,21 @@ partial: not every Retail creature or item works yet.
 - **Tooling.** `RetailAssetProbe` can extract Retail `.db2` tables (`--extract-table`) and reports its capabilities
   (`--capabilities`), checks a whole list with one CDN setup (`--batch`); the server helper takes the database container's name.
 
+### Asset and interface tools
+
+| Tool | Purpose |
+|---|---|
+| [EsteriaShell](Tools/EsteriaShell/) and [RetailUI](Tools/RetailUI/) | Build the interface shell, micro menus and adapted interface resources. |
+| [CosmeticsPack](Tools/CosmeticsPack/) and [FortniteCosmetics](Tools/FortniteCosmetics/) | Package supported appearances and fitting data for use in the client. |
+| [Heroes of the Storm mounts](docs/hots-native-mounts.md) and [Eclipse imports](docs/eclipse-import.md) | Heroes mounts use a separate HotS CASC source and decoded cache. Eclipse import turns its model and catalog data into ordinary client content. |
+| [MPQ merge](Tools/MpqMerge/) | Combine patches for distribution. Keep a backup and verify file precedence when merging. |
+| [Great Sea survey](Tools/great_sea_survey.py) and [chart](Tools/great_sea_chart.py) | Inspect world geography and generate reference charts for the ocean atlas. |
+
 ## Stability and fixes
+
+Recent compatibility work covers 32-bit Lua number semantics on x64, guild bank withdrawals, gossip and
+title enumeration, power displays, race model lookups, BC5 texture decoding and FMOD sound group updates.
+The client also validates packet counts, texture ranges and paths used when extracting interface files.
 
 - Fixes for guild bank packets, `IsTransport` on units, Lua `UnitAttackPower` return types and the console
 - Long CVar lines no longer write a cut-off line that wiped the settings after it in `Config.wtf`
@@ -469,9 +590,10 @@ partial: not every Retail creature or item works yet.
 | The game modules' `Source/` | Game modules: objects, world rendering, UI, networking, database, glue screens |
 | The game modules' `Common/` | Code shared by the game modules |
 | `ThirdParty/` | Libraries linked from their upstream sources |
-| `Tools/<client>/` | The client executable target |
-| `Extensions/` | Optional client extensions: ASECM3, BodyShapeSync, CharacterSwap, DigitalInventory, EsteriaPerks, EverlookRadio, Housing, RetailPreview, HelloWorld |
-| `Addons/` | Bundled Lua addons (EsteriaHousing, EsteriaInventory, EsteriaPerks, EsteriaSwap, EsteriaToolChest, Everlook Broadcasting, Manastorm speedflying and transmog, body shape, view distance) and the native cursor converter |
+| [WoW/Source](WoW/Source/) and [Tools/WowClient](Tools/WowClient/) | Executable targets |
+| [Extensions](Extensions/) | Native hooks, housing, garrisons, mounts, ships, audio, media, arcade, Skate, inventory and character systems |
+| [Addons](Addons/) | Lua panels, replacement UI, key bindings, micro menus and addon protocols |
+| [Tools](Tools/) | Shell and content pack builders, asset importers, MPQ merging, shader utilities, terrain surveys and tests |
 | `Engine/Source/Lumenveil/` | Lumenveil for the Vulkan client: the controller, renderer, the options pages, the shaders and `Core/` (the mod's own GPL-2.0 files) |
 | `Engine/Source/Retail/` | Native Retail loading: CASC/CDN source, packed archives, WMO and terrain adapters |
 | `docs/housing/` | Housing plans, protocol, checklists and asset tools |
