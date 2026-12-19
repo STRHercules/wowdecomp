@@ -1,4 +1,6 @@
 ## Interface: 30300
 ## Title: Esteria Voice
+## SavedVariables: EsteriaVoiceDB
 ## Notes: Proximity voice settings (Interface > AddOns > Proximity Voice, or /pvoice). Needs the wowdecomp client and mod-esteria-voice on the realm.
+EsteriaVoiceIndicators.lua
 EsteriaVoice.lua

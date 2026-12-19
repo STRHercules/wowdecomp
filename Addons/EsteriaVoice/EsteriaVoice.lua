@@ -17,6 +17,18 @@ local function label(text, x, y, template)
     return fs
 end
 
+-- An addon setting saved in EsteriaVoiceDB (default on), drawn like the CVar checkboxes.
+local function option(text, key, x, y)
+    local cb = CreateFrame("CheckButton", nil, panel, "InterfaceOptionsCheckButtonTemplate")
+    cb:SetPoint("TOPLEFT", x, y)
+    local fs = cb:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    fs:SetPoint("LEFT", cb, "RIGHT", 2, 1)
+    fs:SetText(text)
+    cb:SetScript("OnClick", function(self) EsteriaVoiceDB[key] = self:GetChecked() and true or false end)
+    cb.Refresh = function() cb:SetChecked(EsteriaVoiceDB[key] ~= false) end
+    return cb
+end
+
 local function checkbox(text, cvar, x, y)
     local cb = CreateFrame("CheckButton", nil, panel, "InterfaceOptionsCheckButtonTemplate")
     cb:SetPoint("TOPLEFT", x, y)
@@ -194,6 +206,9 @@ meter:SetHeight(12)
 meter:SetWidth(1)
 local meterNote = label("", 16, -338, "GameFontDisableSmall")
 
+controls[#controls + 1] = option("Show a speaker icon above players who are talking", "heads", 16, -366)
+controls[#controls + 1] = option("Show my talking bar with microphone level", "bar", 16, -394)
+
 local function describe()
     if GetCVar("EnableVoiceChat") ~= "1" then
         return "|cffff7060Voice chat is off.|r Turn it on to hear and talk to players near you (40 yards)."
@@ -222,11 +237,9 @@ end)
 local elapsed = 0
 panel:SetScript("OnUpdate", function(_, dt)
     local micOn = GetCVar("EnableVoiceChat") == "1" and GetCVar("EnableMicrophone") == "1"
-    local level = micOn and (VoiceChat_GetCurrentMicrophoneSignalLevel() or 0) or 0
-    meter:SetWidth(math.max(1, math.min(1, level) * 260))
-    if level > 0.75 then meter:SetVertexColor(0.95, 0.42, 0.36)
-    elseif level > 0.1 then meter:SetVertexColor(0.55, 0.85, 0.50)
-    else meter:SetVertexColor(0.5, 0.5, 0.5) end
+    local level = EsteriaVoice.MicLevel()
+    meter:SetWidth(math.max(1, level * 260))
+    EsteriaVoice.LevelColor(meter, level)
     meterNote:SetText(micOn and "" or "Turn on voice chat and the microphone to see your level.")
     elapsed = elapsed + dt
     if elapsed > 3 then

@@ -371,6 +371,8 @@ static int32_t Script_SetActiveVoiceChannelBySessionID(lua_State* L) {
     return 1;
 }
 
+int32_t Script_GetProximityVoiceSpeakers(lua_State* L); // ComSatClient.cpp
+
 static FrameScript_Method s_ScriptFunctions[] = {
     { "VoiceEnumerateOutputDevices", &Script_VoiceEnumerateOutputDevices },
     { "VoiceEnumerateCaptureDevices", &Script_VoiceEnumerateCaptureDevices },
@@ -387,6 +389,7 @@ static FrameScript_Method s_ScriptFunctions[] = {
     { "GetVoiceSessionMemberInfoBySessionID", &Script_GetVoiceSessionMemberInfoBySessionID },
     { "VoiceIsDisabledByClient", &Script_VoiceIsDisabledByClient },
     { "UnitIsTalking", &Script_UnitIsTalking },
+    { "GetProximityVoiceSpeakers", &Script_GetProximityVoiceSpeakers },
 };
 
 // VERIFY: e606eb4c auto

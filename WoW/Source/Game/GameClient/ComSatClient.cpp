@@ -29,6 +29,8 @@
 #include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
 #include "WoW/Source/DB/DBClient/DBCacheInstances.h"
 #include "WoW/Source/Object/ObjectClient/Unit_C.h"
+#include "WoW/Source/Ui/WorldFrame.h"
+#include "Engine/Source/lua-5.1/src/lua.h"
 
 // STATIC: 0x00D31AA0
 COMSATDATA s_comsatData[32];
@@ -934,6 +936,60 @@ static bool FillComsatData(uint64_t session, int32_t type, const char* name) {
 // OFFSET: 0x007DD6F0
 static bool ComSatClient_IsPlayerTalking(WOWGUID guid) {
     return s_talkingPlayers.Ptr(static_cast<uint32_t>(guid.m_guid), CHashKeyGUID(guid.m_guid)) != nullptr;
+}
+
+// Esteria: GetProximityVoiceSpeakers() -> { { name=, x=, y=, self=true|nil }, ... } for everyone talking in the
+// proximity session whose head is on screen. x and y are 0..1 of the world frame from its bottom-left (multiply by
+// UIParent's size); the point sits just above the name, where nameplates go. Used by the EsteriaVoice addon.
+int32_t Script_GetProximityVoiceSpeakers(lua_State* L) {
+    lua_createtable(L, 0, 0);
+    CGWorldFrame* worldFrame = CGWorldFrame::s_currentWorldFrame;
+    if (!worldFrame) {
+        return 1;
+    }
+    float width = worldFrame->m_rect.maxX - worldFrame->m_rect.minX;
+    float height = worldFrame->m_rect.maxY - worldFrame->m_rect.minY;
+    if (width <= 0.0f || height <= 0.0f) {
+        return 1;
+    }
+
+    WOWGUID self = ClntObjMgrGetActivePlayer();
+    int32_t count = 0;
+    for (COMSATDATA* data = s_comsatData; data < s_comsatData + 32; data++) {
+        if (!data->m_sessionID || data->m_type != 0 || SStrCmpI(data->m_name, "Proximity", STORM_MAX_STR)) {
+            continue;
+        }
+        for (uint32_t i = 0; i < data->m_numMembers && i < 40; i++) {
+            WOWGUID guid = data->m_members[i].m_guid;
+            if (!guid || !ComSatClient_IsPlayerTalking(guid)) {
+                continue;
+            }
+            CGUnit_C* unit = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(guid, TYPEMASK_UNIT, __FILE__, __LINE__));
+            if (!unit) {
+                continue;
+            }
+            C3Vector head = unit->GetNamePosition();
+            head.z += 0.6666667f;
+            C3Vector screen;
+            if (!worldFrame->GetScreenCoordinates(head, &screen, nullptr)) {
+                continue;
+            }
+            const char* name = reinterpret_cast<const char*>(g_nameDBCache.GetRecord(guid.m_guid, guid, nullptr, nullptr, false));
+            lua_createtable(L, 0, 4);
+            lua_pushstring(L, name ? name : "");
+            lua_setfield(L, -2, "name");
+            lua_pushnumber(L, screen.x / width);
+            lua_setfield(L, -2, "x");
+            lua_pushnumber(L, screen.y / height);
+            lua_setfield(L, -2, "y");
+            if (guid == self) {
+                lua_pushboolean(L, 1);
+                lua_setfield(L, -2, "self");
+            }
+            lua_rawseti(L, -2, ++count);
+        }
+    }
+    return 1;
 }
 
 // VERIFY: 6f6aa26e auto

@@ -12,7 +12,7 @@ sys.path.insert(0, r"R:\Users\Zach\Documents\GitHub\EsteriaWoW\tools")
 import cars_mount_pack  # noqa: E402
 
 STORM_DLL = REPO / "Tools" / "MountStudio" / "runtime" / "backend" / "StormLib.dll"
-FILES = ("EsteriaVoice.toc", "EsteriaVoice.lua")
+FILES = ("EsteriaVoice.toc", "EsteriaVoiceIndicators.lua", "EsteriaVoice.lua")
 
 
 def main():
