@@ -347,21 +347,21 @@ void SI2::VoiceChat_RecordLoopbackSound(int32_t seconds) {
 
     SI2::VoiceChat_CleanUpLoopbackSound();
 
-    s_loopbackSize = 16000 * seconds + 44;
+    s_loopbackSize = 96000 * seconds + 44;
 
-    uint32_t* header = static_cast<uint32_t*>(SMemAlloc(16000 * seconds + 44, __FILE__, __LINE__, SMEM_FLAG_ZEROMEMORY));
+    uint32_t* header = static_cast<uint32_t*>(SMemAlloc(96000 * seconds + 44, __FILE__, __LINE__, SMEM_FLAG_ZEROMEMORY));
     header[0] = 'FFIR';
-    header[1] = 16000 * seconds + 32;
+    header[1] = 96000 * seconds + 32;
     header[2] = 'EVAW';
     header[3] = ' tmf';
     header[4] = 16;
     header[5] = 0x10001;
     s_loopbackBuffer = reinterpret_cast<uint8_t*>(header);
-    header[6] = 8000;
-    header[7] = 16000;
+    header[6] = 48000; // Esteria: capture runs at the Opus codec rate (ComSat CODECOpus)
+    header[7] = 96000;
     header[8] = 0x100002;
     header[9] = 'atad';
-    header[10] = 16000 * seconds;
+    header[10] = 96000 * seconds;
     s_loopbackWrite = reinterpret_cast<uint8_t*>(&header[11]);
 
     SE2::SetAlternateCaptureCallback(&s_loopbackCapture);

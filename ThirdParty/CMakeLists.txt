@@ -6,6 +6,12 @@ set(BUILD_TESTING OFF)
 set(WITH_GTEST OFF)
 add_subdirectory(zlib-ng EXCLUDE_FROM_ALL)
 
+# Opus 1.5.2 (ThirdParty/opus/VERSION.esteria): voice chat codec. Float build, no DNN features.
+set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF)
+set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF)
+set(OPUS_STATIC_RUNTIME OFF)
+add_subdirectory(opus EXCLUDE_FROM_ALL)
+
 add_library(blast STATIC
     blast/blast.c
 )

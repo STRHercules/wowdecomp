@@ -168,7 +168,8 @@ void ComSat::Sound::CODEC::Shutdown() {
 // VERIFY: 0a45f794 auto
 // OFFSET: 0x008A1420
 bool ComSat::Sound::CODEC::CanBitpackFrames() {
-    return true;
+    // Esteria: Opus frames are not self-delimiting, so each frame carries a length byte instead.
+    return false;
 }
 
 // VERIFY: d247f3ba auto
@@ -180,7 +181,8 @@ bool ComSat::Sound::CODEC::IsEncodedBitrateVariable() {
 // VERIFY: e146742c auto
 // OFFSET: 0x0095BFB0
 uint32_t ComSat::Sound::CODEC::MinimumSafeFramesBetweenResets() {
-    return 32;
+    // Esteria: Opus needs no periodic resets (0 turns them off), they would only cause clicks.
+    return 0;
 }
 
 // VERIFY: 98756928 auto
@@ -211,7 +213,8 @@ void ComSat::Sound::CODECIPMR6000::GenerateSilence(uint8_t* pcm, uint32_t size) 
 // VERIFY: 5d9ec280 auto
 // OFFSET: 0x00886CA0
 ComSat::Sound::CODEC* ComSat::Sound::CODEC::Create(const ComSat::Initialization& init, ComSat::Allocator& allocator) {
-    ComSat::Sound::CODEC* codec = new (allocator.Alloc(sizeof(ComSat::Sound::CODECIPMR6000))) ComSat::Sound::CODECIPMR6000(init, allocator);
+    // Esteria: Opus instead of IPMR6000.
+    ComSat::Sound::CODEC* codec = new (allocator.Alloc(sizeof(ComSat::Sound::CODECOpus))) ComSat::Sound::CODECOpus(init, allocator);
     codec->Init();
     return codec;
 }

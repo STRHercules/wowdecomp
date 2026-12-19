@@ -254,8 +254,8 @@ bool ComSat::Manager::UnpackVariableBitrateData(uint64_t session, uint64_t talke
     ComSat::Sound::Manager::VoicePacket packet;
     uint32_t lengths[20];
     for (int32_t i = 0; i < count; i++) {
-        lengths[i] = data[position];
-        lengths[i] += this->m_soundManager->GetMinEncodedFrameLength();
+        // Esteria: the length byte counts bytes, not bits past the minimum (Opus frames reach 124 bytes).
+        lengths[i] = data[position] * 8;
         position++;
     }
     ComSat::BitUnpacker unpacker(&data[position], 8 * (size - position));
@@ -339,7 +339,6 @@ bool ComSat::Manager::PackVariableBitrateData(uint8_t player, uint8_t* buffer, i
     if (!localTalker || !localTalker->m_frameCount) {
         return false;
     }
-    int32_t minimum = this->m_soundManager->GetMinEncodedFrameLength();
     *reinterpret_cast<uint16_t*>(buffer + size) = localTalker->m_frames[0].m_sequence;
     size += 2;
     buffer[size] = localTalker->m_frameCount;
@@ -348,10 +347,9 @@ bool ComSat::Manager::PackVariableBitrateData(uint8_t player, uint8_t* buffer, i
     }
     size++;
     for (int32_t i = 0; i < static_cast<int32_t>(localTalker->m_frameCount); i++) {
-        int32_t length = localTalker->m_frames[i].m_bits - minimum;
-        if (length < 0) {
-            length = 0;
-        } else if (length > 255) {
+        // Esteria: length in bytes, see UnpackVariableBitrateData.
+        int32_t length = (localTalker->m_frames[i].m_bits + 7) / 8;
+        if (length > 255) {
             length = 255;
         }
         buffer[size] = length;

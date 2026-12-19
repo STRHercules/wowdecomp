@@ -11,10 +11,10 @@
 static uint32_t s_lastEncodeTime;
 
 // STATIC: 0x00D43994
-static int32_t s_jitterBufferSize = (ComSat::Sound::CODECIPMR6000::s_sampleRate * ComSat::Sound::CODECIPMR6000::s_bitsPerSample / 8) / ComSat::Sound::CODECIPMR6000::s_bytesPerFrame;
+static int32_t s_jitterBufferSize = (ComSat::Sound::CODECOpus::s_sampleRate * ComSat::Sound::CODECOpus::s_bitsPerSample / 8) / ComSat::Sound::CODECOpus::s_bytesPerFrame;
 
 // STATIC: 0x00D43998
-static int32_t s_frameTimeWindow = (ComSat::Sound::CODECIPMR6000::s_sampleRate * ComSat::Sound::CODECIPMR6000::s_bitsPerSample / 8 * 2) / ComSat::Sound::CODECIPMR6000::s_bytesPerFrame;
+static int32_t s_frameTimeWindow = (ComSat::Sound::CODECOpus::s_sampleRate * ComSat::Sound::CODECOpus::s_bitsPerSample / 8 * 2) / ComSat::Sound::CODECOpus::s_bytesPerFrame;
 
 // VERIFY: 83e2f3a6 auto
 // OFFSET: 0x0087F930
@@ -94,13 +94,13 @@ bool ComSat::Sound::Manager::IsUsingVariableBitrateCodec() {
 // VERIFY: 5b24b547 auto
 // OFFSET: 0x00881380
 int32_t ComSat::Sound::Manager::GetMinEncodedFrameLength() {
-    return ComSat::Sound::CODECIPMR6000::s_minEncodedFrameLength;
+    return ComSat::Sound::CODECOpus::s_minEncodedFrameLength;
 }
 
 // VERIFY: b74c7db0 auto
 // OFFSET: 0x00881390
 int32_t ComSat::Sound::Manager::GetMaxEncodedFrameLength() {
-    return ComSat::Sound::CODECIPMR6000::s_maxEncodedFrameLength;
+    return ComSat::Sound::CODECOpus::s_maxEncodedFrameLength;
 }
 
 // VERIFY: 7308e0a0 auto
@@ -137,7 +137,7 @@ int32_t ComSat::Sound::Manager::EnumerateCaptureDevices(ComSat::DeviceInfo* devi
 // OFFSET: 0x008813F0
 void ComSat::Sound::Manager::AdvancePlayCursorForRemoteTalker(ComSat::Sound::Manager::RemoteTalker* talker) {
     int32_t cursor = static_cast<int32_t>(talker->m_playCursor);
-    talker->m_playCursor += ComSat::Sound::CODECIPMR6000::s_samplesPerFrame * 1000.0f / ComSat::Sound::CODECIPMR6000::s_sampleRate / talker->m_frameTime.GetCurrentAverage();
+    talker->m_playCursor += ComSat::Sound::CODECOpus::s_samplesPerFrame * 1000.0f / ComSat::Sound::CODECOpus::s_sampleRate / talker->m_frameTime.GetCurrentAverage();
     int32_t end = static_cast<int32_t>(talker->m_playCursor) % s_jitterBufferSize;
     talker->m_playCursor = fmod(talker->m_playCursor, static_cast<double>(s_jitterBufferSize));
     for (; cursor != end; cursor = (cursor + 1) % s_jitterBufferSize) {
@@ -195,10 +195,10 @@ ComSat::Sound::Manager::Manager(const ComSat::Initialization& init, ComSat::Allo
     this->m_currentTime = init.m_time;
     if (OsGetProcessorFeatures() & 4) {
         this->m_codec = ComSat::Sound::CODEC::Create(init, allocator);
-        int32_t bytesPerSecond = ComSat::Sound::CODECIPMR6000::s_sampleRate * ComSat::Sound::CODECIPMR6000::s_bitsPerSample / 8;
-        this->m_framesPerSecond = static_cast<float>(bytesPerSecond) / ComSat::Sound::CODECIPMR6000::s_bytesPerFrame;
+        int32_t bytesPerSecond = ComSat::Sound::CODECOpus::s_sampleRate * ComSat::Sound::CODECOpus::s_bitsPerSample / 8;
+        this->m_framesPerSecond = static_cast<float>(bytesPerSecond) / ComSat::Sound::CODECOpus::s_bytesPerFrame;
         this->m_holdFrames = static_cast<int32_t>(ceil(this->m_framesPerSecond * 500.0f * 0.001f));
-        this->m_frameDuration = ComSat::Sound::CODECIPMR6000::s_samplesPerFrame * 1000.0f / ComSat::Sound::CODECIPMR6000::s_sampleRate;
+        this->m_frameDuration = ComSat::Sound::CODECOpus::s_samplesPerFrame * 1000.0f / ComSat::Sound::CODECOpus::s_sampleRate;
         this->m_jitterDelay = static_cast<int32_t>(this->m_framesPerSecond * 0.1f);
         if (!this->m_jitterDelay) {
             this->m_jitterDelay = 1;
@@ -369,7 +369,7 @@ void ComSat::Sound::Manager::SubmitIncomingFrameTimeData(uint64_t talker, uint16
 // VERIFY: 35250d18 manual
 // OFFSET: 0x00882440
 void ComSat::Sound::Manager::SubmitIncomingVoicePacket(uint64_t session, uint64_t talker, uint8_t* data, uint32_t size, bool reliable) {
-    if (size > static_cast<uint32_t>(ComSat::Sound::CODECIPMR6000::s_maxEncodedFrameLength + 4)) {
+    if (size > static_cast<uint32_t>(ComSat::Sound::CODECOpus::s_maxEncodedFrameLength + 4)) {
         return;
     }
     RemoteTalker* remote;
@@ -462,7 +462,7 @@ void ComSat::Sound::Manager::WriteVoiceDataToHeadsetDeviceBuffer(uint8_t player,
 // VERIFY: 9c3ab779 auto
 // OFFSET: 0x00882810
 void ComSat::Sound::Manager::TransferEncodedVoiceDataForLocalPlayer(uint8_t player, const uint8_t* data, uint32_t bits, uint32_t time) {
-    if (!data || bits > static_cast<uint32_t>(ComSat::Sound::CODECIPMR6000::s_maxEncodedFrameLength) || bits < static_cast<uint32_t>(ComSat::Sound::CODECIPMR6000::s_minEncodedFrameLength)) {
+    if (!data || bits > static_cast<uint32_t>(ComSat::Sound::CODECOpus::s_maxEncodedFrameLength) || bits < static_cast<uint32_t>(ComSat::Sound::CODECOpus::s_minEncodedFrameLength)) {
         return;
     }
     LocalPlayer* localPlayer;
@@ -577,7 +577,7 @@ void ComSat::Sound::Manager::AssignTalkersToChannelsForLocalPlayer(uint8_t playe
         double average = remote->m_frameTime.GetCurrentAverage();
         uint64_t best = 0;
         uint8_t bestPriority = 0;
-        int32_t end = static_cast<int32_t>(ComSat::Sound::CODECIPMR6000::s_samplesPerFrame * 1000.0f / ComSat::Sound::CODECIPMR6000::s_sampleRate / average + remote->m_playCursor) % s_jitterBufferSize;
+        int32_t end = static_cast<int32_t>(ComSat::Sound::CODECOpus::s_samplesPerFrame * 1000.0f / ComSat::Sound::CODECOpus::s_sampleRate / average + remote->m_playCursor) % s_jitterBufferSize;
         for (int32_t slot = static_cast<int32_t>(remote->m_playCursor); slot != end; slot = (slot + 1) % s_jitterBufferSize) {
             VoicePacket& packet = remote->m_packets[slot];
             if (packet.m_valid) {
@@ -618,7 +618,7 @@ void ComSat::Sound::Manager::AssignTalkersToChannelsForLocalPlayer(uint8_t playe
             }
         }
         uint8_t bestPriority = 0;
-        int32_t end = static_cast<int32_t>(ComSat::Sound::CODECIPMR6000::s_samplesPerFrame * 1000.0f / ComSat::Sound::CODECIPMR6000::s_sampleRate / average + remote->m_playCursor) % s_jitterBufferSize;
+        int32_t end = static_cast<int32_t>(ComSat::Sound::CODECOpus::s_samplesPerFrame * 1000.0f / ComSat::Sound::CODECOpus::s_sampleRate / average + remote->m_playCursor) % s_jitterBufferSize;
         int32_t slot = static_cast<int32_t>(remote->m_playCursor);
         if (slot == end) {
             continue;
@@ -662,9 +662,9 @@ void ComSat::Sound::Manager::GenerateAndWriteSilenceToHeadsetDeviceBuffer(uint8_
     if (!this->m_localPlayers.Get(ComSat::MapKey<uint8_t>(player), localPlayer)) {
         return;
     }
-    this->m_codec->GenerateSilence(localPlayer->m_buffer, ComSat::Sound::CODECIPMR6000::s_bytesPerFrame);
+    this->m_codec->GenerateSilence(localPlayer->m_buffer, ComSat::Sound::CODECOpus::s_bytesPerFrame);
     while (frames >= 1.0f) {
-        this->WriteVoiceDataToHeadsetDeviceBuffer(player, channel, ComSat::Sound::CODECIPMR6000::s_bytesPerFrame, rate);
+        this->WriteVoiceDataToHeadsetDeviceBuffer(player, channel, ComSat::Sound::CODECOpus::s_bytesPerFrame, rate);
         frames -= 1.0f;
     }
 }
@@ -680,7 +680,7 @@ void ComSat::Sound::Manager::EncodeAvailableVoiceDataForLocalPlayer(uint8_t play
     if (!available) {
         return;
     }
-    int32_t blockSize = ComSat::Sound::CODECIPMR6000::s_samplesPerFrame * ComSat::Sound::CODECIPMR6000::s_bitsPerSample / 8;
+    int32_t blockSize = ComSat::Sound::CODECOpus::s_samplesPerFrame * ComSat::Sound::CODECOpus::s_bitsPerSample / 8;
     if (available < blockSize) {
         return;
     }
@@ -723,7 +723,7 @@ void ComSat::Sound::Manager::EncodeAvailableVoiceDataForLocalPlayer(uint8_t play
             }
         }
         if (transmit) {
-            int32_t bytesPerSecond = ComSat::Sound::CODECIPMR6000::s_sampleRate * ComSat::Sound::CODECIPMR6000::s_bitsPerSample / 8;
+            int32_t bytesPerSecond = ComSat::Sound::CODECOpus::s_sampleRate * ComSat::Sound::CODECOpus::s_bitsPerSample / 8;
             this->TransferEncodedVoiceDataForLocalPlayer(player, encoded, bits, 1000u / static_cast<uint32_t>(bytesPerSecond / blockSize));
             localPlayer->m_talking = true;
         } else if (localPlayer->m_talking && this->m_callback) {
@@ -759,7 +759,7 @@ bool ComSat::Sound::Manager::InitLocalPlayer(uint8_t player, float threshold, in
     }
     this->m_localPlayers.Insert(ComSat::MapKey<uint8_t>(player), localPlayer);
     if (this->m_io) {
-        this->m_io->InitLocalPlayer(player, outputDevice, captureDevice, ComSat::Sound::CODECIPMR6000::s_sampleRate, ComSat::Sound::CODECIPMR6000::s_bitsPerSample, ComSat::Sound::CODECIPMR6000::s_samplesPerFrame);
+        this->m_io->InitLocalPlayer(player, outputDevice, captureDevice, ComSat::Sound::CODECOpus::s_sampleRate, ComSat::Sound::CODECOpus::s_bitsPerSample, ComSat::Sound::CODECOpus::s_samplesPerFrame);
     }
     if (this->m_codec) {
         this->m_codec->InitLocalPlayer(player, threshold);
@@ -929,7 +929,7 @@ void ComSat::Sound::Manager::PlayVoiceDataForLocalPlayer(uint8_t player, int32_t
         if (!info.m_active) {
             RemoteTalker* remote;
             if (this->m_remoteTalkers.Get(ComSat::MapKey<uint64_t>(info.m_talker), remote)) {
-                double rate = ComSat::Sound::CODECIPMR6000::s_samplesPerFrame * 1000.0f / ComSat::Sound::CODECIPMR6000::s_sampleRate / remote->m_frameTime.GetCurrentAverage();
+                double rate = ComSat::Sound::CODECOpus::s_samplesPerFrame * 1000.0f / ComSat::Sound::CODECOpus::s_sampleRate / remote->m_frameTime.GetCurrentAverage();
                 this->GenerateAndWriteSilenceToHeadsetDeviceBuffer(player, c, 1.0f, rate);
             }
             continue;
@@ -963,7 +963,7 @@ void ComSat::Sound::Manager::PlayVoiceDataForLocalPlayer(uint8_t player, int32_t
         this->m_io->SetPlayerPlaybackVolume(player, c, talkerVolume * sessionVolume);
         double average = remote->m_frameTime.GetCurrentAverage();
         int32_t slot = static_cast<int32_t>(remote->m_playCursor);
-        double rate = ComSat::Sound::CODECIPMR6000::s_samplesPerFrame * 1000.0f / ComSat::Sound::CODECIPMR6000::s_sampleRate / average;
+        double rate = ComSat::Sound::CODECOpus::s_samplesPerFrame * 1000.0f / ComSat::Sound::CODECOpus::s_sampleRate / average;
         int32_t end = static_cast<int32_t>(remote->m_playCursor + rate) % s_jitterBufferSize;
         for (; slot != end; slot = (slot + 1) % s_jitterBufferSize) {
             VoicePacket* packet = &remote->m_packets[slot];

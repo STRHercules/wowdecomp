@@ -7,6 +7,9 @@
 #include "Engine/Source/ComSat/ComSatMap.h"
 #include "Engine/Source/ComSat/SPIRIT/ipmr.h"
 
+struct OpusEncoder;
+struct OpusDecoder;
+
 namespace ComSat {
 namespace Sound {
 
@@ -84,6 +87,56 @@ class CODECIPMR6000 : public CODEC {
     virtual void ApplyVoiceEffects(uint8_t player, uint8_t* pcm, uint32_t* size);
 
     CODECIPMR6000(const Initialization& init, Allocator& allocator);
+};
+
+// Esteria: Opus replaces IPMR6000 as the voice codec. 48 kHz mono, one 20 ms Opus frame per ComSat frame.
+class CODECOpus : public CODEC {
+    public:
+    class LocalPlayer {
+        public:
+        Allocator* m_allocator;
+        int32_t m_channelCount;
+        ::OpusEncoder* m_encoder;
+        ::OpusDecoder** m_decoders;
+        int32_t m_hangover;
+        float m_threshold;
+
+        virtual ~LocalPlayer();
+
+        LocalPlayer(Allocator& allocator, int32_t channelCount);
+        bool CompressRawData(const uint8_t* pcm, uint32_t size, uint8_t* data, uint32_t* bits, bool* voice);
+        bool DecompressEncodedData(int32_t channel, const uint8_t* data, uint32_t bits, uint8_t* pcm, uint32_t* size);
+    };
+
+    static constexpr int32_t s_sampleRate = 48000;
+    static constexpr int32_t s_bitsPerSample = 16;
+    static constexpr int32_t s_samplesPerFrame = 960;
+    static constexpr uint32_t s_bytesPerFrame = 1920;
+    // Bits; a frame must fit ComSat::Manager::LocalTalker::Frame::m_data (124 bytes).
+    static constexpr int32_t s_minEncodedFrameLength = 8;
+    static constexpr int32_t s_maxEncodedFrameLength = 124 * 8;
+    static constexpr int32_t s_hangoverFrames = 100;
+    static constexpr int32_t s_bitrate = 32000;
+
+    bool m_initialized;
+    uint32_t m_maxChannels;
+    Map<uint8_t, LocalPlayer*> m_players;
+
+    virtual ~CODECOpus();
+    virtual bool Init();
+    virtual bool Reset();
+    virtual void Shutdown();
+    virtual bool InitLocalPlayer(uint8_t player, float threshold);
+    virtual bool RemoveLocalPlayer(uint8_t player);
+    virtual void ResetPlayerChannelEncoder(uint8_t player);
+    virtual void ResetPlayerChannelDecoder(uint8_t player, int32_t channel);
+    virtual bool CompressRawData(uint8_t player, const uint8_t* pcm, uint32_t size, uint8_t* data, uint32_t* bits, bool* voice);
+    virtual bool DecompressEncodedData(uint8_t player, int32_t channel, const uint8_t* data, uint32_t bits, uint8_t* pcm, uint32_t* size);
+    virtual void SetThreshold(uint8_t player, float threshold);
+    virtual void GenerateSilence(uint8_t* pcm, uint32_t size);
+    virtual void ApplyVoiceEffects(uint8_t player, uint8_t* pcm, uint32_t* size);
+
+    CODECOpus(const Initialization& init, Allocator& allocator);
 };
 
 }
