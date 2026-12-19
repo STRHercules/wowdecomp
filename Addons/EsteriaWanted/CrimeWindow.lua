@@ -6,7 +6,7 @@ local W, H = 960, 640
 local frame, tabs, panes = nil, {}, {}
 local current = "Overview"
 local status = {}
-local board, log, leaders, claims = {}, {}, { {}, {}, {} }, {}
+local board, log, leaders, claims = {}, {}, { {}, {}, {}, {}, {}, {} }, {}
 local pending = {}
 
 local CLASSES = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "DEATHKNIGHT", "SHAMAN", "MAGE", "WARLOCK",
@@ -19,7 +19,7 @@ local NOTORIETY = {
     Thief = { color = { 0.68, 0.42, 1 }, icon = "Interface\\Icons\\INV_Misc_Bag_11",
               text = "You were seen stealing. Your PvP flag stays on until the exposure fades." },
     Wanted = { color = { 0.95, 0.3, 0.22 }, icon = "Interface\\Icons\\INV_Misc_Bone_Skull_01",
-               text = "You committed murder. Killing you is lawful until your wanted status ends or you die." },
+               text = "Killing you is lawful while PvP Wanted is active. City warrants survive death." },
     Murderer = { color = { 0.85, 0.08, 0.08 }, icon = "Interface\\Icons\\Ability_Rogue_FeignDeath",
                  text = "A repeat killer. Automatic bounties grow with every innocent you slay." },
 }
@@ -82,6 +82,212 @@ local function button(parent, width, text, primary, height)
         self.label:SetAlpha(on and 1 or 0.35)
     end
     return b
+end
+
+-- Arrest messages must work even when the PvP window has never been opened.
+local custody = CreateFrame("Frame")
+custody:RegisterEvent("PLAYER_ENTERING_WORLD")
+custody:RegisterEvent("CHAT_MSG_ADDON")
+custody:RegisterEvent("PLAYER_MONEY")
+local function showCustody(f)
+    local id, choosing, remaining = f[2], f[3] == "1", tonumber(f[4])
+    if not id or not remaining or remaining <= 0 then
+        if custody.box then custody.box:Hide() end
+        return
+    end
+    if not custody.box then
+        local box = panel(UIParent, 430, 210)
+        custody.box = box
+        box:SetFrameStrata("DIALOG")
+        box:EnableMouse(true)
+        band(box, 64, 0.65, 0.28, 0.08)
+        box.title = heading(box, "City Watch", 16)
+        box.title:SetPoint("TOP", 0, -17)
+        box.record = ES.Text(box, 13, ES.TEXT)
+        box.record:SetPoint("TOP", 0, -52)
+        box.quote = ES.Text(box, 12, ES.TEXT)
+        box.quote:SetPoint("TOP", 0, -77)
+        box.timer = ES.Text(box, 13, ES.GOLD)
+        box.pay = button(box, 182, "", true, 36)
+        box.pay:SetPoint("BOTTOMLEFT", 24, 22)
+        box.serve = button(box, 182, "", false, 36)
+        box.serve:SetPoint("BOTTOMRIGHT", -24, 22)
+        box.pay:SetScript("OnClick", function()
+            box.pay:Active(false)
+            send("pay\t" .. box.id)
+        end)
+        box.serve:SetScript("OnClick", function() send("serve\t" .. box.id) end)
+        box:SetScript("OnUpdate", function(self)
+            local left = math.max(0, math.ceil(self.untilTime - GetTime()))
+            if self.left == left then return end
+            self.left = left
+            local clock = string.format("%d:%02d", math.floor(left / 60), left % 60)
+            self.timer:SetText((self.choosing and "Transfer to the Stockades in " or "Release in ") .. clock)
+            if left == 0 then
+                self.pay:Active(false)
+                self.serve:Active(false)
+                send("custody")
+            end
+        end)
+    end
+    local box = custody.box
+    box.id, box.choosing, box.fine = id, choosing, tonumber(f[5]) or 0
+    box.untilTime, box.left = GetTime() + remaining, nil
+    box:ClearAllPoints()
+    box:SetHeight(choosing and 210 or 84)
+    if choosing then
+        box:SetPoint("CENTER", UIParent, "CENTER", 0, 90)
+    else
+        box:SetPoint("TOP", UIParent, "TOP", 0, -60)
+    end
+    box.title:SetText(choosing and "ARRESTED BY THE CITY WATCH" or "STORMWIND STOCKADES")
+    box.record:SetText(string.format("Murders  %s     Other charge points  %s", f[7], f[8]))
+    box.quote:SetText("Automatic bounty  " .. money(f[9]) .. "     Time counts offline")
+    box.timer:ClearAllPoints()
+    box.timer:SetPoint("TOP", 0, choosing and -110 or -48)
+    box.pay.label:SetText("Pay " .. money(box.fine))
+    box.serve.label:SetText("Stockades: " .. math.floor(tonumber(f[6]) / 60) .. " min")
+    box.pay:Active(GetMoney() >= box.fine)
+    box.serve:Active(true)
+    shown(box.pay, choosing)
+    shown(box.serve, choosing)
+    shown(box.record, choosing)
+    shown(box.quote, choosing)
+    box:Show()
+end
+custody:SetScript("OnEvent", function(_, event, prefix, message, channel, sender)
+    if event == "PLAYER_ENTERING_WORLD" then
+        if custody.box then custody.box:Hide() end
+        send("custody")
+    elseif event == "PLAYER_MONEY" then
+        local box = custody.box
+        if box and box:IsShown() and box.choosing then box.pay:Active(GetMoney() >= box.fine) end
+    elseif prefix == PREFIX and channel == "WHISPER" and sender == UnitName("player") then
+        local f = { strsplit("\t", message) }
+        if f[1] == "J" then showCustody(f) end
+    end
+end)
+
+-- World home locks. The realm owns the sweet spot, strain, remaining picks and admission.
+local lockEvent = CreateFrame("Frame")
+local lock
+local function rotateLock(texture, degrees)
+    local r = math.rad(degrees)
+    local a, b = math.cos(r) / 2, math.sin(r) / 2
+    texture:SetTexCoord(0.5-a-b, 0.5+b-a, 0.5-a+b, 0.5+b+a,
+                        0.5+a-b, 0.5-b-a, 0.5+a+b, 0.5-b+a)
+end
+
+local function lockAction(verb, angle)
+    local msg = "pick\t" .. verb .. "\t" .. lock.nonce
+    if angle then msg = msg .. "\t" .. angle end
+    if not EsteriaHousing_Commerce(msg) then lock:Hide() end
+end
+
+local function releasePick()
+    if not lock.held then return end
+    lock.held, lock.waiting = false, true
+    lockAction("release")
+end
+
+local function buildLock()
+    local box = panel(UIParent, 448, 416)
+    box:SetFrameStrata("DIALOG"); box:SetPoint("CENTER"); box:EnableMouse(true)
+    band(box, 92, 0.65, 0.28, 0.08)
+    heading(box, "Breaking & Entering", 18):SetPoint("TOP", 0, -16)
+    local warning = ES.Text(box, 12, ES.TEXT)
+    warning:SetPoint("TOP", 0, -44)
+    warning:SetText("Opening this private home adds 12 city points.")
+    local dial = CreateFrame("Button", nil, box)
+    dial:SetSize(256, 256); dial:SetPoint("TOP", 0, -62)
+    local function layer(name, level)
+        local tex = dial:CreateTexture(nil, level)
+        tex:SetAllPoints(); tex:SetTexture("Interface\\AddOns\\EsteriaWanted\\" .. name)
+        return tex
+    end
+    layer("LockPlate", "BACKGROUND")
+    box.turn = layer("LockTurn", "ARTWORK")
+    box.pick = layer("LockPick", "OVERLAY")
+    box.hint = ES.Text(box, 12, ES.GOLD); box.hint:SetPoint("TOP", 0, -320)
+    box.info = ES.Text(box, 11, ES.MUTED); box.info:SetPoint("TOP", 0, -342)
+    local cancel = button(box, 110, "Leave", false, 28)
+    cancel:SetPoint("BOTTOM", 0, 14)
+    cancel:SetScript("OnClick", function() releasePick(); box:Hide() end)
+    dial:SetScript("OnMouseDown", function(_, key)
+        if key ~= "LeftButton" or box.held or box.waiting then return end
+        box.held, box.started, box.limit = true, GetTime(), nil
+        lockAction("press", box.angle + 1)
+    end)
+    dial:SetScript("OnMouseUp", releasePick)
+    box:SetScript("OnUpdate", function(self)
+        local now = GetTime()
+        if now >= self.expires then self:Hide(); return end
+        local left = math.ceil(self.expires - now)
+        if left ~= self.left then
+            self.left = left
+            self.info:SetText(string.format("Lockpicks in bags: %d     /     %ds remaining", self.picks, left))
+        end
+        if self.held then
+            if not IsMouseButtonDown("LeftButton") then releasePick(); return end
+            if not self.limit then return end
+            local progress = (now - self.started) * 100
+            local strain = math.max(0, progress - self.limit)
+            rotateLock(self.turn, math.min(progress, self.limit) * 0.9)
+            if self.limit == 100 then
+                if progress >= 108 then releasePick() end
+            elseif strain > 0 then
+                rotateLock(self.pick, self.angle - 90 + math.sin(now * 85) * 3)
+                self.hint:SetText("|cffff875cBinding! Release now and change the angle.|r")
+                if strain >= 70 then releasePick() end
+            end
+        elseif not self.waiting then
+            local x, y = GetCursorPosition()
+            local cx, cy = dial:GetCenter()
+            if not cx then return end
+            x, y = x / dial:GetEffectiveScale() - cx, y / dial:GetEffectiveScale() - cy
+            if y >= 0 and x*x + y*y > 64 then
+                self.angle = math.floor(90 + math.deg(math.atan2(x, y)) + 0.5)
+            end
+            rotateLock(self.pick, self.angle - 90)
+            rotateLock(self.turn, 0)
+        end
+    end)
+    return box
+end
+
+if EsteriaHousing_GetCommerce and EsteriaHousing_Commerce then
+    lockEvent:RegisterEvent("ESTERIA_HOUSING_COMMERCE")
+    lockEvent:RegisterEvent("PLAYER_ENTERING_WORLD")
+    lockEvent:RegisterEvent("PLAYER_REGEN_DISABLED")
+    lockEvent:RegisterEvent("CHAT_MSG_ADDON")
+    lockEvent:SetScript("OnEvent", function(_, event, prefix, message, channel, sender)
+        if event == "CHAT_MSG_ADDON" and (prefix ~= PREFIX or channel ~= "WHISPER" or sender ~= UnitName("player")
+            or not message:match("^J\t[1-9]")) then return end
+        if event ~= "ESTERIA_HOUSING_COMMERCE" then
+            if lock then lock:Hide() end
+            return
+        end
+        local kind, verb, nonce, value, seconds = strsplit("\t", EsteriaHousing_GetCommerce())
+        if kind ~= "pick" then return end
+        if verb == "open" then
+            lock = lock or buildLock()
+            lock.nonce, lock.picks, lock.angle = nonce, tonumber(value), 90
+            lock.held, lock.waiting, lock.left = false, false, nil
+            lock.expires = GetTime() + tonumber(seconds)
+            lock.hint:SetText("Aim above the keyhole. Hold left click. Release if it binds.")
+            lock:Show()
+        elseif lock and verb == "close" then
+            lock:Hide()
+        elseif lock and nonce == lock.nonce then
+            if verb == "turn" then
+                lock.limit = tonumber(value)
+            elseif verb == "reset" then
+                local broken = tonumber(value) < lock.picks
+                lock.waiting, lock.left, lock.picks = false, nil, tonumber(value)
+                lock.hint:SetText(broken and "Pick broken. Try a different angle." or "Try another angle. More rotation means you are closer.")
+            end
+        end
+    end)
 end
 
 local function tabButton(parent, width, text)
@@ -204,6 +410,10 @@ local function buildOverview(p)
     card.murders = stat(card, "Murders on record"); card.murders:SetPoint("TOPLEFT", 18, -294)
     card.lifetime = stat(card, "Lifetime murders"); card.lifetime:SetPoint("TOPLEFT", 148, -294)
     card.stolen = stat(card, "Gold stolen", 150); card.stolen:SetPoint("TOPLEFT", 278, -294)
+    card.watch = ES.Text(card, 12, ES.GOLD)
+    card.watch:SetPoint("TOPLEFT", 186, -228)
+    card.watchDetail = ES.Text(card, 11, ES.MUTED)
+    card.watchDetail:SetPoint("TOPLEFT", 186, -250)
     p.card = card
 
     -- Right: the PvP toggle and the rules of world PvP.
@@ -287,6 +497,14 @@ local function paintOverview(p)
     card.murders.value:SetText(status.notoriety or 0)
     card.lifetime.value:SetText(status.murders or 0)
     card.stolen.value:SetText(money(status.stolen or 0))
+    local points = status.cityPoints or 0
+    local showWatch = status.enabled == 1 and status.cityPoints ~= nil
+    card.watch:SetText(showWatch and ("City watch   " .. points .. " points") or "")
+    local detail = ""
+    if showWatch and points > 0 then
+        detail = (status.cityMurders or 0) .. " murders  ·  Next expiry in " .. since(status.cityLeft or 0)
+    end
+    card.watchDetail:SetText(detail)
 
     local rules = p.rules
     local flagged, desired = pvpState()
@@ -581,6 +799,8 @@ local KIND = {
     ["1"] = { "Interface\\Icons\\INV_Misc_Bone_Skull_01", { 0.95, 0.3, 0.22 } },
     ["2"] = { "Interface\\Icons\\INV_Misc_Bag_11", { 0.68, 0.42, 1 } },
     ["3"] = { "Interface\\Icons\\Ability_Rogue_Disguise", ES.MUTED },
+    ["5"] = { "Interface\\Icons\\Ability_Rogue_Sprint", { 1, 0.55, 0.25 } },
+    ["6"] = { "Interface\\Icons\\INV_Misc_Key_03", { 0.38, 0.74, 1 } },
 }
 
 local function buildLog(p)
@@ -607,6 +827,9 @@ local function buildLog(p)
             if item.amount > 0 then loot[#loot + 1] = money(item.amount) end
             if item.count > 0 then loot[#loot + 1] = item.count .. (item.count == 1 and " item" or " items") end
             row.detail:SetText("Stole " .. table.concat(loot, " and "))
+        elseif item.kind == "5" or item.kind == "6" then
+            row.text:SetText(item.kind == "5" and "Evading Pursuit" or "Breaking & Entering")
+            row.detail:SetText("City Watch   +" .. item.count .. " points")
         else
             row.text:SetText("Tried to pick " .. who .. "'s pocket")
             row.detail:SetText("Caught empty-handed")
@@ -614,7 +837,7 @@ local function buildLog(p)
         row.when:SetText(date("%b %d, %Y  %H:%M", item.time))
     end)
     p.list:SetPoint("TOPLEFT", 10, -44)
-    p.list.empty:SetText("Your record is clean. Murders and thefts you commit will be listed here.")
+    p.list.empty:SetText("Your record is clean. Crimes you commit will be listed here.")
 end
 
 local function paintLog(p)
@@ -632,19 +855,24 @@ local function buildLeaders(p)
         { "Most murders", "Interface\\Icons\\INV_Misc_Bone_Skull_01", { 0.95, 0.3, 0.22 } },
         { "Most gold stolen", "Interface\\Icons\\INV_Misc_Bag_11", { 0.68, 0.42, 1 } },
         { "Highest bounty", "Interface\\Icons\\INV_Misc_Coin_02", { 1, 0.78, 0.25 } },
+        { "Total Arrests", "Interface\\Icons\\INV_Misc_Key_03", { 0.38, 0.74, 1 } },
+        { "Most Served Time", "Interface\\Icons\\INV_Misc_PocketWatch_01", { 0.35, 0.88, 0.72 } },
+        { "Fines Paid", "Interface\\Icons\\INV_Misc_Coin_01", { 0.98, 0.59, 0.28 } },
     }
     for i, h in ipairs(heads) do
-        local c = panel(p, 293, 566); c:SetPoint("TOPLEFT", 20 + (i - 1) * 310, -16)
-        band(c, 110, h[3][1], h[3][2], h[3][3])
-        local crest = icon(c, 44, h[2]); crest:SetPoint("TOP", 0, -18); ES.Tint(crest.lines, h[3], 1)
-        local title = ES.Text(c, 15, h[3]); title:SetPoint("TOP", crest, "BOTTOM", 0, -10); title:SetText(h[1])
+        local width = 293
+        local c = panel(p, width, 276)
+        c:SetPoint("TOPLEFT", 20 + ((i - 1) % 3) * 310, i <= 3 and -16 or -306)
+        band(c, 52, h[3][1], h[3][2], h[3][3])
+        local crest = icon(c, 28, h[2]); crest:SetPoint("TOPLEFT", 14, -10); ES.Tint(crest.lines, h[3], 1)
+        local title = ES.Text(c, 15, h[3]); title:SetPoint("LEFT", crest, "RIGHT", 12, 0); title:SetText(h[1])
         c.rows = {}
         for r = 1, 10 do
-            local row = CreateFrame("Frame", nil, c); row:SetSize(273, 40); row:SetPoint("TOPLEFT", 10, -112 - (r - 1) * 44)
+            local row = CreateFrame("Frame", nil, c); row:SetSize(width - 20, 20); row:SetPoint("TOPLEFT", 10, -48 - (r - 1) * 22)
             row.bg = ES.Solid(row, "BACKGROUND", r <= 3 and MEDALS[r] or ES.GOLD, r <= 3 and 0.08 or 0.03); row.bg:SetAllPoints()
-            row.rank = ES.Text(row, r <= 3 and 18 or 13, r <= 3 and MEDALS[r] or ES.MUTED); row.rank:SetPoint("LEFT", 12, 0)
+            row.rank = ES.Text(row, r <= 3 and 14 or 12, r <= 3 and MEDALS[r] or ES.MUTED); row.rank:SetPoint("LEFT", 12, 0)
             row.rank:SetText(r)
-            row.name = ES.Text(row, 13, ES.TEXT); row.name:SetPoint("LEFT", 46, 0)
+            row.name = ES.Text(row, 13, ES.TEXT); row.name:SetPoint("LEFT", 36, 0)
             row.value = ES.Text(row, 12, ES.GOLD); row.value:SetPoint("RIGHT", -12, 0)
             c.rows[r] = row
         end
@@ -662,7 +890,14 @@ local function paintLeaders(p)
             shown(row, e ~= nil)
             if e then
                 row.name:SetText(e.name == me and ("|cff8ad87f" .. e.name .. "|r") or e.name)
-                row.value:SetText(i == 1 and e.value or money(e.value))
+                if i == 5 then
+                    local minutes = math.floor(e.value / 60)
+                    row.value:SetText(string.format("%dh %02dm %02ds", math.floor(minutes / 60), minutes % 60, e.value % 60))
+                elseif i == 2 or i == 3 or i == 6 then
+                    row.value:SetText(money(e.value))
+                else
+                    row.value:SetText(e.value)
+                end
             end
         end
         shown(c.empty, #entries == 0)
@@ -705,13 +940,13 @@ local function buildLaws(p)
           "then attack the target outside sanctuaries, and the target can fight back. The killing blow earns " ..
           "every bounty on the target; collect it in the Bounties tab. Unclaimed gold returns after 7 days." },
         { "Interface\\Icons\\Spell_Holy_Resurrection", "Paying for your crimes", ES.TEXT,
-          "Dying clears your Wanted status, your murders on record and every bounty on you. Your crime log and " ..
-          "the leaderboard remember." },
+          "Death clears PvP Wanted, but city warrants remain. At 10 points guards arrest on contact. At 30 they pursue. " ..
+          "Escape adds 9 points. Pay the fine or serve time in the Stockades. Private bounties survive either choice." },
     })
 
     local pick = panel(p, 452, 566); pick:SetPoint("TOPRIGHT", -20, -16)
     band(pick, 80, 0.68, 0.42, 1)
-    heading(pick, "Pickpocketing"):SetPoint("TOPLEFT", 18, -16)
+    heading(pick, "Theft & trespass"):SetPoint("TOPLEFT", 18, -16)
     sections(pick, -44, 452, {
         { "Interface\\Icons\\INV_Misc_Bag_11", "Who can steal", VIOLET,
           "Rogues and Heroes who know Pick Pocket can rob another player while stealthed, from within 5 yards. " ..
@@ -727,7 +962,10 @@ local function buildLaws(p)
           "You can only try the same player's pockets once every ten minutes, across all of your characters." },
         { "Interface\\Icons\\INV_Misc_Ear_NightElf_02", "The Underbelly", ES.TEXT,
           "Murders earn Ear Trophies. Wanted players can trade them with the Underbelly Fence in Dalaran for " ..
-          "gold, Stun Powder and Pickpocket Kits." },
+          "gold, Stun Powder, Pickpocket Kits or a lockpick (1 ear)." },
+        { "Interface\\Icons\\INV_Esteria_Lockpick", "Breaking & Entering", GOLD,
+          "Carry a pick. Release when it binds or it breaks. Private world homes only, one visit, 12 city points. " ..
+          "No loot or edits. Apartments and neighborhoods are safe." },
     })
 end
 
@@ -890,6 +1128,10 @@ local function build()
         if clock < 1 then return end
         clock = 0
         if status.wantedLeft and status.wantedLeft > 0 then status.wantedLeft = status.wantedLeft - 1 end
+        if status.cityLeft and status.cityLeft > 0 then
+            status.cityLeft = status.cityLeft - 1
+            if status.cityLeft == 0 then send("status") end
+        end
         if wild.left > 1 then wild.left = wild.left - 1 elseif wild.left == 1 then wild.left = 0; send("wild") end
         if current == "Overview" or current == "Battlegrounds" or current == "Wilderness" then frame.Refresh() end
     end)
@@ -919,7 +1161,7 @@ local function build()
             elseif done == "C" then claims = pending.C or {}
             elseif done == "A" then auction = pending.A or {}
             elseif done == "T" then
-                leaders = { {}, {}, {} }
+                leaders = { {}, {}, {}, {}, {}, {} }
                 for _, e in ipairs(pending.T or {}) do table.insert(leaders[e.cat] or {}, e) end
             end
             pending[done] = nil
@@ -927,7 +1169,8 @@ local function build()
         elseif kind == "S" then
             status = { enabled = tonumber(f[2]), wanted = tonumber(f[3]), thief = tonumber(f[4]),
                        notoriety = tonumber(f[5]), bounty = tonumber(f[6]), wantedLeft = tonumber(f[7]),
-                       murders = tonumber(f[8]), stolen = tonumber(f[9]) }
+                       murders = tonumber(f[8]), stolen = tonumber(f[9]),
+                       cityPoints = tonumber(f[10]), cityMurders = tonumber(f[11]), cityLeft = tonumber(f[12]) }
         elseif kind == "B" then
             pending.B = pending.B or {}
             table.insert(pending.B, { name = f[2], class = f[3], level = f[4], auto = tonumber(f[5]) or 0,

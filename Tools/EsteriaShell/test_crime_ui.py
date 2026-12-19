@@ -69,6 +69,11 @@ ACCEPT, CANCEL, ERR_NOT_ENOUGH_MONEY = "Accept", "Cancel", "Not enough money"
 MAX_ARENA_TEAMS, MAX_BATTLEFIELD_QUEUES = 3, 3
 debuffs = {}
 function GetTime() return now end
+function W:GetCenter() return 0, 0 end
+function GetCursorPosition() return 0, 100 end
+function IsMouseButtonDown() return true end
+function EsteriaHousing_GetCommerce() return commerce end
+function EsteriaHousing_Commerce(s) pickSent = s; return true end
 function PlaySound() end
 function hooksecurefunc() end
 function HideUIPanel(f) f:Hide() end
@@ -153,7 +158,35 @@ end
 server("B\tVillain\t4\t80\t250000\t3000000"); server("E\tB")
 server("L\t1\tVictim\t0\t0\tZul'Drak\t1790000000"); server("L\t2\tMark\t4500\t2\t\t1790000100")
 server("L\t3\tGuard\t0\t0\t\t1790000200"); server("E\tL")
-server("T\t1\tVillain\t12"); server("T\t2\tTester\t90000"); server("T\t3\tVillain\t3250000"); server("E\tT")
+server("T\t1\tVillain\t12"); server("T\t2\tTester\t90000"); server("T\t3\tVillain\t3250000")
+server("T\t4\tVillain\t47"); server("T\t5\tTester\t90125"); server("T\t6\tTester\t160000"); server("E\tT")
+local function hasText(text)
+    for _, f in ipairs(frames) do if f.text == text then return true end end
+end
+assert(hasText("Total Arrests") and hasText("Most Served Time"))
+assert(hasText("Fines Paid") and hasText("160000c"))
+local function pick(s) commerce = "pick\t" .. s; fire("ESTERIA_HOUSING_COMMERCE") end
+pick("open\t731\t12\t60"); tick(0.1)
+assert(hasText("Lockpicks in bags: 12     /     60s remaining"))
+local dial
+for _, f in ipairs(frames) do if f.width == 256 and f.scripts.OnMouseDown then dial = f end end
+assert(dial and hasText("BREAKING & ENTERING"))
+dial.scripts.OnMouseDown(dial, "LeftButton")
+assert(pickSent == "pick\tpress\t731\t91")
+pick("turn\t731\t35"); tick(0.5)
+assert(hasText("|cffff875cBinding! Release now and change the angle.|r"))
+tick(0.7); assert(pickSent == "pick\trelease\t731")
+pick("reset\t731\t11"); assert(hasText("Pick broken. Try a different angle."))
+dial.scripts.OnMouseDown(dial, "LeftButton")
+pick("turn\t731\t100"); tick(1.2)
+assert(pickSent == "pick\trelease\t731")
+pick("close")
+assert(hasText("47") and hasText("25h 02m 05s"), "arrest or service totals formatted incorrectly")
+server("J\t876\t1\t30\t10000\t240\t1\t0\t0")
+assert(hasText("ARRESTED BY THE CITY WATCH") and hasText("Stockades: 4 min"))
+server("J\t876\t0\t240\t10000\t240\t1\t0\t0")
+assert(hasText("STORMWIND STOCKADES"))
+server("J\t0\t0\t0")
 for _, tab in ipairs({ "Bounties", "Crime Log", "Leaderboard", "Overview" }) do EsteriaCrime_Toggle(tab) end
 tick(2)
 

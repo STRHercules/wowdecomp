@@ -10177,8 +10177,11 @@ void CGUnit_C::UpdateAuraEffectMask() {
         }
 
         for (int32_t effect = 0; effect < 3; effect++) {
-            if (aura->m_flags & (1 << effect)) {
-                this->m_auraEffectMask[spell.m_effectAura[effect] / 8] |= 1 << (spell.m_effectAura[effect] % 8);
+            // CoA aura IDs can exceed the legacy mask. Index 354 would overwrite the
+            // delayed visual queue count on x64. Preserve the unit layout for extensions.
+            const auto type = static_cast<uint32_t>(spell.m_effectAura[effect]);
+            if ((aura->m_flags & (1u << effect)) && type < sizeof(this->m_auraEffectMask) * 8u) {
+                this->m_auraEffectMask[type / 8] |= 1u << (type % 8);
             }
         }
     }
@@ -10355,7 +10358,30 @@ void CGUnit_C::UpdateObjectEffectAnimationStates() {
 // VERIFY: 91123c63 manual
 // OFFSET: 0x005A1120
 bool CGUnit_C::HasAuraEffect(int32_t auraType) const {
-    return (this->m_auraEffectMask[auraType / 8] & (1 << (auraType % 8))) != 0;
+    if (auraType < 0) {
+        return false;
+    }
+
+    if (static_cast<uint32_t>(auraType) < sizeof(this->m_auraEffectMask) * 8u) {
+        return (this->m_auraEffectMask[auraType / 8] & (1u << (auraType % 8))) != 0;
+    }
+
+    // The fixed mask only caches base-client types. Check extended effects on demand.
+    SpellRec spell;
+    for (uint32_t i = 0; i < this->GetAuraCount(); ++i) {
+        const AuraData& aura = this->m_auras.m_count == 0xFFFFFFFF
+            ? this->m_auras.m_dynamic.m_data[i] : this->m_auras.m_inline[i];
+        if (!aura.m_spellId || !g_spellDB.GetRecord(aura.m_spellId, &spell)) {
+            continue;
+        }
+        for (int32_t effect = 0; effect < 3; ++effect) {
+            if ((aura.m_flags & (1u << effect)) && spell.m_effectAura[effect] == auraType) {
+                return true;
+            }
+        }
+    }
+
+    return false;
 }
 
 // VERIFY: ef1871f1 auto
