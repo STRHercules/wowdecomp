@@ -1251,23 +1251,6 @@ void Comsat::VoicePlateStart(uint64_t sessionId, uint64_t guid) {
     s_talkingPlayerCount++;
 }
 
-// VERIFY: 66f4735b auto
-// OFFSET: 0x007DBAC0
-static int32_t AcquireSingleInstanceMutex() {
-    s_comsatClientMutex.Create(1, "WOWCOMSATCLIENT12340");
-
-    if (s_comsatClientMutex.Valid()) {
-        if (!s_comsatClientMutex.Wait(0)) {
-            return 1;
-        }
-
-        s_comsatClientMutex.Close();
-        s_comsatClientMutex.Release();
-    }
-
-    return 0;
-}
-
 // VERIFY: aa10d573 auto
 // OFFSET: 0x007DC380
 static void InitSoundGroupFadeRates() {
@@ -1716,14 +1699,7 @@ void ComSatClient_Init() {
         return;
     }
 
-    if (!AcquireSingleInstanceMutex()) {
-        s_comsatDisabledByClient = 1;
-        SE2::Log_Write(" -###########################################################################################");
-        SE2::Log_Write(" -# ERROR! Voice Chat does not support multiple clients on one computer.");
-        SE2::Log_Write(" -# Voice Chat DISABLED for this client.");
-        SE2::Log_Write(" -###########################################################################################");
-        return;
-    }
+    // Esteria: no single-instance mutex (stock refused voice in a second client); each client binds its own ephemeral UDP port.
 
     ComSatThread::Init();
     s_pushToTalkModifiers = 0;
