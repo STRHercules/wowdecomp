@@ -1,4 +1,5 @@
 // Round-trips a voice-like tone through CODECOpus and checks size, level and shape survive.
+#include "Engine/Source/ComSat/ComSatNetwork.h"
 #include "Engine/Source/ComSat/ComSatSoundCODEC.h"
 #include <cmath>
 #include <cstdio>
@@ -87,6 +88,14 @@ int main() {
     CHECK(kbps < 50.0);
 
     CHECK(codec.RemoveLocalPlayer(0));
+
+    // Packet signature: the voice relay (EsteriaWoW mod-esteria-voice/relay) checks the same vector.
+    uint8_t key[16];
+    for (int i = 0; i < 16; i++) {
+        key[i] = static_cast<uint8_t>(i);
+    }
+    uint8_t signedPacket[] = { 0, 0, 0, 0, 0, 5, 0, 'h', 'e', 'l', 'l', 'o' };
+    CHECK(ComSat::Network::ComputeSignature(key, signedPacket, sizeof(signedPacket)) == 0xDF27FDDBu);
     puts("ComSatOpusTest passed");
     return 0;
 }

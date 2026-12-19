@@ -959,6 +959,11 @@ void VoiceSessionRosterUpdate(uint64_t session, uint16_t networkId, int32_t type
         if ((type == 2 || type == 3 || type == 1) && (CGPartyInfo::m_members[0] || CGRaidInfo::m_numMembers)) {
             CGChat::JoiningParty(type == 3 || type == 1, type == 1);
         }
+
+        // Esteria: mod-esteria-voice's proximity session becomes the one you talk in unless you picked another.
+        if (type == 0 && !SStrCmpI(name, "Proximity", STORM_MAX_STR) && s_currentSession == -1) {
+            ComSatClient_SetCurrentSession(type, name);
+        }
     }
 
     comsat->SessionSetNetworkId(session, networkId);

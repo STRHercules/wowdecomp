@@ -15,10 +15,10 @@ target_link_libraries(ComSat
         opus
 )
 
-# Opus codec round trip: cmake --build <tree> --target ComSatOpusTest, then run it.
+# Opus codec round trip and the voice packet signature: cmake --build <tree> --target ComSatOpusTest, then run it.
 add_executable(ComSatOpusTest EXCLUDE_FROM_ALL
     tests/ComSatOpusTest.cpp
 )
 
 target_compile_definitions(ComSatOpusTest PRIVATE _USE_MATH_DEFINES)
-target_link_libraries(ComSatOpusTest PRIVATE ComSat opus)
+target_link_libraries(ComSatOpusTest PRIVATE ComSat opus $<$<PLATFORM_ID:Windows>:ws2_32>)
