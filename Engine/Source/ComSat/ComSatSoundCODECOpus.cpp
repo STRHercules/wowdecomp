@@ -6,15 +6,18 @@
 #include <cstring>
 #include <new>
 
+std::atomic<int32_t> ComSat::Sound::CODECOpus::s_targetBitrate(ComSat::Sound::CODECOpus::s_bitrate);
+
 ComSat::Sound::CODECOpus::LocalPlayer::LocalPlayer(ComSat::Allocator& allocator, int32_t channelCount) {
     this->m_allocator = &allocator;
     this->m_channelCount = channelCount;
     this->m_hangover = 0;
     this->m_threshold = 0.5f;
+    this->m_bitrate = s_targetBitrate;
     int error = OPUS_OK;
     this->m_encoder = opus_encoder_create(s_sampleRate, 1, OPUS_APPLICATION_VOIP, &error);
     if (this->m_encoder) {
-        opus_encoder_ctl(this->m_encoder, OPUS_SET_BITRATE(s_bitrate));
+        opus_encoder_ctl(this->m_encoder, OPUS_SET_BITRATE(this->m_bitrate));
         opus_encoder_ctl(this->m_encoder, OPUS_SET_VBR(1));
         opus_encoder_ctl(this->m_encoder, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
         opus_encoder_ctl(this->m_encoder, OPUS_SET_INBAND_FEC(1));
@@ -61,6 +64,11 @@ bool ComSat::Sound::CODECOpus::LocalPlayer::CompressRawData(const uint8_t* pcm, 
     if (this->m_hangover <= 0) {
         *voice = false;
         return true;
+    }
+    int32_t bitrate = s_targetBitrate;
+    if (bitrate != this->m_bitrate) {
+        opus_encoder_ctl(this->m_encoder, OPUS_SET_BITRATE(bitrate));
+        this->m_bitrate = bitrate;
     }
     opus_int32 bytes = opus_encode(this->m_encoder, reinterpret_cast<const opus_int16*>(pcm), s_samplesPerFrame, data, s_maxEncodedFrameLength / 8);
     if (bytes <= 0) {

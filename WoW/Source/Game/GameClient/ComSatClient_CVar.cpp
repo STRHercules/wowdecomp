@@ -10,6 +10,7 @@
 #include "WoW/Source/Ui/GameUI.h"
 #include "WoW/Source/Ui/ScriptEvents.h"
 #include "WoW/Source/WowSvcs/WowSvcsClient/ClientServices.h"
+#include "Engine/Source/ComSat/ComSatSoundCODEC.h"
 
 // STATIC: 0x00D37CF8
 CVar* s_cvarEnableVoiceChat;
@@ -62,7 +63,12 @@ bool InboundChatVolumeHandler(CVar* var, const char* oldValue, const char* value
 // VERIFY: d2b1377b auto
 // OFFSET: 0x007DCF20
 bool VoiceChatModeHandler(CVar* var, const char* oldValue, const char* value, void* arg) {
-    if (SStrToInt(value) == 1) {
+    // Esteria: 0 push to talk, 1 voice activation, 2 toggle (push-to-talk key flips transmitting), 3 always on.
+    int32_t mode = SStrToInt(value);
+    s_voiceToggle = mode == 2;
+    s_voiceToggleOn = 0;
+
+    if (mode == 1 || mode == 3) {
         s_voiceActivation = 1;
         Script_SendUniqueSignal(SCRIPT_EVENT_VOICE_SELF_MUTE);
 
@@ -76,7 +82,9 @@ bool VoiceChatModeHandler(CVar* var, const char* oldValue, const char* value, vo
 
         CVar* sensitivity = CVar::Lookup("VoiceActivationSensitivity");
 
-        if (sensitivity) {
+        if (mode == 3) {
+            AddComSatEvent(3, -10.0f, 0); // far below any real signal: everything but digital silence transmits
+        } else if (sensitivity) {
             float level = sensitivity->m_floatValue;
 
             level = level < 0.0f ? 0.0f : (level < 0.99f ? level : 0.99f);
@@ -147,9 +155,12 @@ bool EnableVoiceChatHandler(CVar* var, const char* oldValue, const char* value, 
         ComSatClient_Init();
 
         if (s_voiceChatMode) {
-            DebugLog("!!!!!!!!!! HACK\n");
+            // Re-run VoiceChatModeHandler for the fresh ComSat instance. Esteria: restore the exact mode (2 and 3
+            // would not survive the stock 0/1 flip).
+            char mode[16];
+            SStrCopy(mode, s_voiceChatMode->m_stringValue.m_str, sizeof(mode));
             s_voiceChatMode->Set(s_voiceChatMode->m_intValue ? "0" : "1", true, false, false, true);
-            s_voiceChatMode->Set(s_voiceChatMode->m_intValue ? "0" : "1", true, false, false, true);
+            s_voiceChatMode->Set(mode, true, false, false, true);
         }
     }
 
@@ -184,5 +195,14 @@ bool EnableVoiceChatHandler(CVar* var, const char* oldValue, const char* value, 
 }
 
 bool OutboundChatVolumeHandler(CVar* var, const char* oldValue, const char* value, void* arg) {
+    return true;
+}
+
+// Esteria: 0 low (16 kbps), 1 normal (32 kbps), 2 high (48 kbps). The encoder picks it up on its next frame.
+bool VoiceChatQualityHandler(CVar* var, const char* oldValue, const char* value, void* arg) {
+    static const int32_t bitrates[] = { 16000, 32000, 48000 };
+    int32_t quality = SStrToInt(value);
+    quality = quality < 0 ? 0 : (quality > 2 ? 2 : quality);
+    ComSat::Sound::CODECOpus::s_targetBitrate = bitrates[quality];
     return true;
 }

@@ -28,12 +28,61 @@
 #include "WoW/Source/WowSvcs/WowSvcsClient/ClientServices.h"
 #include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
 #include "WoW/Source/DB/DBClient/DBCacheInstances.h"
+#include "WoW/Source/Object/ObjectClient/Unit_C.h"
 
 // STATIC: 0x00D31AA0
 COMSATDATA s_comsatData[32];
 
 // STATIC: 0x00D37CA0
 int32_t s_voiceActivation;
+
+int32_t s_voiceToggle;
+int32_t s_voiceToggleOn;
+
+// Esteria: proximity talkers get louder as they come closer. RANGE matches mod-esteria-voice's EsteriaVoice.Range.
+static const float PROXIMITY_FULL_VOLUME_YARDS = 8.0f;
+static const float PROXIMITY_RANGE_YARDS = 40.0f;
+static uint32_t s_proximityVolumeTime;
+
+float ComSatClient_ProximityVolume(float distance) {
+    if (distance <= PROXIMITY_FULL_VOLUME_YARDS) {
+        return 1.0f;
+    }
+    if (distance >= PROXIMITY_RANGE_YARDS) {
+        return 0.0f;
+    }
+    float t = (PROXIMITY_RANGE_YARDS - distance) / (PROXIMITY_RANGE_YARDS - PROXIMITY_FULL_VOLUME_YARDS);
+    return t * t; // loudness drops off faster than linear amplitude
+}
+
+// Caller holds s_comsatDeviceLock.
+static void UpdateProximityVolumes() {
+    uint32_t now = OsGetAsyncTimeMs();
+    if (!ComSatThread::s_comsat || now - s_proximityVolumeTime < 100) {
+        return;
+    }
+    s_proximityVolumeTime = now;
+
+    CGUnit_C* self = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(ClntObjMgrGetActivePlayer(), TYPEMASK_UNIT, __FILE__, __LINE__));
+    if (!self) {
+        return;
+    }
+    C3Vector origin = self->GetPosition();
+
+    for (COMSATDATA* data = s_comsatData; data < s_comsatData + 32; data++) {
+        if (!data->m_sessionID || data->m_type != 0 || SStrCmpI(data->m_name, "Proximity", STORM_MAX_STR)) {
+            continue;
+        }
+        for (uint32_t i = 0; i < data->m_numMembers && i < 40; i++) {
+            if (!data->m_members[i].m_guid || data->m_members[i].m_guid == ClntObjMgrGetActivePlayer()) {
+                continue;
+            }
+            CGUnit_C* unit = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(data->m_members[i].m_guid, TYPEMASK_UNIT, __FILE__, __LINE__));
+            float volume = unit ? ComSatClient_ProximityVolume(C3Vector::Distance(origin, unit->GetPosition())) : 0.0f;
+            ComSatThread::s_comsat->LocalTalkerSetRemoteTalkerVolume(0, data->m_members[i].m_guid.m_guid, volume);
+        }
+    }
+}
 
 // STATIC: 0x00AF2A48
 static ComSatClientAllocator s_comsatAllocator;
@@ -1534,6 +1583,7 @@ static void VoiceChat_Tick() {
     ProcessComSatCallbacks();
     UpdateConnectionState();
     DispatchComSatEvents();
+    UpdateProximityVolumes();
     int32_t active = s_localTalking | (CGChat::IsVoiceChatEnabled() && s_currentSession != -1);
     s_comsatDeviceLock.Leave();
 
@@ -1659,11 +1709,11 @@ void ComSatThread::Init() {
 
     CVar* voiceChatMode = CVar::Lookup("VoiceChatMode");
 
-    if (voiceChatMode && voiceChatMode->m_intValue) {
-        s_voiceActivation = 1;
-    } else {
-        s_voiceActivation = 0;
-    }
+    // Esteria: 1 voice activation, 3 always on (voice activation without a threshold), 2 toggle, 0 push to talk.
+    int32_t mode = voiceChatMode ? voiceChatMode->m_intValue : 0;
+    s_voiceActivation = mode == 1 || mode == 3;
+    s_voiceToggle = mode == 2;
+    s_voiceToggleOn = 0;
 
     ComSatThread::s_comsat->LocalTalkerEnable(0, false);
     ComSatThread::s_comsat->DebugSetSequenceDelay(2);

@@ -51,6 +51,16 @@ static void QueryPushToTalkKey() {
         }
     }
 
+    // Esteria: toggle mode flips transmitting on each press of the push-to-talk key.
+    if (s_voiceToggle) {
+        static int32_t s_toggleKeyWasDown;
+        if (s_pushToTalkDown && !s_toggleKeyWasDown) {
+            s_voiceToggleOn = !s_voiceToggleOn;
+        }
+        s_toggleKeyWasDown = s_pushToTalkDown;
+        s_pushToTalkDown = s_voiceToggleOn;
+    }
+
     ComSatThread::s_comsat->LocalTalkerEnable(0, s_pushToTalkDown != 0);
 }
 

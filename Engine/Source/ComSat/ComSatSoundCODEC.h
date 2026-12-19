@@ -2,6 +2,7 @@
 #define ENGINE_SOURCE_COMSAT_COMSATSOUNDCODEC_H
 
 #include <cstddef>
+#include <atomic>
 #include <cstdint>
 #include "Engine/Source/ComSat/ComSatInterface.h"
 #include "Engine/Source/ComSat/ComSatMap.h"
@@ -100,6 +101,7 @@ class CODECOpus : public CODEC {
         ::OpusDecoder** m_decoders;
         int32_t m_hangover;
         float m_threshold;
+        int32_t m_bitrate;
 
         virtual ~LocalPlayer();
 
@@ -117,6 +119,8 @@ class CODECOpus : public CODEC {
     static constexpr int32_t s_maxEncodedFrameLength = 124 * 8;
     static constexpr int32_t s_hangoverFrames = 100;
     static constexpr int32_t s_bitrate = 32000;
+    // Set by the client's VoiceChatQuality CVar; each encoder applies it before its next frame.
+    static std::atomic<int32_t> s_targetBitrate;
 
     bool m_initialized;
     uint32_t m_maxChannels;

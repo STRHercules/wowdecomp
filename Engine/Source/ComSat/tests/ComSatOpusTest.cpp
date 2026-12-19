@@ -87,6 +87,21 @@ int main() {
     CHECK(gain > 0.8 && gain < 1.25);
     CHECK(kbps < 50.0);
 
+    // Quality setting: a lower target bitrate takes effect on the next frames.
+    CODECOpus::s_targetBitrate = 16000;
+    uint32_t lowBytes = 0;
+    for (int f = 0; f < frames; f++) {
+        uint8_t encoded[128];
+        uint32_t bits = 1024;
+        bool voice = false;
+        CHECK(codec.CompressRawData(0, reinterpret_cast<uint8_t*>(&input[f * n]), CODECOpus::s_bytesPerFrame, encoded, &bits, &voice));
+        lowBytes += bits / 8;
+    }
+    double lowKbps = lowBytes * 8.0 / (frames * 0.02) / 1000.0;
+    printf("Low quality: %.1f kbps\n", lowKbps);
+    CHECK(lowKbps < kbps * 0.7);
+    CODECOpus::s_targetBitrate = CODECOpus::s_bitrate;
+
     CHECK(codec.RemoveLocalPlayer(0));
 
     // Packet signature: the voice relay (EsteriaWoW mod-esteria-voice/relay) checks the same vector.

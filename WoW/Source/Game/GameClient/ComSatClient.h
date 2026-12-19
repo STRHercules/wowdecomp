@@ -102,6 +102,9 @@ extern int32_t s_pushToTalkKey;
 extern uint32_t s_pushToTalkModifiers;
 extern uint32_t s_pushToTalkMouseButton;
 extern int32_t s_voiceActivation;
+// Esteria: VoiceChatMode 2 = the push-to-talk key toggles transmitting; s_voiceToggleOn is the current state.
+extern int32_t s_voiceToggle;
+extern int32_t s_voiceToggleOn;
 extern int32_t s_voiceChatWasEnabled;
 extern const char* s_sessionTypeNames[3];
 
@@ -122,6 +125,7 @@ bool PushToTalkButtonHandler(CVar* var, const char* oldValue, const char* value,
 bool SelfMuteHandler(CVar* var, const char* oldValue, const char* value, void* arg);
 bool VoiceActivationSensitivityHandler(CVar* var, const char* oldValue, const char* value, void* arg);
 bool VoiceChatModeHandler(CVar* var, const char* oldValue, const char* value, void* arg);
+bool VoiceChatQualityHandler(CVar* var, const char* oldValue, const char* value, void* arg);
 
 void ComSatClient_Init();
 int32_t ComSatClient_IsComsatDisabledByClient();
