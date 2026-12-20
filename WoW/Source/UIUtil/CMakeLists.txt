@@ -14,6 +14,7 @@ embed_files("${BUILTIN_DATA}" g_builtinBlobs
     ${plex_lua}
     "lua:WowDecompBodyShape=${CMAKE_SOURCE_DIR}/Addons/WowDecompBodyShape/WowDecompBodyShape.lua"
     "lua:EsteriaInventory=${CMAKE_SOURCE_DIR}/Addons/EsteriaInventory/EsteriaInventory.lua"
+    "lua:EsteriaShutdown=${CMAKE_SOURCE_DIR}/Addons/EsteriaShutdown/EsteriaShutdown.lua"
     "file:Interface/EsteriaInventory/MenuIcon.tga=${CMAKE_SOURCE_DIR}/Addons/EsteriaInventory/Textures/MenuIcon.tga"
     "file:Interface/EsteriaInventory/SlotBackdrop.tga=${CMAKE_SOURCE_DIR}/Addons/EsteriaInventory/Textures/SlotBackdrop.tga"
 )

@@ -15,6 +15,7 @@ static const struct {
     { "WowDecompBodyShape", "WowDecompBodyShapeDB" },
     { "EsteriaInventory", "EsteriaInventoryDB" },
     { "AzerothPlex", "AzerothPlexDB" },
+    { "EsteriaShutdown", nullptr }, // saves nothing
 };
 
 static const EmbeddedBlob* FindLua(const char* name) {
@@ -47,7 +48,7 @@ void LoadBuiltinAddOns(CStatus* status) {
         char path[260];
         SStrPrintf(path, sizeof(path), "WTF\\Account\\%s\\SavedVariables\\%s.lua", GetAddOnAccountName(), addon.name);
 
-        if (SFile::FileExistsEx(path, 1)) {
+        if (addon.savedVariable && SFile::FileExistsEx(path, 1)) {
             FrameScript_LoadVariables(path, status);
         }
 
@@ -57,7 +58,7 @@ void LoadBuiltinAddOns(CStatus* status) {
 
 void SaveBuiltinAddOns() {
     for (const auto& addon : s_builtinAddOns) {
-        if (!FindLua(addon.name)) continue;
+        if (!addon.savedVariable || !FindLua(addon.name)) continue;
         char path[260];
         SStrPrintf(path, sizeof(path), "WTF\\Account\\%s\\SavedVariables\\%s.lua", GetAddOnAccountName(), addon.name);
 
