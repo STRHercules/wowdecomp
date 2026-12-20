@@ -1043,6 +1043,11 @@ int main(int argc, char** argv) {
             !AllowCreationChoice(SourceKind::Forever, 219, 12, ""), "Skyborne creator excludes inherited Blood Elf entries for both bodies");
         Check(AllowCreationChoice(SourceKind::Retail, 218, 12, "") &&
             AllowCreationChoice(SourceKind::Forever, 19, 12, ""), "Skyborne exclusion cannot affect other products or models");
+        Check(!AllowCreationChoice(SourceKind::Retail, 58, 143, "Dreadlord") &&
+            !AllowCreationChoice(SourceKind::Retail, 20, 144, "") &&
+            !AllowCreationChoice(SourceKind::Retail, 57, 12, "Star") &&
+            AllowCreationChoice(SourceKind::Retail, 58, 141, "None") &&
+            AllowCreationChoice(SourceKind::Retail, 1, 12, ""), "Demon Hunter looks stay off elf creators; other requirement-12 races keep theirs");
         for (uint32_t requirement : {0u, 141u, 144u, 145u, 4896u, 4898u})
             Check(AllowCreationChoice(SourceKind::Forever, 218, requirement, ""), "retain playable Skyborne choices and authored accessory prerequisites");
     }

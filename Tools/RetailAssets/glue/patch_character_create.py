@@ -30,7 +30,9 @@ MARKER = "-- Retail race customization (wowdecomp)"
 ENTRY = "Interface" + chr(92) + "GlueXML" + chr(92) + "CharacterCreate.lua"
 # Later archives win, and these two carry their own copy of the creator (with the Ethereal portraits): patch them too.
 ARCHIVES = (Path("Data") / "patch-Z.MPQ", Path("Data") / "enUS" / "patch-enUS-Z.MPQ",
-            Path("Data") / "Patch-ZzzzzzzzEthereal.MPQ", Path("Data") / "Patch-ZzzzzzzzzzKyrianData.MPQ")
+            Path("Data") / "Patch-ZzzzzzzzEthereal.MPQ", Path("Data") / "Patch-ZzzzzzzzzzKyrianData.MPQ",
+            # The overlay players load (2026-12-20); it outranks every archive above.
+            Path("Data") / ("Patch-" + "Z" * 45 + "GlueFixes.MPQ"))
 BODY_MARKER = "-- Body sliders page (wowdecomp)"
 BODY_PAGE = Path(__file__).with_name("body_page.lua")
 STYLE_MARKER = "-- Esteria style kit (wowdecomp)"
@@ -213,12 +215,34 @@ def patch_rows(text):
     return replace_once(text, old, 'frame:SetPoint("RIGHT", CharacterCreateFrame, "RIGHT", -55, 200-i*50);')
 
 
+def patch_class_guard(text):
+    """Switching to a race that cannot take the selected class leaves GetSelectedClass() without a file name, and
+    SetCharacterClass then errors on every refresh (forum report: CharacterCreate.lua:1715, Worgen/High Elf/Goblin)."""
+    old = "    local className, classFileName, _, tank, healer, damage = GetSelectedClass();\n"
+    nl = "\r\n" if "\r\n" in text else "\n"
+    text = text.replace("\r\n", "\n")
+    if old in text and old + "    if ( not classFileName ) then return; end\n" not in text:
+        text = replace_once(text, old, old + "    if ( not classFileName ) then return; end\n")
+    return text.replace("\n", nl)
+
+
+def patch_backgrounds(text):
+    """Horde Earthen and Haranir borrowed Alliance scenes, and Illidari (one token for both factions) always got
+    Orgrimmar (forum report: incorrect faction-race backgrounds)."""
+    for old, new in (('["HARANIRHORDE"] = "NIGHTELF",', '["HARANIRHORDE"] = "TROLL",'),
+                     ('["EARTHENHORDE"] = "DWARF",', '["EARTHENHORDE"] = "ORC",'),
+                     ('["ILLIDARI"] = "ORC",', '["ILLIDARI"] = (faction == "Alliance") and "NIGHTELF" or "BLOODELF",')):
+        if old in text:
+            text = replace_once(text, old, new)
+    return text
+
+
 def patch_all(text):
     # The Body page strips from its marker to the end of the file, so the skin is always appended after it.
     # Other packers (Ethereal portraits) append lines after the skin's closing "end)();"; keep them at the end.
     skin_at = text.find(SKIN_MARKER)
     tail = text[text.rindex("end)();") + len("end)();"):] if skin_at >= 0 and "end)();" in text[skin_at:] else ""
-    patched = patch_skin(patch_body_page(patch_pan(patch_rows(patch(text)))))
+    patched = patch_skin(patch_body_page(patch_pan(patch_backgrounds(patch_class_guard(patch_rows(patch(text)))))))
     return patched.rstrip("\r\n") + tail if tail.strip() else patched
 
 

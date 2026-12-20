@@ -1659,9 +1659,9 @@ function SetCharacterRace(id)
         ["HIGHELF"] = "HUMAN",
         ["MAGHAR"] = "ORC",
         ["HARANIR"] = "NIGHTELF",
-        ["HARANIRHORDE"] = "NIGHTELF",
+        ["HARANIRHORDE"] = "TROLL",
         ["EARTHEN"] = "DWARF",
-        ["EARTHENHORDE"] = "DWARF",
+        ["EARTHENHORDE"] = "ORC",
         ["HIGHMOUNTAINTAUREN"] = "TAUREN",
         ["MECHAGNOME"] = "GNOME",
         ["SKYBORNE"] = "HUMAN",
@@ -1674,7 +1674,7 @@ function SetCharacterRace(id)
         ["NIGHTBORNE"] = "ORC",
         ["ZANDALARITROLL"] = "ORC",
         ["DRACTHYR"] = "ORC",
-        ["ILLIDARI"] = "ORC",
+        ["ILLIDARI"] = (faction == "Alliance") and "NIGHTELF" or "BLOODELF",
         ["VOIDELF"] = "HUMAN",
         ["LIGHTFORGEDDRAENEI"] = "HUMAN",
         ["DARKIRONDWARF"] = "HUMAN",
@@ -1709,6 +1709,7 @@ function SetCharacterClass(id)
     CharacterCreate_UpdateButtonCheckedStates();
 
     local className, classFileName, _, tank, healer, damage = GetSelectedClass();
+    if ( not classFileName ) then return; end
     local abilityIndex = 0;
     local tempText = _G["CLASS_INFO_"..classFileName..abilityIndex];
     abilityText = "";

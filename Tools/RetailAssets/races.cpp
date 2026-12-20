@@ -39,6 +39,17 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    if (argc == 4 && std::string(argv[2]) == "option-reqs") {
+        // RetailRaceProbe <ini> option-reqs <chrModelId>: every option row of a model with its Requirement, filtered or not.
+        _putenv_s(forever ? "WOW_FOREVER_CONFIG" : "WOW_RETAIL_CONFIG", argv[1]);
+        if (!app::Status().loaded) return 1;
+        const auto* table = app::Get("chrcustomizationoption");
+        for (const auto& row : table->Rows())
+            if (table->Value(row, "ChrModelID") == uint32_t(std::atoi(argv[3])))
+                std::printf("option %u %s; requirement %u\n", row.id, app::OptionName(row.id).c_str(),
+                    table->Value(row, "Requirement"));
+        return 0;
+    }
     if (argc == 4 && std::string(argv[2]) == "forms") {
         // RetailRaceProbe <ini> forms <chrRaceId>: model, options and default-choice recipe of each Two Forms form, both sexes.
         _putenv_s(forever ? "WOW_FOREVER_CONFIG" : "WOW_RETAIL_CONFIG", argv[1]);

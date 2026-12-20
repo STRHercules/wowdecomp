@@ -1454,7 +1454,9 @@ bool EsteriaGeometry(CCharacterComponent* character) {
 
     return VisitRace(prefs, [&](const auto& options, const std::vector<Selection>& records) {
         uint32_t race = prefs.m_raceID;
-        if (race == 63 || race == 64 || (race == 66 && prefs.m_sexID == 0) || race == 69 || race == 70) {
+        // Every race whose catalog shows body shells (2000x) needs slot 14 bound, or the shells render untextured.
+        if (race == 63 || race == 64 || (race == 66 && prefs.m_sexID == 0) || race == 69 || race == 70
+            || (race == 55 && prefs.m_sexID == 1)) {
             SetClothingMaterial(character);
         }
 
