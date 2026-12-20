@@ -409,18 +409,67 @@ function Inv:MoveTo(key, fromPos, toPos)
     self.refreshAt = GetTime() + 0.25
 end
 
+-- The carried row whose item is on the cursor (the client locks that bag slot), or nil for an item from elsewhere.
+local function heldRow()
+    local kind, entry = GetCursorInfo()
+    if kind ~= "item" then return end
+    for _, row in ipairs(Windows[0].snaps[0].rows) do
+        if not row.digital and row.entry == entry and select(3, GetContainerItemInfo(row.bag, row.slot)) then return row end
+    end
+end
+
+-- A stored item was released over `target` (the frame under the mouse). Nothing leaves storage unless something
+-- there can take it: one of our windows, or any frame that accepts a dragged item (gear slot, action bar, trade, mail).
+function Inv:DropStored(from, target)
+    local receiver, window
+    local node = target
+    while node and not window do
+        for scope = 0, 2 do
+            if Windows[scope] and Windows[scope].frame == node then window = Windows[scope] end
+        end
+        if not receiver and node.GetScript and node:GetScript("OnReceiveDrag") then receiver = node end
+        node = node:GetParent()
+    end
+    local row = from.row
+    if window == self then
+        if from.pos and target.pos and target.pos ~= from.pos then self:MoveTo(from.key, from.pos, target.pos) end
+    elseif window and window.scope == 2 then
+        if self.view == 0 and State.atGuildBank then
+            self:Physical(row, function(bag, slot) UseContainerItem(bag, slot) end)
+        end
+    elseif window and window.view ~= self.view then
+        if window.view == 1 then Windows[0]:Request(ACTION.deposit, row, nil, nil, nil, 1)
+        else self:Request(ACTION.withdraw, row) end
+    elseif receiver and self.view == 1 then
+        self:Request(ACTION.withdraw, row)
+        self.frame.status:SetText("Moved to your bags. Drag it from there.")
+    elseif receiver then
+        self:Physical(row, function(bag, slot)
+            ClearCursor()
+            PickupContainerItem(bag, slot)
+            receiver:GetScript("OnReceiveDrag")(receiver)
+        end)
+    end
+end
+
 -- Something is on the cursor and was released over a tile (or the window): reposition our own item, or
 -- put a foreign one into the first free carried slot (and onto that tile when free placement is on).
 function Inv:DropCursor(tile)
-    if self.scope ~= 0 or not CursorHasItem() then return end
-    if self.view == 1 then self.frame.status:SetText("Switch to the bag view to drop items here."); return end
-    local from, manual = self.dragFrom, self:ManualActive()
+    if self.scope == 2 or not CursorHasItem() then return end
+    local from, manual, held = self.dragFrom, self:ManualActive(), heldRow()
     self.dragFrom = nil
+    if self.view == 1 and held then
+        ClearCursor()
+        Windows[0]:Request(ACTION.deposit, held, nil, nil, nil, 1)
+        return
+    end
     if from then
         ClearCursor()
         if manual and tile and tile.pos and tile.pos ~= from.pos then self:MoveTo(from.key, from.pos, tile.pos) end
         return
     end
+    -- Already carried: dropping it back on its own window just lets go of it.
+    if held then ClearCursor(); return end
     for bag = 0, NUM_BAG_SLOTS or 4 do
         for slot = 1, GetContainerNumSlots(bag) do
             if not GetContainerItemInfo(bag, slot) then
@@ -429,6 +478,7 @@ function Inv:DropCursor(tile)
                 end
                 PickupContainerItem(bag, slot)
                 self.refreshAt = GetTime() + 0.25
+                if self.view == 1 then self.frame.status:SetText("Placed in your bags. Drag it here again to bank it.") end
                 return
             end
         end
@@ -528,6 +578,7 @@ end
 -- Run fn(bag, slot) once the row is a carried item: immediately, or after withdrawing it from storage.
 function Inv:Physical(row, fn)
     if not row.digital then fn(row.bag, row.slot); return end
+    if self.pending then self.frame.status:SetText("Still updating your inventory. Try again."); return end
     self.followUp = { before = carriedSlots(), entry = row.entry, fn = fn, expires = GetTime() + 10 }
     self:Request(ACTION.withdraw, row)
     if not self.pending then self.followUp = nil end
@@ -988,15 +1039,11 @@ function Inv:MakeTile(index)
     b:SetScript("OnDragStart", function(tile)
         if not tile.row then return end
         if tile.row.guild then PickupGuildBankItem(tile.row.guild.tab, tile.row.guild.slot); return end
-        if I:ManualActive() then I.dragFrom = { key = rowKey(tile.row), pos = tile.pos, internal = tile.row.digital, tile = tile } end
-        if tile.row.digital and I.dragFrom then
-            -- Stored items can't ride the cursor: a floating icon stands in, and OnDragStop drops it on the tile under the mouse.
-            I:HoldIcon(tile)
-        elseif tile.row.digital then
-            I:Request(ACTION.withdraw, tile.row)
-            frame.status:SetText(I.view == 1 and "Moving item to your bags."
-                or "Withdrawing item. Drag its carried icon after the inventory updates.")
-        else ContainerFrameItemButton_OnDrag(tile) end
+        if tile.row.digital or I:ManualActive() then
+            I.dragFrom = { key = rowKey(tile.row), pos = tile.pos, internal = tile.row.digital, tile = tile, row = tile.row }
+        end
+        -- Stored items can't ride the cursor: a floating icon stands in, and OnDragStop drops it on what is under the mouse.
+        if tile.row.digital then I:HoldIcon(tile) else ContainerFrameItemButton_OnDrag(tile) end
     end)
     b:SetScript("OnDragStop", function()
         local from = I.dragFrom
@@ -1004,8 +1051,7 @@ function Inv:MakeTile(index)
         I.dragFrom = nil
         I:DropIcon()
         SetItemButtonDesaturated(from.tile, false)
-        local target = GetMouseFocus()
-        if target and target.window == I and target.pos and target.pos ~= from.pos then I:MoveTo(from.key, from.pos, target.pos) end
+        I:DropStored(from, GetMouseFocus())
     end)
     b:SetScript("OnReceiveDrag", function(tile)
         if I.scope == 2 then guildClick(tile, "LeftButton")
@@ -1232,6 +1278,7 @@ function Inv:Create()
     end)
     frame:SetScript("OnHide", function()
         GameTooltip:Hide(); sound("igBackPackClose")
+        if I.dragFrom and I.dragFrom.internal then I.dragFrom = nil; I:DropIcon() end
         -- Closing the banker's window ends the bank interaction like closing the stock bank frame.
         if I.scope == 1 and State.atBanker and CloseBankFrame then CloseBankFrame() end
         if I.scope == 2 and State.atGuildBank then

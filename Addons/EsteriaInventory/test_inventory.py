@@ -194,6 +194,51 @@ EsteriaInventoryDB.contextMenu = true; press("RightButton"); EsteriaInventoryDB.
 assert(used[2] == 99 and tile:GetParent():GetID() == 2 and tile.count == 3, "context-menu click should park and restore")
 IsControlKeyDown = function() return true end; press("RightButton"); IsControlKeyDown = function() return false end
 assert(used[3] == 99 and #handled == 0, "ctrl-click should stay with the addon (dress up)")
+-- Dragging. A stored item has no cursor item: it leaves storage only for a frame that accepts it, then lands there.
+local sent, put = {}, {}
+EsteriaInventory_Request = function(action, _, guid, _, _, _, _, _, _, scope)
+  sent[#sent + 1] = { action = action, guid = guid, scope = scope }; return #sent
+end
+GetMouseFocus = function() return focus end
+PickupContainerItem = function(bag, slot) put[#put + 1] = "pick" .. bag .. ":" .. slot end
+local function item(guid, digital, bag, slot)
+  return { guid = guid, entry = 900 + guid, count = 1, digital = digital, bag = bag, slot = slot, quality = 2,
+    favorite = false, tag = "", split = false, name = "Blade", icon = "x", inventoryType = 13, link = "item:1",
+    durability = 0, maxDurability = 0 }
+end
+EsteriaInventoryDB.autoSort, inv.pending = true, nil
+inv:Deliver({ rows = { item(1, true, 0, 0), item(2, false, 0, 3) }, revision = 5, offset = 0, total = 2, used = 2,
+  capacity = 1024, active = true, message = "" }, 0)
+local function drag(target) focus = target; tile.scripts.OnDragStart(tile); tile.scripts.OnDragStop(tile) end
+sent, inv.pending = {}, nil
+drag(nil); drag(New("Frame"))
+assert(#sent == 0, "dropping a stored item on the world must not withdraw it")
+local gear = New("Button"); gear:SetScript("OnReceiveDrag", function(f) put[#put + 1] = f == gear and "gear" or "?" end)
+drag(New("Texture", nil, gear))
+assert(#sent == 1 and sent[1].action == 3 and sent[1].guid == 1, "a gear slot should withdraw the item")
+GetContainerNumSlots = function(bag) return bag == 0 and 4 or 0 end
+GetContainerItemLink = function(bag, slot) return slot == 4 and "item:901" or nil end
+inv:Deliver({ request = 1, rows = { item(2, false, 0, 3) }, revision = 6, offset = 0, total = 1, used = 1,
+  capacity = 1024, active = true, message = "" }, 0)
+assert(table.concat(put, " ") == "pick0:4 gear", "withdrawn item should land on the slot: " .. table.concat(put, " "))
+-- A carried item dropped on the bank window is banked; dropped on its own window it is just released.
+local bank, cleared = nil, 0
+for _, f in ipairs(frames) do if rawget(f, "window") and f.window.scope == 1 then bank = f.window end end
+assert(bank, "no bank window")
+CursorHasItem = function() return true end
+GetCursorInfo = function() return "item", 902 end
+GetContainerItemInfo = function(bag, slot) if slot == 3 then return "x", 1, 1 end return nil end
+ClearCursor = function() cleared = cleared + 1 end
+sent, put, inv.pending = {}, {}, nil
+bank:DropCursor()
+assert(#sent == 1 and sent[1].action == 1 and sent[1].guid == 2 and sent[1].scope == 1 and cleared == 1, "bank drop")
+inv.pending = nil; inv:DropCursor()
+assert(#sent == 1 and #put == 0 and cleared == 2, "dropping a carried item at home should only clear the cursor")
+-- An item from elsewhere (a worn piece) goes to the first free bag slot.
+GetCursorInfo = function() return "item", 555 end
+inv:DropCursor()
+assert(put[1] == "pick0:1", "worn item should land in a free slot")
+CursorHasItem = function() return false end; GetMouseFocus = function() return nil end
 SlashCmdList.ESTERIAINVENTORY("debug")
 SlashCmdList.ESTERIAINVENTORY("reset")
 return clicked
@@ -204,4 +249,4 @@ lua.execute(MOCKS)
 lua.execute((HERE / "EsteriaInventory.lua").read_text(encoding="utf-8"))
 clicked = lua.execute(DRIVE)
 assert clicked > 40, clicked
-print(f"ok: {clicked} clicks across options, 7 styles, list view, footer, local scrolling and backpack tooltip")
+print(f"ok: {clicked} clicks across options, 7 styles, list view, footer, local scrolling, dragging and backpack tooltip")

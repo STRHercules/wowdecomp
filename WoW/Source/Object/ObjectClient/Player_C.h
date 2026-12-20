@@ -42,12 +42,13 @@ struct InspectData {
 class ItemSetRec;
 
 struct ITEMSWAP {
-    /* 0000 */ WOWGUID m_srcContainer;
-    /* 0008 */ WOWGUID m_dstContainer;
-    /* 0010 */ uint32_t m_srcSlot;
-    /* 0014 */ uint32_t m_dstSlot;
-    /* 0018 */ int32_t m_itemId;
-    /* 001C */ CGItem_C* m_item;
+    /* 0000 */ WOWGUID m_srcContainer{};
+    /* 0008 */ WOWGUID m_dstContainer{};
+    /* 0010 */ uint32_t m_srcSlot = 0xFFFFFFFF;
+    /* 0014 */ uint32_t m_dstSlot = 0xFFFFFFFF;
+    /* 0018 */ int32_t m_itemId = 0;
+    // The original kept a CGItem_C*. The server can take the item away while the bind question is open.
+    /* 001C */ WOWGUID m_item{};
 };
 
 struct TRADESKILLLINE : public TSHashObject<TRADESKILLLINE, HASHKEY_NONE> {
