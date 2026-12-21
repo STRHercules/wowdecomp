@@ -21,6 +21,9 @@ ITEM_ART = {
     # transparent tier art for the store list and showcase (bag/tooltip icons keep the square framed version)
     3450101: ICONS / "Crates" / "UI_Icons_Transparent" / "03_Epic_Amethyst.png",
     3450001: ICONS / "Keys" / "Epic Violet Crate Key-20.png",
+    # Dream Path season crate and key (mod-seasonpass tools/dream_path.py CRATE_ART)
+    3450102: Path(r"R:\Users\Zach\Downloads\SeasonalChest.png"),
+    3450002: Path(r"R:\Users\Zach\Downloads\DreamChestKey.png"),
 }
 
 
@@ -95,7 +98,11 @@ def main():
         "shadow": Image.merge("RGBA", [Image.new("L", (128, 128))] * 3 + [shadow(128, 12)]),
     }
     for entry, source in ITEM_ART.items():
-        art = Image.open(source).convert("RGBA").resize((256, 256), Image.Resampling.LANCZOS)
+        art = Image.open(source).convert("RGBA")
+        side = max(art.size)  # pad to a square on transparency so wide art keeps its shape
+        square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+        square.paste(art, ((side - art.width) // 2, (side - art.height) // 2))
+        art = square.resize((256, 256), Image.Resampling.LANCZOS)
         images[f"item-{entry}"] = art
     for name, image in images.items():
         png = io.BytesIO()

@@ -19,6 +19,7 @@ local frame, rail, grid, stage, search, pageText, prevButton, nextButton, applyB
 local categories, filtered, cards, railRows = {}, {}, {}, {}
 local selected, page, focus = nil, 1, nil   -- focus: the look on the stage (a display, or DEFAULT)
 local choices = {}                           -- category id -> chosen display
+local owned = {}                             -- "category:display" -> true; unlocked from Dream Crates
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- helpers
@@ -136,7 +137,15 @@ local function selectCategory(category)
     ES.Tween("incarnations-grid", 0.25, 0, function(p) grid:SetAlpha(p) end)
 end
 
+local function isOwned(category, display)
+    return display == DEFAULT or owned[category.id .. ":" .. display]
+end
+
 local function applyFocus()
+    if selected and not isOwned(selected, focus or DEFAULT) then
+        UIErrorsFrame:AddMessage("Locked: unlock this look with a Dream Incarnation Token from a Dream Crate.", 1, 0.1, 0.1)
+        return
+    end
     if selected then send("set\t" .. selected.id .. "\t" .. (focus or DEFAULT)) end
 end
 
@@ -245,6 +254,9 @@ local function buildCard(i)
     local badgeText = ES.Text(card.badge, 9, { 0.85, 1, 0.8 })
     badgeText:SetPoint("CENTER", 0, 0)
     badgeText:SetText("ACTIVE")
+    card.lock = ES.Text(card, 10, { 1, 0.35, 0.3 })
+    card.lock:SetPoint("TOPLEFT", 8, -8)
+    card.lock:SetText("LOCKED")
     card.sweep = ES.Solid(card, "OVERLAY", ES.GOLD, 0)
     card.sweep:SetAllPoints()
     card:RegisterForClicks("LeftButtonUp")
@@ -296,6 +308,9 @@ local function paintGrid()
                 card.name:SetText(look and look[2] or ("Default\n|cff9a968cyour own " .. shortName(selected):lower() .. "|r"))
             end
             shown(card.badge, display == current)
+            local unlocked = isOwned(selected, display)
+            shown(card.lock, not unlocked)
+            card.model:SetAlpha(unlocked and 1 or 0.35)
             local on = display == focus
             ES.Tint(card.lines, on and ES.GOLD or ES.GOLD_DIM, on and 1 or 0.7)
             card.bg:SetVertexColor(on and 0.13 or 0.06, on and 0.11 or 0.07, on and 0.07 or 0.10)
@@ -386,8 +401,9 @@ local function paintStage()
         stage.state:SetText("Active: " .. lookName(selected, current))
     end
     stage.note:SetText(HINT[selected.kind]:format(shortName(selected)))
-    applyButton:SetActive(focus ~= current)
-    applyButton:SetLabel(focus == current and "Applied" or "Apply Look")
+    local locked = not isOwned(selected, focus or DEFAULT)
+    applyButton:SetActive(focus ~= current and not locked)
+    applyButton:SetLabel(locked and "Locked" or focus == current and "Applied" or "Apply Look")
     defaultButton:SetActive(current ~= DEFAULT)
 end
 
@@ -491,6 +507,10 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
     if kind == "list" then
         choices = {}
         for category, display in string.gmatch(a or "", "(%d+):(%d+)") do choices[tonumber(category)] = tonumber(display) end
+    elseif kind == "ownreset" then
+        owned = {}
+    elseif kind == "own" then
+        for category, display in string.gmatch(a or "", "(%d+):(%d+)") do owned[category .. ":" .. display] = true end
     elseif kind == "ok" then
         choices[tonumber(a)] = tonumber(b) ~= 0 and tonumber(b) or nil
         PlaySound("igQuestListComplete")
@@ -498,7 +518,7 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
             ES.Tween("incarnations-applied", 0.4, 0, function(p) stage.name:SetAlpha(0.4 + 0.6 * p) end)
         end
     elseif kind == "err" then
-        UIErrorsFrame:AddMessage("That incarnation is not available to you.", 1, 0.1, 0.1)
+        UIErrorsFrame:AddMessage("That look is locked: unlock it with a Dream Incarnation Token.", 1, 0.1, 0.1)
     end
     refresh()
 end)

@@ -12,7 +12,11 @@ local STAGE_W = W - MARGIN - (MARGIN + RAIL_W + 18 + GRID_W + 18)
 local PAGES, SIZE = 16, 8
 local BINDING = "CLICK EsteriaSpellEmoteWheelButton:LeftButton"
 
-EsteriaSpellEmotes = { list = {}, byId = {} }
+-- Every spell emote (mod-seasonpass SeasonPassDream.cpp EMOTE_SPELLS): the ones not in the spellbook show as locked.
+local FIRST_EMOTE, LAST_EMOTE = 9500103, 9500210
+local LOCKED_TEXT = "Locked: a Dream Emote Token from a Dream Crate unlocks a random emote."
+
+EsteriaSpellEmotes = { list = {}, byId = {}, locked = {}, lockedById = {} }
 local SE = EsteriaSpellEmotes
 local db, wheel = nil, {}                 -- EsteriaEmotesDB, and its spellWheel once logged in
 local frame, grid, stage, search, pageText, prevButton, nextButton, castButton, wheelButton, ghost
@@ -43,7 +47,19 @@ local function scan()
         i = i + 1
     end
     table.sort(SE.list, function(a, b) return a.name:lower() < b.name:lower() end)
+    SE.locked, SE.lockedById = {}, {}
+    for id = FIRST_EMOTE, LAST_EMOTE do
+        local name, rank, icon = GetSpellInfo(id)
+        if name and not SE.byId[id] and (rank or ""):lower() == "emote" then
+            local emote = { id = id, name = name, icon = icon, locked = true }
+            SE.locked[#SE.locked + 1] = emote
+            SE.lockedById[id] = emote
+        end
+    end
+    table.sort(SE.locked, function(a, b) return a.name:lower() < b.name:lower() end)
 end
+
+local function find(id) return id and (SE.byId[id] or SE.lockedById[id]) end
 
 function SE.SlotOf(id) for k = 1, PAGES * SIZE do if wheel[k] == id then return k end end end
 -- A slot holding a spell this character lacks still counts as taken: the wheel is shared by the account.
@@ -125,8 +141,10 @@ end)
 -- ---------------------------------------------------------------------------------------------------------------
 local FILTERS = {
     { key = "all",   group = "EMOTES", label = "All emotes",    test = function() return true end },
-    { key = "wheel", group = "FILTER", label = "On my wheel",   test = function(e) return SE.SlotOf(e.id) ~= nil end },
-    { key = "off",   group = "FILTER", label = "Not on wheel",  test = function(e) return SE.SlotOf(e.id) == nil end },
+    { key = "owned", group = "EMOTES", label = "Collected",     test = function(e) return not e.locked end },
+    { key = "locked", group = "EMOTES", label = "Locked",       test = function(e) return e.locked end },
+    { key = "wheel", group = "FILTER", label = "On my wheel",   test = function(e) return not e.locked and SE.SlotOf(e.id) ~= nil end },
+    { key = "off",   group = "FILTER", label = "Not on wheel",  test = function(e) return not e.locked and SE.SlotOf(e.id) == nil end },
 }
 local FILTER_BY_KEY = {}
 for _, f in ipairs(FILTERS) do FILTER_BY_KEY[f.key] = f end
@@ -199,6 +217,7 @@ local function paintRail()
     for _, row in ipairs(railRows) do
         local on, n = row.filter.key == filter, 0
         for _, e in ipairs(SE.list) do if row.filter.test(e) then n = n + 1 end end
+        for _, e in ipairs(SE.locked) do if row.filter.test(e) then n = n + 1 end end
         row.wash:SetAlpha(on and 0.12 or 0)
         row.accent:SetAlpha(on and 1 or 0)
         row.name:SetTextColor(unpack(on and ES.GOLD or ES.TEXT))
@@ -231,16 +250,20 @@ local function buildTile(i)
     tile:RegisterForDrag("LeftButton")
     tile:SetScript("OnClick", function(self, mouse)
         PlaySound("igMainMenuOptionCheckBoxOn")
-        if mouse == "RightButton" then toggleWheel(self.emote.id) else choose(self.emote.id) end
+        if mouse == "RightButton" and not self.emote.locked then toggleWheel(self.emote.id) else choose(self.emote.id) end
     end)
-    tile:SetScript("OnDragStart", function(self) beginDrag(self.emote.id) end)
+    tile:SetScript("OnDragStart", function(self) if not self.emote.locked then beginDrag(self.emote.id) end end)
     tile:SetScript("OnDragStop", endDrag)
     tile:SetScript("OnEnter", function(self)
         if self.emote.id ~= focus then ES.Tint(self.lines, ES.GOLD, 0.9) end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(self.emote.name, 1, 0.82, 0.1)
-        GameTooltip:AddLine("Click: select.  Right-click: add to or remove from the wheel.", 0.6, 1, 0.6)
-        GameTooltip:AddLine("Drag onto a wheel slot to choose its page and slot.", 0.6, 1, 0.6)
+        if self.emote.locked then
+            GameTooltip:AddLine(LOCKED_TEXT, 1, 0.4, 0.35, true)
+        else
+            GameTooltip:AddLine("Click: select.  Right-click: add to or remove from the wheel.", 0.6, 1, 0.6)
+            GameTooltip:AddLine("Drag onto a wheel slot to choose its page and slot.", 0.6, 1, 0.6)
+        end
         GameTooltip:Show()
     end)
     tile:SetScript("OnLeave", function(self)
@@ -263,8 +286,11 @@ local function paintGrid()
         tile.emote = emote
         if emote then
             tile.icon.icon:SetTexture(emote.icon)
+            tile.icon.icon:SetDesaturated(emote.locked and true or false)
+            tile.icon.icon:SetAlpha(emote.locked and 0.5 or 1)
             tile.name:SetText(emote.name)
-            tile.sub:SetText("Emote")
+            tile.name:SetTextColor(unpack(emote.locked and ES.MUTED or ES.TEXT))
+            tile.sub:SetText(emote.locked and "|cffff6655Locked|r" or "Emote")
             local slot = SE.SlotOf(emote.id)
             tile.slot:SetText(slot and ("%d · %d"):format(where(slot)) or "")
             local on = emote.id == focus
@@ -321,7 +347,7 @@ local function buildEditor(parent)
             local id = wheel[absolute()]
             if mouse == "RightButton" then if id then setSlot(absolute(), nil) end
             elseif id and SE.byId[id] then choose(id)
-            elseif focus then setSlot(absolute(), focus) end      -- an empty slot takes the selected emote
+            elseif SE.byId[focus] then setSlot(absolute(), focus) end  -- an empty slot takes the selected emote
         end)
         slot:SetScript("OnDragStart", function()
             local id = wheel[absolute()]
@@ -401,12 +427,17 @@ local function buildStage()
 end
 
 local function paintStage()
-    local emote = SE.byId[focus]
-    shown(stage.icon, emote ~= nil)
-    if emote then stage.icon.icon:SetTexture(emote.icon) end
-    stage.name:SetText(emote and emote.name or "No emotes yet")
+    local shownEmote = find(focus)
+    shown(stage.icon, shownEmote ~= nil)
+    if shownEmote then
+        stage.icon.icon:SetTexture(shownEmote.icon)
+        stage.icon.icon:SetDesaturated(shownEmote.locked and true or false)
+    end
+    stage.name:SetText(shownEmote and shownEmote.name or "No emotes yet")
+    local emote = SE.byId[focus]                          -- owned only: casting and the wheel need the spell
     local slot = emote and SE.SlotOf(emote.id)
-    if not emote then stage.state:SetText("Emote spells you learn show up here.")
+    if shownEmote and shownEmote.locked then stage.state:SetText("|cffff6655" .. LOCKED_TEXT .. "|r")
+    elseif not emote then stage.state:SetText("Emote spells you learn show up here.")
     elseif slot then stage.state:SetText(("|cff8cd97fOn wheel, page %d slot %d|r"):format(where(slot)))
     else stage.state:SetText("Not on your wheel") end
     if not InCombatLockdown() then
@@ -424,13 +455,16 @@ refresh = function()
     local query = search:GetText():lower()
     local test = FILTER_BY_KEY[filter].test
     filtered = {}
-    for _, e in ipairs(SE.list) do
-        if test(e) and (query == "" or e.name:lower():find(query, 1, true)) then filtered[#filtered + 1] = e end
+    for _, list in ipairs({ SE.list, SE.locked }) do
+        for _, e in ipairs(list) do
+            if test(e) and (query == "" or e.name:lower():find(query, 1, true)) then filtered[#filtered + 1] = e end
+        end
     end
-    if not SE.byId[focus] then focus = filtered[1] and filtered[1].id end
+    if not find(focus) then focus = filtered[1] and filtered[1].id end
     local onWheel = 0
     for _, e in ipairs(SE.list) do if SE.SlotOf(e.id) then onWheel = onWheel + 1 end end
-    frame.total:SetText(("%d emotes  ·  %d on your wheel"):format(#SE.list, onWheel))
+    frame.total:SetText(("%d / %d emotes collected  ·  %d on your wheel"):format(#SE.list, #SE.list + #SE.locked,
+        onWheel))
     frame.count:SetText(("%d shown"):format(#filtered))
     paintRail()
     paintGrid()

@@ -5,7 +5,7 @@ local ES = EsteriaStyle;
 local PFX_OUT, PFX_IN = "ECRC", "ECRS";
 local ART = "Interface\\AddOns\\EsteriaCrates\\Art\\";
 -- Large art shipped in Art/item-<entry>.blp (see make_art.py); other items fall back to their icon.
-local ITEM_ART = { [3450101] = true, [3450001] = true };
+local ITEM_ART = { [3450101] = true, [3450001] = true, [3450102] = true, [3450002] = true };
 
 -- The default UI is 768 units tall: the window plus its shadow (H + 2 * PAD) must stay inside it.
 local W, H, PAD = 820, 720, 20;
@@ -44,6 +44,19 @@ local function percentOf(weight, total)
 end
 local function sound(name) if not db.mute then PlaySound(name); end end
 local function coins(copper) return GetCoinTextureString(copper); end
+-- Keys may cost an item (c.keyCurrency, e.g. Dreamshards) instead of gold; crates always cost gold.
+local function keyItem(c, isKey) return isKey and c.keyCurrency and c.keyCurrency > 0 and c.keyCurrency; end
+local function price(c, amount, isKey)
+    local item = keyItem(c, isKey);
+    if not item then return coins(amount); end
+    local icon = select(10, GetItemInfo(item)) or "Interface\\Icons\\INV_Misc_QuestionMark";
+    return amount .. " |T" .. icon .. ":14|t";
+end
+local function affordable(c, amount, isKey)
+    local item = keyItem(c, isKey);
+    if item then return GetItemCount(item) >= amount; end
+    return GetMoney() >= amount;
+end
 local function shown(region, value) if value then region:Show(); else region:Hide(); end end
 
 -- Item info the client has not cached yet: the server pushes it, but ask through a hidden tooltip as a fallback and
@@ -575,7 +588,8 @@ local function refreshAction()
     elseif c.crates < 1 then
         action:Style(GREY, spaced("NO CRATES LEFT"), false);
     elseif c.keys < 1 then
-        action:Style(AMBER, "Buy " .. (c.keyName or "Key") .. "   " .. coins(c.keyPrice), GetMoney() >= c.keyPrice);
+        action:Style(AMBER, "Buy " .. (c.keyName or "Key") .. "   " .. price(c, c.keyPrice, true),
+            affordable(c, c.keyPrice, true));
     else
         action:Style(GREEN, spaced("UNLOCK"), true);
     end
@@ -758,11 +772,12 @@ StaticPopupDialogs["ESTERIA_CRATES_BUY"] = {
 -- kind "crate" or "key"; confirms with the server's current price and quantity.
 local function buy(view, crate, kind, quantity)
     local c = data[crate];
-    local price = kind == "crate" and c.cratePrice or c.keyPrice;
+    local unit = kind == "crate" and c.cratePrice or c.keyPrice;
     local name = kind == "crate" and (c.crateName or "crate") or (c.keyName or "key");
-    local popup = StaticPopup_Show("ESTERIA_CRATES_BUY", quantity .. " x " .. name, coins(price * quantity));
+    local popup = StaticPopup_Show("ESTERIA_CRATES_BUY", quantity .. " x " .. name,
+        price(c, unit * quantity, kind == "key"));
     if popup then
-        popup.data = { view = view, body = (kind == "crate" and "C:" or "B:") .. crate .. ":" .. quantity .. ":" .. price };
+        popup.data = { view = view, body = (kind == "crate" and "C:" or "B:") .. crate .. ":" .. quantity .. ":" .. unit };
     end
 end
 
@@ -1079,13 +1094,14 @@ renderStore = function()
     crateRow.info:SetText("Have " .. c.crates .. "  |  " .. (c.cratePrice > 0 and (coins(c.cratePrice) .. " each") or "Found in the world"));
     keyRow.icon:SetTexture(artFor(c.key));
     keyRow.name:SetText(keyName);
-    keyRow.info:SetText("Have " .. c.keys .. "  |  " .. coins(c.keyPrice) .. " each");
+    keyRow.info:SetText("Have " .. c.keys .. "  |  " .. price(c, c.keyPrice, true) .. " each");
     for _, row in ipairs({ crateRow, keyRow }) do
-        local price = row == crateRow and c.cratePrice or c.keyPrice;
-        local total = price * row.qty.value;
+        local isKey = row == keyRow;
+        local unit = isKey and c.keyPrice or c.cratePrice;
+        local total = unit * row.qty.value;
         row.qty.text:SetText(row.qty.value);
-        row.buy:Style(AMBER, "Buy  " .. coins(total), price > 0 and GetMoney() >= total and not next(pending));
-        shown(row.qty, price > 0);
+        row.buy:Style(AMBER, "Buy  " .. price(c, total, isKey), unit > 0 and affordable(c, total, isKey) and not next(pending));
+        shown(row.qty, unit > 0);
     end
     if canOpen(c) then
         openButton:Style(GREEN, spaced("OPEN CRATE") .. "  (" .. math.min(c.crates, c.keys) .. ")", true);
@@ -1182,10 +1198,11 @@ local handlers = {};
 function handlers.OPEN(crate)
     EsteriaCrates_Open(tonumber(crate));
 end
-function handlers.LC(crate, key, keyPrice, cratePrice, crates, keys, pool)
+function handlers.LC(crate, key, keyPrice, cratePrice, crates, keys, pool, keyCurrency)
     local c, id = entry(crate);
     if not data[id].listed then order[#order + 1] = id; data[id].listed = true; end
     c.key, c.keyPrice, c.cratePrice = tonumber(key), tonumber(keyPrice), tonumber(cratePrice);
+    c.keyCurrency = tonumber(keyCurrency) or 0;
     c.crates, c.keys, c.pool = tonumber(crates), tonumber(keys), tonumber(pool);
 end
 function handlers.LE()
@@ -1193,9 +1210,9 @@ function handlers.LE()
     for _, crate in ipairs(order) do send("D:" .. crate); end
     renderStore();
 end
-function handlers.H(crate, key, price, crates, keys, pool, total, n, maxBuy, cratePrice)
+function handlers.H(crate, key, keyPrice, crates, keys, pool, total, n, maxBuy, cratePrice, keyCurrency)
     local c = entry(crate);
-    c.key, c.keyPrice = tonumber(key), tonumber(price);
+    c.key, c.keyPrice, c.keyCurrency = tonumber(key), tonumber(keyPrice), tonumber(keyCurrency) or 0;
     c.crates, c.keys = tonumber(crates), tonumber(keys);
     c.pool, c.n, c.maxBuy, c.cratePrice = tonumber(pool), tonumber(n), tonumber(maxBuy), tonumber(cratePrice) or 0;
     c.incomingTotal = tonumber(total);
