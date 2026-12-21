@@ -15,6 +15,10 @@ local BINDING = "CLICK EsteriaSpellEmoteWheelButton:LeftButton"
 -- Every spell emote (mod-seasonpass SeasonPassDream.cpp EMOTE_SPELLS): the ones not in the spellbook show as locked.
 local FIRST_EMOTE, LAST_EMOTE = 9500103, 9500210
 local LOCKED_TEXT = "Locked: a Dream Emote Token from a Dream Crate unlocks a random emote."
+-- Staff signs (The Architect, Zach, Closed, For Sale, ...): never unlockable, so not listed as locked.
+-- Keep in step with STAFF_EMOTES in mod-seasonpass SeasonPassDream.cpp.
+local STAFF_EMOTES = { [9500157] = true, [9500180] = true, [9500190] = true, [9500191] = true, [9500192] = true,
+    [9500194] = true, [9500200] = true, [9500201] = true, [9500202] = true }
 
 EsteriaSpellEmotes = { list = {}, byId = {}, locked = {}, lockedById = {} }
 local SE = EsteriaSpellEmotes
@@ -50,7 +54,7 @@ local function scan()
     SE.locked, SE.lockedById = {}, {}
     for id = FIRST_EMOTE, LAST_EMOTE do
         local name, rank, icon = GetSpellInfo(id)
-        if name and not SE.byId[id] and (rank or ""):lower() == "emote" then
+        if name and not SE.byId[id] and not STAFF_EMOTES[id] and (rank or ""):lower() == "emote" then
             local emote = { id = id, name = name, icon = icon, locked = true }
             SE.locked[#SE.locked + 1] = emote
             SE.lockedById[id] = emote
@@ -418,6 +422,8 @@ local function buildStage()
     stage.name:SetPoint("TOPLEFT", kind, "BOTTOMLEFT", 0, -6)
     stage.state = ES.Text(info, 11, ES.MUTED)
     stage.state:SetPoint("TOPLEFT", stage.name, "BOTTOMLEFT", 0, -6)
+    stage.state:SetPoint("RIGHT", info, "RIGHT", -16, 0)
+    stage.state:SetJustifyH("LEFT")
     castButton = EE.flatButton(info, 96, 28, "Cast", true, "SecureActionButtonTemplate")
     castButton:SetPoint("BOTTOMLEFT", 14, 12)
     wheelButton = EE.flatButton(info, 120, 28, "Add to wheel")
