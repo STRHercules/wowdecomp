@@ -114,6 +114,7 @@ function H.Panel(name, w, h)
   local header = H.Atlas(f:CreateTexture(nil, "BORDER"), "housing-basic-panel-gradient-header-bg")
   header:SetPoint("TOPLEFT", 3, -3); header:SetPoint("TOPRIGHT", -3, -3); header:SetHeight(40)
   Drag(f)
+  EsteriaStyle.ScaleGrip(f, name)
   f:Hide()
   return f
 end

@@ -492,6 +492,7 @@ local function BuildWindow()
     f:SetScript("OnDragStop", f.StopMovingOrSizing)
     f:Hide()
     tinsert(UISpecialFrames, "EverlookBroadcastingFrame")   -- Escape closes it
+    EsteriaStyle.ScaleGrip(f, "everlook")
     BuildChrome(f)
 
     -- Left: the two tabs on a dark pane.

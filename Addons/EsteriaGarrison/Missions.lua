@@ -368,6 +368,7 @@ local function build()
 	frame:SetScript("OnDragStart", frame.StartMoving)
 	frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
 	frame:Hide()
+	EsteriaStyle.ScaleGrip(frame, "garrisonmissions")
 	if frame.TitleText then
 		frame.TitleText:ClearAllPoints()
 		frame.TitleText:SetPoint("TOP", 0, -16)

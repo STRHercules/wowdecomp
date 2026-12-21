@@ -3,5 +3,7 @@
 ## Notes: Transmogrification window with a 3D preview of your character. Needs mod-transmog on the server.
 ## Author: Manastorm
 ## Version: 1.0
+## SavedVariables: EsteriaWindowScales
 
+esteria_style.lua
 Manastorm_Transmog.lua

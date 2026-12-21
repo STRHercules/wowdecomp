@@ -2,7 +2,9 @@
 ## Title: Esteria Garrison
 ## Notes: Draenor garrison architect and landing page with retail Lunarfall / Frostwall art. Needs Casc and EsteriaGarrison.Enable.
 ## Version: 0.3
+## SavedVariables: EsteriaWindowScales
 
+esteria_style.lua
 Textures.lua
 Landing.lua
 Retail\Compat.lua

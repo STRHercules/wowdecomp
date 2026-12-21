@@ -521,6 +521,7 @@ local function Build()
     -- never taller than the screen
     local fit = (UIParent:GetHeight() - 40) / P(H)
     if fit < 1 then f:SetScale(fit) end
+    EsteriaStyle.ScaleGrip(f, 'talents')   -- a saved size replaces the fit
     f:Hide()
     -- ESC closes the panel like any other window; a name in UISpecialFrames is the whole contract.
     -- Inside the built-once guard, so the list cannot grow a duplicate entry.

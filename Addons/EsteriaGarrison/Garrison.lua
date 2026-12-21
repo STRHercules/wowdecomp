@@ -577,6 +577,7 @@ frame:SetScript("OnDragStart", frame.StartMoving)
 frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
 frame:Hide()
 chrome(frame)
+EsteriaStyle.ScaleGrip(frame, "garrison")
 
 titleFS = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
 titleFS:SetPoint("TOPLEFT", 36, -18)

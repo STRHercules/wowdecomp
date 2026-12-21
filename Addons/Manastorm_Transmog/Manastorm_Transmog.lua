@@ -3109,6 +3109,7 @@ local function BuildWindow()
     win:SetBackdropBorderColor(0.42, 0.32, 0.17, 1)
     win:Hide()
     tinsert(UISpecialFrames, "ManastormTransmogFrame")
+    win.scaleGrip = EsteriaStyle.ScaleGrip(win, "transmog")
 
     -- closing with unapplied changes asks first (the close button and Esc both go through Hide)
     local realHide = win.Hide
@@ -3303,7 +3304,7 @@ function ManastormTransmog_Embed(parent)
     if not win then BuildWindow() end
     win:SetParent(parent);win:ClearAllPoints();win:SetPoint("CENTER",parent,"CENTER")
     win:SetScale(math.min(parent:GetWidth()/win:GetWidth(),parent:GetHeight()/win:GetHeight()))
-    win:SetMovable(false);win:SetScript("OnDragStart",nil)
+    win:SetMovable(false);win:SetScript("OnDragStart",nil);win.scaleGrip:Hide()
     win.cosmeticsClose:SetScript("OnClick",function() parent:GetParent():Hide() end)
     for i=#UISpecialFrames,1,-1 do if UISpecialFrames[i]=="ManastormTransmogFrame" then table.remove(UISpecialFrames,i) end end
     win:Show()

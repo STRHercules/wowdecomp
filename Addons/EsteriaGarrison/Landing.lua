@@ -155,6 +155,7 @@ landing:RegisterForDrag("LeftButton")
 landing:SetScript("OnDragStart", landing.StartMoving)
 landing:SetScript("OnDragStop", landing.StopMovingOrSizing)
 landing:Hide()
+EsteriaStyle.ScaleGrip(landing, "garrisonlanding")
 
 -- garrisonlandingpage is retail's atlas sheet, and Atlas.lua has no texcoords to cut it, so the frame is the
 -- Neighborhood window's panel (EsteriaHousing) around retail's standalone middle tile

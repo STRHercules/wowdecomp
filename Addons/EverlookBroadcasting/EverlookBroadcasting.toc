@@ -4,6 +4,7 @@
 ## Author: Antigravity; retail-style window; radio native to this client
 ## Version: 2.1.0
 ## OptionalDeps: DragonUI
-## SavedVariables: EverlookBroadcastingDB
+## SavedVariables: EverlookBroadcastingDB, EsteriaWindowScales
 
+esteria_style.lua
 EverlookBroadcasting.lua
