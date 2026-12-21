@@ -190,6 +190,7 @@ end
 
 -- ---- the game window --------------------------------------------------------------------------------------------
 local frame = Window("EsteriaArcadeFrame")
+EsteriaStyle.ScaleGrip(frame, "arcade")
 frame:SetPoint("CENTER", 0, 20)
 frame:SetSize(700, 600)
 frame:SetScript("OnDragStart", function(self) if not db.lock then self:StartMoving() end end)

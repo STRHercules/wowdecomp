@@ -350,6 +350,7 @@ frame:SetClampedToScreen(true);
 frame:RegisterForDrag("LeftButton");
 frame:SetScript("OnDragStart", frame.StartMoving);
 frame:SetScript("OnDragStop", frame.StopMovingOrSizing);
+EsteriaStyle.ScaleGrip(frame, "crates");
 frame:Hide();
 tinsert(UISpecialFrames, "EsteriaCratesFrame");
 local outerShadow = frame:CreateTexture(nil, "BACKGROUND");

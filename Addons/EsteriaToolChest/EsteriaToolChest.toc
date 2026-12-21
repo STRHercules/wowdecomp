@@ -1,7 +1,7 @@
 ## Interface: 30300
 ## Title: Esteria Tool Chest
 ## Notes: In-client building tools for GM accounts. /tc to open.
-## SavedVariables: EsteriaToolChestDB
+## SavedVariables: EsteriaToolChestDB, EsteriaWindowScales
 
 esteria_style.lua
 Meta.lua

@@ -1084,6 +1084,7 @@ local function build()
     frame:RegisterForDrag("LeftButton")
     frame:SetScript("OnDragStart", frame.StartMoving)
     frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+    EsteriaStyle.ScaleGrip(frame, "legacy")
     frame:Hide()
     if UISpecialFrames then tinsert(UISpecialFrames, "EsteriaLegacyFrame") end
     ES.Solid(frame, "BACKGROUND", ES.INK, 0.97):SetAllPoints()

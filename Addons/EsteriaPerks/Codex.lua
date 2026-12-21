@@ -187,6 +187,7 @@ f:SetScript("OnHide", function(self)
     self.keys = nil;
 end);
 C.frame = f;
+EsteriaStyle.ScaleGrip(f, "codex");
 if UISpecialFrames then table.insert(UISpecialFrames, "EsteriaCodexFrame"); end
 
 Solid(f, "BACKGROUND", INK, 0.95):SetAllPoints(f);
@@ -1369,7 +1370,7 @@ local function Open()
     if not EsteriaPerks_RequestSnapshot then C.statusText = "Paths of Fate needs the Esteria client."; end
     C.Redraw();
     MoveRailAccent(C.path, C.path);
-    Tween("codex.open", 0.28, 0, function(p) C.frame:SetScale(0.96 + 0.04 * p); C.frame:SetAlpha(p); end);
+    Tween("codex.open", 0.28, 0, function(p) C.frame:SetScale(C.frame.EsteriaUserScale() * (0.96 + 0.04 * p)); C.frame:SetAlpha(p); end);
     Tween("codex.rule", 0.5, 0.08, function(p) C.topRule:SetWidth(math.max(0.01, W * p)); end);
     for index = 0, SUMMARY do Tween(C.rail[index], 0.26, 0.1 + index * 0.03, function(p) PlaceRailRow(index, p); end); end
     Cascade();
@@ -1383,8 +1384,9 @@ local function Close()
     PlaySound("igSpellBookClose");
     Tween("codex.open", 0.16, 0, function(p)
         C.frame:SetAlpha(1 - p);
-        C.frame:SetScale(1 - 0.03 * p);
-        if p >= 1 then C.frame:Hide(); C.frame:SetAlpha(1); C.frame:SetScale(1); end
+        local scale = C.frame.EsteriaUserScale();
+        C.frame:SetScale(scale * (1 - 0.03 * p));
+        if p >= 1 then C.frame:Hide(); C.frame:SetAlpha(1); C.frame:SetScale(scale); end
     end);
 end
 

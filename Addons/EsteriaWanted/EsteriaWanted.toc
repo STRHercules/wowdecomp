@@ -1,6 +1,7 @@
 ## Interface: 30300
 ## Title: Esteria Wanted
 ## Notes: Esteria PvP window, crime banners, wanted sightings and Wilderness status.
+## SavedVariables: EsteriaWindowScales
 esteria_style.lua
 CrimeBanner.lua
 WildernessBanner.lua

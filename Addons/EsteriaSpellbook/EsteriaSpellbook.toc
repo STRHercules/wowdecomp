@@ -2,6 +2,6 @@
 ## Title: Esteria Spellbook
 ## Notes: Spellbook in the Esteria look: books rail, searchable spell grid, spell details. Replaces the stock and DragonUI spellbooks.
 ## OptionalDeps: DragonUI
-## SavedVariables: EsteriaSpellbookDB
+## SavedVariables: EsteriaSpellbookDB, EsteriaWindowScales
 esteria_style.lua
 EsteriaSpellbook.lua

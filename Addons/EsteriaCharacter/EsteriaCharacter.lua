@@ -1372,6 +1372,9 @@ local function build()
     frame:SetScript("OnDragStart", function(self) if not opt("lock") then self:StartMoving() end end)
     frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
     frame:SetScale(opt("scale"))
+    -- The grip shares the scale setting with the options slider
+    db.settings = db.settings or {}
+    EsteriaStyle.ScaleGrip(frame, "scale", db.settings)
     frame:Hide(); tinsert(UISpecialFrames, "EsteriaCharacterFrame")
     ES.Solid(frame, "BACKGROUND", ES.INK, 0.98):SetAllPoints(); ES.Border(frame, ES.GOLD)
     gradient(frame, 42, 0.28)
