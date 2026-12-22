@@ -2073,7 +2073,7 @@ int32_t CM2Model::BindBodyShapeVertices() {
                 memcpy(&vertices[j], &data->m_vertices[source], sizeof(M2Vertex));
                 vertices[j].m_position = C3Vector(shaped[0], shaped[1], shaped[2]);
                 vertices[j].m_normal = C3Vector(shaped[3], shaped[4], shaped[5]);
-                *reinterpret_cast<uint32_t*>(&vertices[j].m_indices) = *reinterpret_cast<uint32_t*>(&skin->m_bones[j]);
+                *reinterpret_cast<uint32_t*>(&vertices[j].m_indices) = M2UsedBoneIndices(*reinterpret_cast<uint32_t*>(&skin->m_bones[j]), *reinterpret_cast<const uint32_t*>(&data->m_vertices[source].m_weights));
             }
         }
 

@@ -125,6 +125,16 @@ class M2Vertex {
     /* 0020 */ C2Vector m_texcoord [2];
 };
 
+// NOT IN BINARY. Retail skins name bones past their section in slots that weigh nothing. Vulkan still multiplies those
+// stale registers and 0 * NaN is NaN, so such a slot reads bone 0. Slot 0 stays: one-influence shaders ignore weights.
+constexpr uint32_t M2UsedBoneIndices(uint32_t indices, uint32_t weights) {
+    for (uint32_t mask = 0xFF00; mask; mask <<= 8) {
+        if (!(weights & mask)) indices &= ~mask;
+    }
+
+    return indices;
+}
+
 class M2Color {
     public:
     /* 0000 */ M2Track<C3Vector> m_color;

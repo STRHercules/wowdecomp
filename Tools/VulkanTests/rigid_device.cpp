@@ -4,6 +4,7 @@
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Texture.hpp"
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Log.hpp"
 #include <cstdarg>
+#include <cmath>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -32,6 +33,7 @@ void Check(bool pass, const char* message) {
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Manifest.hpp"
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Shaders.hpp"
 #include "Engine/Source/Gx/GxRigid.h"
+#include "Engine/Source/Model2/M2Data.h"
 #include <array>
 #include <chrono>
 #include "Engine/Source/Gx/GxRecording.h"
@@ -211,6 +213,39 @@ int main(int argc, char** argv) {
     Check(rejected(), "missing blend indices");
     d.attribMask |= 1u << 2;
     Check(render(2, false) == render(2, true), "valid draws after fallback");
+    // A retail skin (ElwynnTreeMid01) names slots 0,1,2,3 in a two-bone section. Slots 2 and 3 weigh nothing,
+    // but the shader still multiplies whatever the previous draw left there, and 0 * NaN hides the model.
+    {
+        struct Weighted { float x, y, z; uint32_t weights, indices; float u, v; };
+        memory::Buffer mesh{};
+        Check(memory::CreateBuffer(3 * sizeof(Weighted), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, memory::Where::Stream, mesh), "weighted mesh");
+        const auto saved = d;
+        float palette[12][4];
+        std::memcpy(palette, vs + 31, sizeof palette);
+        std::memcpy(vs + 34, vs + 31, 3 * sizeof *vs);
+        d.vertexRecord = manifest::ByMd5("28be206c46e26ee66626e6c38dbf0b2b"); // Color_T1:21, four influences
+        Check(d.vertexRecord != nullptr, "weighted shader record");
+        d.vertexRows = d.vertexRecord->vconst;
+        d.streams[0] = {mesh.handle, 0, sizeof(Weighted)};
+        d.attribMask |= 1u << 1;
+        d.attribs[1] = {0, 12, VK_FORMAT_R8G8B8A8_UNORM};
+        d.attribs[2].offset = 16;
+        d.attribs[6].offset = 20;
+        auto visible = [&](uint32_t indices) {
+            for (unsigned j = 0; j < 3; ++j)
+                static_cast<Weighted*>(mesh.block.mapped)[j] = {triangle[j].x, triangle[j].y, triangle[j].z, 0x000014EBu, indices, 0, 0};
+            memory::FlushHost(mesh.block);
+            const auto pixels = render(1, false);
+            for (uint32_t pixel : pixels) if (pixel != pixels.back()) return true;
+            return false;
+        };
+        Check(visible(0x03020100u), "finite stale bones are harmless");
+        for (unsigned i = 37; i < 43; ++i) for (float& x : vs[i]) x = NAN;
+        std::printf("stale NaN bones: raw skin indices %s\n", visible(0x03020100u) ? "visible" : "hidden");
+        Check(visible(M2UsedBoneIndices(0x03020100u, 0x000014EBu)), "unweighted slots ignore stale bones");
+        std::memcpy(vs + 31, palette, sizeof palette);
+        d = saved;
+    }
     // Saturate the queue, force a clear mid-batch, then verify the partial
     // final group reaches the driver before the pass ends. Time CPU only.
     pipelines::PaletteVersions sceneVersions;
