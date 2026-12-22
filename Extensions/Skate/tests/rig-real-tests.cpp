@@ -240,13 +240,13 @@ int main() {
             if(now<due) break;
             if(next==0 || (next/6)%7!=0) {
                 heldBoard=timelineBoard[next]; heldPose=timelinePose[next];
-                presentation.Push(heldBoard,heldPose,now,{},true); previousIndex=int(next);
+                heldBoard.sentAt=unsigned(next*1000/60); presentation.Push(heldBoard,heldPose,now); previousIndex=int(next);
             }
             next+=6;
         }
         if(previousIndex<0) continue;
         skatepeer::Packet smoothBoard; skatepeerpose::Packet smoothPose;
-        presentation.Sample(now,smoothBoard,smoothPose);
+        skaterig::Point anchor; presentation.Sample(now,smoothBoard,smoothPose,anchor);
         assert(skatepeerpose::Match(smoothPose,smoothBoard));
         const skaterig::Point actor{-100+now*.003f,80,20};
         float model[16]; Model(sinf(now*.003f)*.7f,.02f,{actor.x-.04f,actor.y+.02f,actor.z+.1f},model);

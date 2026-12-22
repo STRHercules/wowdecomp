@@ -132,16 +132,26 @@ int main() {
     // Regression (Phase 4 live test): the board pulled 20 yd ahead downhill and the split was found mid-ollie; the
     // resync froze the character in the air for 9.7 s. Airborne: keep driving every step, resync only on landing.
     {
-        Driver air; Frame a = f; a.airborne = true; a.velocity[0] = 6; a.velocity[1] = -1; a.velocity[2] = 0;
+        Driver air; Frame a = f; a.airborne = a.falling = true; a.velocity[0] = 6; a.velocity[1] = -1; a.velocity[2] = 0;
         const float behindFar[3]{75, 200, 50};
         for (uint32_t t = 0; t < 10; ++t) {
             ++a.tick; const auto step = air.Step(a, behindFar, 7, false, 2000 + t * 16);
             assert(step.drive && step.forward && !step.resync);
         }
+        a.falling = false; ++a.tick;
+        assert(air.Step(a, behindFar, 7, false, 2180).resync); // the board falls on without the character
         a.airborne = false; ++a.tick;
         assert(air.Step(a, behindFar, 7, false, 2200).resync); // landed: now the board re-inits at the player
     }
 
+    // Off the board: a fall lies for WaitMs, a lost board too, and the engine's on-foot state ends at once.
+    {
+        Fallen fall;
+        assert(!fall.Up(100, false, 0) && !fall.Up(300, false, 1000) && !fall.Up(300, true, 1000 + Fallen::WaitMs - 1));
+        assert(fall.Up(300, false, 1000 + Fallen::WaitMs) && !fall.Up(300, false, 1001 + Fallen::WaitMs));
+        assert(!fall.Up(100, false, 9000) && !fall.Up(300, false, 9100)); // recovered in between: the wait starts over
+        assert(fall.Up(500, false, 9101) && fall.Up(501, false, 9102) && !fall.Up(601, false, 9103));
+    }
     assert(Turn(1, 0) && !Turn(6.28f, 0) && !Turn(.01f, 0));
 
     // Lease: captures the server speed, ignores our own writes, follows a newer server value.

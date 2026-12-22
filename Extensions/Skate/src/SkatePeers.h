@@ -4,7 +4,7 @@
 #include <array>
 
 namespace skatepeer {
-struct Packet { uint32_t epoch=0,map=0,mesh=0; float scale=1; State state; bool actorKnown=false; float actor[3]{}; };
+struct Packet { uint32_t epoch=0,map=0,mesh=0; float scale=1; State state; bool actorKnown=false; float actor[3]{}; uint32_t sentAt=0; /* sender clock, ms; sent with actor */ };
 inline bool ValidActor(const float* p) {
     for(unsigned i=0;i<3;++i) if(!std::isfinite(p[i]) || fabsf(p[i])>1e6f) return false;
     return true;
@@ -37,31 +37,25 @@ inline std::string Encode(const Packet& packet) {
         if(!ValidActor(packet.actor)) return {};
         out+=':';
         for(float v:packet.actor) { uint32_t bits; memcpy(&bits,&v,4); HexWord(out,bits,8); }
+        out+=':'; HexWord(out,packet.sentAt,8);
     }
     return out;
 }
 inline bool Decode(const char* text,size_t size,Packet& out) {
-    if((size!=70 && size!=95) || text[8]!=':' || text[17]!=':' || text[26]!=':' || text[31]!=':') return false;
+    if((size!=70 && size!=104) || text[8]!=':' || text[17]!=':' || text[26]!=':' || text[31]!=':') return false;
     Packet p; uint32_t scale;
     if(!Number(text,8,p.epoch) || !p.epoch || !Number(text+9,8,p.map) || !Number(text+18,8,p.mesh) || !Number(text+27,4,scale)) return false;
     p.scale=scale/1024.f; if(p.scale<.009f || p.scale>63.9f) return false;
     uint8_t bytes[Size];
     for(unsigned i=0;i<Size;++i) { uint32_t n; if(!Number(text+32+i*2,2,n)) return false; bytes[i]=uint8_t(n); }
     if(!Decode(bytes,Size,p.state)) return false;
-    if(size==95) {
-        if(text[70]!=':') return false;
+    if(size==104) {
+        if(text[70]!=':' || text[95]!=':' || !Number(text+96,8,p.sentAt)) return false;
         for(unsigned i=0;i<3;++i) { uint32_t bits; if(!Number(text+71+i*8,8,bits)) return false; memcpy(p.actor+i,&bits,4); }
         if(!ValidActor(p.actor)) return false;
         p.actorKnown=true;
     }
     out=p; return true;
-}
-inline bool Token(const std::string& token) {
-    for(const auto& prefix:{std::string("party"),std::string("raid")}) {
-        const unsigned max=prefix=="party"?4:40;
-        for(unsigned n=1;n<=max;++n) if(token==prefix+std::to_string(n)) return true;
-    }
-    return false;
 }
 struct Lease {
     bool known=false;
@@ -134,64 +128,26 @@ inline bool Matrix(const Packet& packet,const skateboard::M3& basis,skatevisual:
     for(unsigned i=0;i<3;++i) out[12+i]=(&player.x)[i]+packet.state.offset[i];
     return true;
 }
+// Skaters whisper themselves; mod-esteria-skate relays the state to every player around them, grouped or not.
 inline constexpr const char* Lua=R"peer(
 local f=CreateFrame("Frame")
-local prefix,posePrefix,roster,last,pending="WRSP5","WRRP5",{},{},{}
+local prefix,posePrefix="WRSP5","WRRP5"
 local elapsed,wasActive=0,false
-local function Roster()
- roster={}
- local raid=(GetNumRaidMembers() or 0)>0
- for i=1,(raid and math.min(GetNumRaidMembers(),40) or math.min(GetNumPartyMembers() or 0,4)) do
-  local unit=(raid and "raid" or "party")..i
-  if not UnitIsUnit(unit,"player") then
-   local name,realm=UnitName(unit)
-   if name then
-    name=realm and realm~="" and name.."-"..realm or name
-    if roster[name]~=nil then roster[name]=false else roster[name]=unit end
-   end
-  end
- end
- last={} pending={}
-end
 f:RegisterEvent("CHAT_MSG_ADDON")
-f:RegisterEvent("PARTY_MEMBERS_CHANGED")
-f:RegisterEvent("RAID_ROSTER_UPDATE")
-f:RegisterEvent("PLAYER_ENTERING_WORLD")
-f:RegisterEvent("PLAYER_LEAVING_WORLD")
-f:SetScript("OnEvent",function(_,event,tag,text,channel,sender)
- if event=="CHAT_MSG_ADDON" then
-  local unit=roster[sender]
-  if not unit or (channel~="PARTY" and channel~="RAID") or type(text)~="string" then return end
-  if not ((tag==prefix and (#text==70 or #text==95)) or (tag==posePrefix and #text==244)) then return end
-  local row=pending[sender] or {} pending[sender]=row
-  if tag==prefix then row.board=text else row.pose=text end
- else Roster() end
+f:SetScript("OnEvent",function(_,_,tag,text,channel,sender)
+ if channel~="WHISPER" or type(text)~="string" or sender==UnitName("player") then return end
+ if tag==prefix and (#text==70 or #text==104) then WrathSkatePeerReceive(sender,text)
+ elseif tag==posePrefix and #text==244 then WrathSkatePeerPoseReceive(sender,text) end
 end)
 f:SetScript("OnUpdate",function(_,dt)
- -- Flush the latest pair once per frame, in board/pose order, instead of discarding bunched updates.
- for sender,row in pairs(pending) do
-  local unit=roster[sender]
-  if unit then
-   last[prefix]=last[prefix] or {} last[posePrefix]=last[posePrefix] or {}
-   if row.board and last[prefix][sender]~=row.board then
-    last[prefix][sender]=row.board WrathSkatePeerReceive(unit,row.board)
-   end
-   if row.pose and last[posePrefix][sender]~=row.pose then
-    last[posePrefix][sender]=row.pose WrathSkatePeerPoseReceive(unit,row.pose)
-   end
-  end
- end
- pending={}
  elapsed=elapsed+dt if elapsed<.1 then return end elapsed=elapsed%.1
- local channel=(GetNumRaidMembers() or 0)>0 and "RAID" or (GetNumPartyMembers() or 0)>0 and "PARTY" or nil
- if not channel then wasActive=false return end
  local text,active,pose=WrathSkatePeerState()
  if text and (active or wasActive) then
-  SendAddonMessage(prefix,text,channel)
-  if active and pose and #pose==244 then SendAddonMessage(posePrefix,pose,channel) end
+  local me=UnitName("player")
+  SendAddonMessage(prefix,text,"WHISPER",me)
+  if active and pose and #pose==244 then SendAddonMessage(posePrefix,pose,"WHISPER",me) end
  end
  wasActive=active
 end)
-Roster()
 )peer";
 }

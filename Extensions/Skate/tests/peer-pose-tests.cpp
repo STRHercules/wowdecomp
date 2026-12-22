@@ -34,25 +34,37 @@ int main() {
     a.m_boneHook=false; hook.Own(&a); hook.Own(&b); assert(!a.m_boneHook && b.m_boneHook);
     hook.Release(); assert(!b.m_boneHook); // stale/off/roster/map release
     hook.Own(&a); hook.Forget(&a); a.m_boneHook=false; hook.Release(); assert(!a.m_boneHook); // destroyed model is never touched/released
+    // The rig identity is the skeleton, not which rotation tracks this client happens to have loaded.
+    std::vector<skaterig::SourceBone> bones(1); skaterig::Rig rig;
+    const auto id=RigId(bones,rig); bones[0].rotationSequences=9; assert(RigId(bones,rig)==id);
+    bones[0].pivot.x=1; assert(RigId(bones,rig)!=id);
+
     Presentation presentation;
-    board.state.flags=skatepeer::Active; board.epoch=123; board.state.sequence=5;
-    back.epoch=123; back.sequence=5;
-    presentation.Push(board,back,1000,{},true);
+    constexpr uint32_t Shift=5000; // the sender's clock runs 5 s behind this one
+    const auto at=[&](uint32_t sender) { return sender+Shift+Presentation::DelayMs; };
+    board.state.flags=skatepeer::Active; board.epoch=123; board.state.sequence=5; board.actorKnown=true; board.sentAt=1000;
+    back.epoch=123; back.sequence=5; back.worldOffset={1,0,0};
+    presentation.Push(board,back,1000+Shift);
+    skatepeer::Packet shown; Packet body; Point anchor;
+    presentation.Sample(1000+Shift,shown,body,anchor); assert(anchor.x==0 && body.worldOffset.x==1); // one snapshot: hold it
     auto nextBoard=board; auto nextPose=back;
-    nextBoard.state.sequence=6; nextPose.sequence=6;
-    nextBoard.state.offset[0]=1; nextPose.worldOffset.x=2;
+    nextBoard.state.sequence=6; nextPose.sequence=6; nextBoard.sentAt=1100;
+    nextBoard.actor[0]=1; nextBoard.state.offset[0]=1; nextPose.worldOffset.x=2;
     const Q turn{0,0,sinf(.6f),cosf(.6f)};
     memcpy(nextBoard.state.rotation,&turn,sizeof(turn)); nextPose.model=turn;
-    presentation.Push(nextBoard,nextPose,1100,{},true);
-    skatepeer::Packet shown; Packet body;
-    presentation.Sample(1150,shown,body);
-    assert(fabsf(shown.state.offset[0]-.5f)<1e-5f && fabsf(body.worldOffset.x-1.5f)<1e-5f);
+    presentation.Push(nextBoard,nextPose,1100+Shift);
+    presentation.Sample(at(1050),shown,body,anchor);
+    assert(fabsf(anchor.x-.5f)<1e-5f && fabsf(shown.state.offset[0]-.5f)<1e-5f && fabsf(body.worldOffset.x-1.5f)<1e-5f);
     assert(fabsf(shown.state.rotation[2]-body.model.z)<1e-5f); // one phase for deck and rider
-    nextBoard.state.sequence=7; nextPose.sequence=7; nextBoard.state.offset[0]=2;
-    presentation.Push(nextBoard,nextPose,1150,{},true); presentation.Sample(1150,shown,body);
-    assert(fabsf(shown.state.offset[0]-.5f)<1e-5f); // jittered early update continues from the displayed pair, no snap
-    presentation.Sample(1170,shown,body); assert(shown.state.offset[0]>.5f && shown.state.offset[0]<1);
-    nextPose.epoch=124; nextBoard.epoch=124; presentation.Push(nextBoard,nextPose,1180,{},true);
-    presentation.Sample(1180,shown,body); assert(shown.state.offset[0]==2); // never interpolate across epochs
+    presentation.Sample(at(1150),shown,body,anchor);
+    assert(fabsf(anchor.x-1.5f)<1e-5f && shown.state.offset[0]==1); // a late packet: the anchor coasts, the pose holds
+    presentation.Sample(at(1900),shown,body,anchor); assert(fabsf(anchor.x-2)<1e-5f); // for one interval at most
+    presentation.Push(board,back,1150+Shift); assert(presentation.count==2); // an older packet never rewinds
+    nextPose.epoch=124; nextBoard.epoch=124; nextBoard.actor[0]=9; presentation.Push(nextBoard,nextPose,1200+Shift);
+    presentation.Sample(1200+Shift,shown,body,anchor); assert(anchor.x==9 && presentation.count==1); // never interpolate across epochs
     presentation.Clear(); assert(!presentation.ready);
+    // The clock wraps after 49.7 days of uptime.
+    nextBoard.sentAt=0xffffffd0; nextBoard.actor[0]=0; presentation.Push(nextBoard,nextPose,1000);
+    nextBoard.sentAt=0x34; nextBoard.actor[0]=1; presentation.Push(nextBoard,nextPose,1100);
+    presentation.Sample(1050+Presentation::DelayMs,shown,body,anchor); assert(fabsf(anchor.x-.5f)<1e-5f);
 }

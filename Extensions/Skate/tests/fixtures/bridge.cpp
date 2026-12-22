@@ -22,6 +22,8 @@ int main(int argc,char** argv) {
     uint64_t tick=1;
     float position=0;
     float cap=0; // op 11 ground speed cap (m/s), cleared by op 48 as in the helper; reported as velocity x
+    float pop=1; bool manual=false; // op 13 pop scale; right stick Y in the manual band
+    bool placed=false;
     uint32_t airborne=0; bool preview=false; // op 18 needs op 7 after every op 48, as in the helper
     // Client-owned collision session (ops 48/49/50) with the protocol doc's identity/generation checks.
     uint32_t session=0,map=0,queued=0,installed=0,failed=0;
@@ -34,7 +36,7 @@ int main(int argc,char** argv) {
         std::vector<unsigned char> payload(size);
         if (fread(payload.data(),1,size,stdin)!=size) return 3;
         if (mode=="hang-request") { Sleep(INFINITE); return 0; }
-        if (mode=="delayed" && (op==22 || op==20 || op==5)) Sleep(3);
+        if (mode=="delayed" && (op==22 || op==24 || op==5)) Sleep(3);
         const uint32_t sent=epoch;
         if (mode=="stale") ++epoch;
         if (mode=="stale-id") ++id;
@@ -61,12 +63,21 @@ int main(int argc,char** argv) {
             }
             if (sent<=session || generation!=1 || memcmp(payload.data()+8,payload.data()+20,12)) return 4;
             session=sent; map=skatetransport::Get(payload.data()); queued=installed=1; failed=0;
-            memcpy(origin,payload.data()+8,12); position=0; preview=false; cap=0;
+            memcpy(origin,payload.data()+8,12); position=0; preview=false; cap=0; pop=1;
+        }
+        else if (op==4) { // stands the board up at x, y, z with a heading
+            if (size!=16 || sent!=session) return 4;
+            position=skatetransport::GetFloat(payload.data()); placed=true; tick+=4;
         }
         else if (op==11) {
             if (size!=4 || sent!=session) return 4;
             cap=skatetransport::GetFloat(payload.data());
             if (!(cap>=.09144f && cap<=12.8016f)) return 4;
+        }
+        else if (op==13) {
+            if (size!=12 || sent!=session) return 4;
+            if (mode=="old-helper") { const std::string why="invalid ground tuning"; if(!Send(0xff,id,epoch,{why.begin(),why.end()})) return 8; continue; }
+            pop=skatetransport::GetFloat(payload.data()+8);
         }
         else if (op==50) {
             if (size || sent!=session) return 4;
@@ -83,10 +94,28 @@ int main(int argc,char** argv) {
             if (!Send(op|0x80,id,epoch,out)) return 8;
             continue;
         }
+        else if (op==24) { // op 20's tick and state, then points, landed count, total (f64) and two length-prefixed labels
+            if (size || sent!=session) return 4;
+            skatetransport::Word(out,static_cast<uint32_t>(tick)); skatetransport::Word(out,0);
+            skatetransport::Word(out,mode=="bail" && !placed?300u:100u);
+            skatetransport::Float(out,pop); // the pop scale comes back as points so the test can read it
+            for (uint32_t v : {0u,0u,0u}) skatetransport::Word(out,v);
+            const std::string live=manual?"ID_TRICK_GROUND_TRICK_MANUAL":"";
+            skatetransport::Word(out,static_cast<uint32_t>(live.size())); out.insert(out.end(),live.begin(),live.end());
+            skatetransport::Word(out,0);
+            if (!Send(op|0x80,id,epoch,out)) return 8;
+            continue;
+        }
+        else if (op==51) {
+            if (size || sent!=session || !manual) return 4;
+            for (float v : {.1f,.2f,1.5f}) skatetransport::Float(out,v);
+            if (!Send(op|0x80,id,epoch,out)) return 8;
+            continue;
+        }
         else if (op==20) {
             if (size || sent!=session) return 4;
             skatetransport::Word(out,static_cast<uint32_t>(tick)); skatetransport::Word(out,0);
-            skatetransport::Word(out,mode=="bail"?300u:100u);
+            skatetransport::Word(out,mode=="bail" && !placed?300u:100u);
             if (!Send(op|0x80,id,epoch,out)) return 8;
             continue;
         }
@@ -97,7 +126,7 @@ int main(int argc,char** argv) {
                 || skatetransport::Get(payload.data()+16)!=skatetransport::Get(payload.data()+32)) return 5;
             const int32_t ry=static_cast<int32_t>(skatetransport::Get(payload.data()+20));
             if((skatetransport::Get(payload.data()+4)&0x1000) && !ry) position+=.1f; // any right-stick Y blocks push (engine: ~9000)
-            airborne=static_cast<int32_t>(skatetransport::Get(payload.data()+20))>0;
+            airborne=ry>0; manual=ry<=-9000 && ry>-24000;
             ++tick;
         }
         else if(op==5) {

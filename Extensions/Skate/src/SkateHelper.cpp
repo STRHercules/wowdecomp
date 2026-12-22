@@ -28,7 +28,7 @@ void Helper::Stop() {
     // Epoch cancellation makes the transport watchdog kill a blocked child before joining.
     if (worker_.joinable()) worker_.join();
     std::lock_guard<std::mutex> lock(mutex_);
-    queued_ = false; next_ = {}; collision_ = {}; for (float& v : shift_) v = 0;
+    queued_ = place_ = false; next_ = {}; collision_ = {}; for (float& v : shift_) v = 0;
 }
 void Helper::Input(bool active, bool push, bool brake, int16_t steer, int16_t pop, int16_t flip) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -72,6 +72,21 @@ void Helper::Rebase(const float yards[3]) {
     for (int i = 0; i < 3; ++i) shift_[i] += yards[i];
     if (queued_ && !next_.init) { queued_ = false; next_ = {}; collision_.pending = false; }
 }
+void Helper::Place(const float world[3], float heading) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (stop_ || failed_ || !collision_.session) return;
+        float at[3];
+        for (int i = 0; i < 3; ++i) at[i] = (world[i] - collision_.origin[i] - shift_[i]) * .9144f;
+        placeAt_[0] = at[0]; placeAt_[1] = at[2]; placeAt_[2] = -at[1]; placeAt_[3] = heading;
+        place_ = true;
+    }
+    wake_.notify_all();
+}
+bool Helper::Placing() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return place_ && !failed_;
+}
 void Helper::Run(std::wstring binary, std::wstring assets, std::wstring log, LONG epoch) {
     skatetransport::Pipe pipe;
     const auto slash = binary.find_last_of(L"/\\");
@@ -88,19 +103,42 @@ void Helper::Run(std::wstring binary, std::wstring assets, std::wstring log, LON
     float sentCap = 0; // op 11 value the current helper session holds
     using Clock=std::chrono::steady_clock;
     auto nextStep=Clock::now();
+    // The current pose's skater frame, without a step (op 9).
+    const auto sample = [&] {
+        visual.frame = nullptr; visual.mesh = nullptr;
+        if (!mesh || !pipe.Request(9,wire,{},reply)) return;
+        visual.frame=skatevisual::Decode(reply,*mesh,true,nullptr,true);
+        std::vector<unsigned char> state;
+        uint64_t tick=0;
+        if (visual.frame && pipe.Request(20,wire,{},state) && state.size()==12) memcpy(&tick,state.data(),8);
+        if (visual.frame && tick==visual.frame->pose.tick) { visual.mesh=mesh; visual.state=skatetransport::Get(state.data()+8); }
+        else visual={};
+    };
+    bool placed = false;
     while (okay) {
-        bool active, push, brake, send = false; int16_t steer, pop, flip; float cap;
+        bool active, push, brake, send = false, place; int16_t steer, pop, flip; float cap;
         CollisionSnapshot world;
         {
             std::unique_lock<std::mutex> lock(mutex_);
             if (stop_ || InterlockedCompareExchange(&epoch_,0,0) != epoch) break;
             if (wire) { pose_ = pose; valid_ = true; visual_ = visual; }
+            if (placed) placed = place_ = false;
             collision_.installed = generations.installed; collision_.awaiting = generations.awaiting != 0;
             const auto deadline=wire && active_ ? nextStep : Clock::now()+std::chrono::milliseconds(16);
-            wake_.wait_until(lock,deadline,[this] { return stop_ || queued_; });
+            wake_.wait_until(lock,deadline,[this] { return stop_ || queued_ || place_; });
             if (stop_) break;
             active = active_; push = push_; brake = brake_; steer = steer_; pop = pop_; flip = flip_; cap = cap_;
             if (queued_) { world = std::move(next_); next_ = {}; queued_ = false; send = true; }
+            place = place_ && wire;
+            if (place) { request.clear(); for (float v : placeAt_) skatetransport::Float(request,v); }
+        }
+        if (place && !send) {
+            if (!pipe.Request(4,wire,request,reply) || !skatetransport::Decode(reply,pose)) break;
+            for (float& v : visual.manual) v = 0;
+            sample();
+            if (!pipe.Running()) break;
+            placed = true; nextStep=Clock::now();
+            continue;
         }
         if (send) {
             const uint32_t generation = world.init ? 1 : generations.Next();
@@ -110,22 +148,16 @@ void Helper::Run(std::wstring binary, std::wstring assets, std::wstring log, LON
                 if (accepted && !skatetransport::Decode(reply, pose)) break;
                 if (accepted) {
                     ++wire; generations.Initialized(); wasActive = false; visual = {}; sentCap = 0;
+                    std::vector<unsigned char> tuning; // push, acceleration, pop; op 48 resets them
+                    for (float v : {1.f, 1.f, PopScale}) skatetransport::Float(tuning, v);
+                    // An older helper refuses the pop scale and keeps its small ollie.
+                    if (!pipe.Request(13, wire, tuning, reply) && !pipe.Running()) break;
                     // A rejected preview only costs the ollie and the rig pose; ops 5/6 still drive the board.
                     preview = pipe.Request(7, wire, {}, reply);
                     if (!preview && !pipe.Running()) break;
                     mesh = preview ? skatevisual::Schema(reply) : nullptr;
                     // Viewers need private board geometry even with J off; op9 samples the existing pose without stepping.
-                    if (mesh && pipe.Request(9,wire,{},reply)) {
-                        visual.frame=skatevisual::Decode(reply,*mesh,true,nullptr,true);
-                        visual.mesh=visual.frame?mesh:nullptr;
-                        std::vector<unsigned char> state;
-                        uint64_t tick=0;
-                        if (visual.frame && pipe.Request(20,wire,{},state) && state.size()==12) {
-                            memcpy(&tick,state.data(),8);
-                            if (tick==visual.frame->pose.tick) visual.state=skatetransport::Get(state.data()+8);
-                            else visual={};
-                        } else visual={};
-                    }
+                    sample();
                     if (!pipe.Running()) break;
                     nextStep=Clock::now(); // Init/preview may take seconds: never replay that time as simulation steps.
                 }
@@ -135,7 +167,7 @@ void Helper::Run(std::wstring binary, std::wstring assets, std::wstring log, LON
             collision_.pending = queued_; collision_.awaiting = generations.awaiting != 0;
             if (!accepted) { collision_.retry = true; collision_.error = request.empty() ? "invalid snapshot" : pipe.Rejection(); }
             else if (world.init) {
-                collision_.session = true; collision_.map = world.map;
+                collision_.session = true; collision_.map = world.map; place_ = false;
                 memcpy(collision_.origin, world.origin, sizeof(world.origin));
                 for (float& v : shift_) v = 0;
                 pose_ = pose; valid_ = true; visual_ = visual; // preview/frame belongs to this new session, never its predecessor
@@ -189,14 +221,16 @@ void Helper::Run(std::wstring binary, std::wstring assets, std::wstring log, LON
         }
         okay = okay && skatetransport::Decode(reply, pose);
         if (okay && visual.frame) {
-            // Op 20: tick + source state (300 wipeout = ragdoll). Same tick or the frame is not used.
+            // Op 24: tick + source state (300 wipeout = ragdoll) + trick and points. Same tick or the frame is not used.
             std::vector<unsigned char> state;
-            uint64_t tick = 0;
-            const bool known = pipe.Request(20, wire, {}, state) && state.size() == 12;
-            if (known) memcpy(&tick, state.data(), 8);
-            if (known && tick == pose.tick) visual.state = skatetransport::Get(state.data() + 8);
-            else if (!pipe.Running()) break;
+            for (float& v : visual.manual) v = 0;
+            if (pipe.Request(24, wire, {}, state) && trickstate::Decode(state, pose.tick, visual.trick)) {
+                visual.state = visual.trick.source;
+                if (strstr(visual.trick.live, "MANUAL") && pipe.Request(51, wire, {}, state) && state.size() == 12)
+                    for (int i = 0; i < 3; ++i) visual.manual[i] = skatetransport::GetFloat(state.data() + i * 4);
+            }
             else visual = {};
+            if (!pipe.Running()) break;
         }
         wasActive = active;
     }

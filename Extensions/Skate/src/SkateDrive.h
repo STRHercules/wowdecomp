@@ -138,8 +138,24 @@ public:
         seconds=best; return true;
     }
 };
+// The rider is off the board: when to stand it back up under the character.
+struct Fallen {
+    static constexpr uint32_t WaitMs = 3000; // lie there this long; W gets up sooner (the engine's own recovery)
+    bool down = false;
+    uint32_t since = 0;
+    // state: the engine's source state. On foot (5xx) it waits for a mount button this game does not have.
+    bool Up(uint32_t state, bool boardGone, uint32_t now) {
+        if (state >= 500 && state < 600) { down = false; return true; }
+        const bool off = boardGone || state == 300;
+        if (off && !down) since = now;
+        down = off;
+        if (!down || now - since < WaitMs) return false;
+        down = false; return true;
+    }
+};
 struct Frame {
     bool valid = false, airborne = false;
+    bool falling = false; // the character itself is in the air
     uint64_t tick = 0;  // helper step counter; a frozen one means the helper is busy (re-init)
     float origin[3]{}, position[3]{}, velocity[3]{};
 };
@@ -162,9 +178,9 @@ public:
         else if (now - tickAt_ > StallMs) return c;  // never keep running on a frozen pose
         float board[3];
         World(f.origin, f.position, board);
-        // A resync blocks the helper for seconds; mid-air that froze the character and its pose until the re-init
-        // finished (live test 2026-11-15). Keep flying on the board's velocity and resync after landing.
-        if ((!(hypotf(board[0]-actual[0], board[1]-actual[1]) < ResyncXY) || !(fabsf(board[2]-actual[2]) < ResyncZ)) && !f.airborne) {
+        // Mid-air a resync would end the character's ollie: keep flying on the board's velocity and resync after landing.
+        // A board that keeps falling while the character stands (it left the gathered world) does resync.
+        if ((!(hypotf(board[0]-actual[0], board[1]-actual[1]) < ResyncXY) || !(fabsf(board[2]-actual[2]) < ResyncZ)) && !(f.airborne && f.falling)) {
             c.resync = true; airborne_ = f.airborne; return c;
         }
         // Speed follows the board's horizontal velocity; ownedOllie keeps it while airborne.

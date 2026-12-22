@@ -14,7 +14,7 @@ int main() {
     board.state.flags=skatepeer::Active; board.actorKnown=true;
     board.actor[0]=-9480; board.actor[1]=70; board.actor[2]=56;
     auto text=skatepeer::Encode(board); skatepeer::Packet decoded;
-    assert(text.size()==95 && text.size()+6<255 && skatepeer::Decode(text.data(),text.size(),decoded));
+    assert(text.size()==104 && text.size()+6<255 && skatepeer::Decode(text.data(),text.size(),decoded));
     assert(decoded.actorKnown && decoded.actor[0]==-9480 && decoded.actor[2]==56);
     assert(skatepeer::NearActor(decoded,{-9480,70,56}) && skatepeer::NearActor(decoded,{-9496,70,56}));
     assert(!skatepeer::NearActor(decoded,{-9496.1f,70,56}));
@@ -27,31 +27,30 @@ int main() {
     assert(text.size()==70 && skatepeer::Decode(text.data(),text.size(),decoded) && !decoded.actorKnown);
 
     skatepeerpose::Packet pose; pose.epoch=1; pose.map=board.map; pose.mesh=board.mesh; pose.rig=3;
-    skatepeerpose::Presentation p;
+    {
+        // The reported jitter: 14 yd/s with an ollie, sent every 100 ms, arriving 20..70 ms later, shown at 60 fps.
+        const auto path=[](uint32_t ms) { const float s=ms*.001f,air=s-2; return Point{14*s,0,air>0 && air<1.6f?8*air-5*air*air:0}; };
+        skatepeerpose::Presentation p; uint32_t next=0,last=0; Point prior{}; float worst=0,wrong=0; unsigned shown=0;
+        std::vector<std::pair<uint32_t,uint32_t>> arrivals; // arrival, sent
+        for(uint32_t sent=0;sent<5000;sent+=100) { last=(std::max)(last,sent+20+(sent*7/100%6)*10); arrivals.push_back({last,sent}); }
+        for(uint32_t now=0;now<5000;now+=16) {
+            for(;next<arrivals.size() && arrivals[next].first<=now;++next) {
+                const Point at=path(arrivals[next].second); memcpy(board.actor,&at,sizeof(at));
+                board.sentAt=arrivals[next].second+70000; board.state.sequence=pose.sequence=uint16_t(next);
+                p.Push(board,pose,now);
+            }
+            if(now<1000) continue;
+            skatepeer::Packet b; skatepeerpose::Packet q; Point anchor; p.Sample(now,b,q,anchor);
+            const Point ideal=path(now-(p.clock+70000)-p.DelayMs);
+            wrong=(std::max)(wrong,AirGap(anchor,ideal));
+            if(shown++) worst=(std::max)(worst,AirGap(anchor,prior));
+            prior=anchor;
+        }
+        printf("playback max step=%.3f yd (14 yd/s is %.3f), max error=%.3f yd\n",worst,14*.016f,wrong);
+        assert(shown>200 && wrong<.05f && worst<.34f); // up and forward at takeoff is .26 yd a frame
+    }
+    board.actor[0]=-9480; board.actor[1]=70; board.actor[2]=56;
     const Point ground{-9480,70,56};
-    p.Push(board,pose,1000,ground,true);
-    const Point moving{-9479,70,56};
-    assert(AirGap(p.Actor(1050,moving),moving)==0); // Accepted ground prediction remains authoritative.
-    board.state.flags|=skatepeer::Airborne; board.actor[0]=-9479; board.actor[2]=58;
-    const Point takeoff{-9479,70,56.5f};
-    p.Push(board,pose,1100,takeoff,true);
-    assert(AirGap(p.Actor(1100,takeoff),takeoff)==0); // No jump when handing off from the native anchor.
-    const Point halfway=p.Actor(1150,{-9478,70,57});
-    assert(fabsf(halfway.z-57.25f)<1e-5f);
-    assert(AirGap(p.Actor(1200,{-9478,70,56}),p.Actor(1200,{-9478,70,59}))==0);
-    assert(fabsf(p.Actor(1200,takeoff).z-58)<1e-5f); // A stock-arc correction cannot drag the presentation.
-    const Point before=p.Actor(1250,takeoff);
-    board.actor[0]=-9478.5f; board.actor[2]=58.5f;
-    p.Push(board,pose,1250,takeoff,true);
-    assert(AirGap(p.Actor(1250,takeoff),before)<1e-5f); // Packet jitter starts from the displayed anchor.
-    board.state.flags=skatepeer::Active; board.actor[2]=56;
-    const Point landing=p.Actor(1300,takeoff);
-    p.Push(board,pose,1300,ground,true);
-    assert(AirGap(p.Actor(1300,ground),landing)<1e-5f);
-    assert(AirGap(p.Actor(1400,ground),ground)<1e-5f); // Bounded landing handoff to native movement.
-    ++board.epoch; ++pose.epoch; p.Push(board,pose,1450,ground,true);
-    assert(!p.airAnchor && AirGap(p.Actor(1450,ground),ground)==0);
-    p.Clear(); assert(AirGap(p.Actor(1500,moving),moving)==0);
     // The board and body consume the same visual anchor; native actor/model data are not rewritten.
     skaterig::Rig rig; rig.skeleton.count=1; rig.skeleton.bones[0].parent=-1;
     float model[16]; characterretarget::Matrix({},ground,model);
@@ -62,29 +61,6 @@ int main() {
     float deck[16]; assert(skatepeer::Matrix(board,basis,{wanted.x,wanted.y,wanted.z},deck));
     assert(fabsf(deck[14]-(model[14]+offset.z))<1e-5f);
 
-    {
-        skatepeerpose::Presentation delayedLanding;
-        auto landingBoard=board; auto landingPose=pose;
-        landingBoard.actorKnown=true; landingBoard.actor[0]=0; landingBoard.actor[1]=0; landingBoard.actor[2]=1;
-        landingBoard.state.flags=skatepeer::Active|skatepeer::Airborne;
-        delayedLanding.Push(landingBoard,landingPose,1000,{0,0,1},false);
-        landingBoard.state.flags=skatepeer::Active; landingBoard.actor[2]=0;
-        delayedLanding.Push(landingBoard,landingPose,1100,{0,0,1.5f},false);
-        // Source has landed, but stock observer prediction remains in flight. Do not render another hop.
-        assert(fabsf(delayedLanding.Actor(1200,{0,0,1.5f}).z)<1e-5f);
-        assert(delayedLanding.waitingNativeGround);
-        delayedLanding.Push(landingBoard,landingPose,1250,{0,0,1.25f},false);
-        assert(fabsf(delayedLanding.Actor(1350,{0,0,.75f}).z)<1e-5f);
-        // Start the handoff only after native landing, without a late snap or a renewed airborne excursion.
-        delayedLanding.Push(landingBoard,landingPose,1400,{0,0,.15f},true);
-        assert(!delayedLanding.waitingNativeGround && fabsf(delayedLanding.Actor(1400,{0,0,.15f}).z)<1e-5f);
-        assert(fabsf(delayedLanding.Actor(1450,{0,0,.15f}).z-.075f)<1e-5f);
-        assert(fabsf(delayedLanding.Actor(1500,{0,0,.15f}).z-.15f)<1e-5f);
-        delayedLanding.Push(landingBoard,landingPose,1510,{0,0,.15f},true);
-        assert(!delayedLanding.airAnchor);
-        delayedLanding.Clear();
-        assert(!delayedLanding.waitingNativeGround && !delayedLanding.airAnchor);
-    }
     if(const char* capture=getenv("SKATE_OLLIE_CAPTURE")) {
         const auto schema=skatevisual::Schema(File(std::string(capture)+"/mesh.bin")); assert(schema);
         const auto bytes=File(std::string(capture)+"/frames.bin");
@@ -98,7 +74,7 @@ int main() {
             airborne.push_back(f->pose.airborne!=0);
         }
         assert(actors.size()==604); unsigned airFrames=0; float worstNative=0,worstVisual=0;
-        skatepeerpose::Presentation replay; Point priorNative{},priorVisual{}; bool previousAir=false;
+        skatepeerpose::Presentation replay; Point priorNative{},priorVisual{}; bool previousAir=false,shown=false;
         board.epoch=pose.epoch=1; board.actorKnown=true;
         for(unsigned i=0;i<actors.size();++i) {
             const uint32_t now=i*1000/60;
@@ -108,15 +84,15 @@ int main() {
             if(i%6==0) {
                 board.state.flags=skatepeer::Active|(airborne[i]?skatepeer::Airborne:0);
                 board.actor[0]=actors[i].x; board.actor[1]=actors[i].y; board.actor[2]=actors[i].z;
-                board.state.sequence=pose.sequence=uint16_t(i);
-                replay.Push(board,pose,now,native,true);
+                board.state.sequence=pose.sequence=uint16_t(i); board.sentAt=now;
+                replay.Push(board,pose,now);
             }
-            const auto visual=replay.Actor(now,native);
-            if(airborne[i] && previousAir && i%6!=0) {
+            skatepeer::Packet b; skatepeerpose::Packet q; Point visual; replay.Sample(now,b,q,visual);
+            if(airborne[i] && previousAir && shown) {
                 worstNative=(std::max)(worstNative,AirGap(native,priorNative));
                 worstVisual=(std::max)(worstVisual,AirGap(visual,priorVisual)); ++airFrames;
             }
-            priorNative=native; priorVisual=visual; previousAir=airborne[i];
+            priorNative=native; priorVisual=visual; previousAir=airborne[i]; shown=true;
         }
         printf("captured airborne frames=%u injected-correction max step native=%.6f paired-visual=%.6f yd\n",airFrames,worstNative,worstVisual);
         assert(airFrames>60 && worstNative>.8f && worstVisual<worstNative*.6f);

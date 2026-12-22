@@ -47,15 +47,15 @@ inline bool Unpack(uint32_t packed,Q& out) {
     if(v[largest]+.002f<maximum) return false;
     out={v[0],v[1],v[2],v[3]}; return true;
 }
+// Geometry only: which rotation tracks are loaded differs between clients showing the same model.
 inline uint32_t RigId(const std::vector<skaterig::SourceBone>& bones,const skaterig::Rig& rig) {
     uint32_t hash=2166136261u;
     const auto word=[&](uint32_t n) { for(unsigned i=0;i<4;++i) { hash^=uint8_t(n>>(i*8)); hash*=16777619u; } };
     word(uint32_t(bones.size())); word(uint32_t(rig.model.size()));
     for(const auto& b:bones) {
-        word(uint32_t(b.key)); word(uint32_t(b.parent)); word(b.flags); word(b.rotationSequences);
+        word(uint32_t(b.key)); word(uint32_t(b.parent)); word(b.flags);
         for(float v:{b.pivot.x,b.pivot.y,b.pivot.z}) { uint32_t bits; memcpy(&bits,&v,4); word(bits); }
     }
-    for(unsigned role:skaterig::BodyRoles) word(rig.model[rig.plan[role]]);
     return hash;
 }
 inline void Put(std::array<uint8_t,Bytes>& bytes,unsigned at,uint32_t value,unsigned count) {
@@ -99,56 +99,56 @@ inline Q Blend(Q a,Q b,float t) {
     const float n=sqrtf(out.x*out.x+out.y*out.y+out.z*out.z+out.w*out.w);
     return {out.x/n,out.y/n,out.z/n,out.w/n};
 }
-// One presentation phase for the board and every rider component. Never predicts network movement or physics.
+// Plays a skater back DelayMs behind its own clock, between the two snapshots around that moment, so neither
+// packet timing nor this client's movement prediction shows. One phase for the board, the rider and the ground anchor.
 struct Presentation {
+    static constexpr uint32_t DelayMs=150; // one 100 ms send interval plus 50 ms of arrival jitter
+    static constexpr unsigned Kept=8;
+    struct Snapshot { skatepeer::Packet board; Packet pose; };
     bool ready=false;
-    bool airAnchor=false,targetAir=false,waitingNativeGround=false;
-    Point fromAnchor{},toAnchor{};
-    uint32_t at=0;
-    skatepeer::Packet fromBoard,toBoard;
-    Packet fromPose,toPose;
-    void Clear() { ready=false; airAnchor=false; targetAir=false; waitingNativeGround=false; }
-    // Air visuals follow the transmitted Skate trajectory, not the stock observer's ballistic prediction.
-    Point Actor(uint32_t now,Point native) const {
-        if(!ready || !airAnchor) return native;
-        const float t=(std::min)(1.f,(now-at)*.01f);
-        const Point end=(targetAir || waitingNativeGround)?toAnchor:native;
-        const Point shown{fromAnchor.x+t*(end.x-fromAnchor.x),fromAnchor.y+t*(end.y-fromAnchor.y),fromAnchor.z+t*(end.z-fromAnchor.z)};
-        const Point delta{shown.x-native.x,shown.y-native.y,shown.z-native.z};
-        return characterretarget::Length(delta)<=16.f?shown:native;
-    }
-    void Sample(uint32_t now,skatepeer::Packet& board,Packet& pose) const {
-        board=toBoard; pose=toPose;
-        const float t=(std::min)(1.f,(now-at)*.01f);
-        for(unsigned i=0;i<3;++i) {
-            board.state.offset[i]=fromBoard.state.offset[i]+t*(toBoard.state.offset[i]-fromBoard.state.offset[i]);
-            (&pose.worldOffset.x)[i]=(&fromPose.worldOffset.x)[i]+t*((&toPose.worldOffset.x)[i]-(&fromPose.worldOffset.x)[i]);
+    std::array<Snapshot,Kept> kept{};
+    unsigned count=0;
+    uint32_t clock=0,received=0; // clock: this client's time minus the sender's, for the quickest packets
+    void Clear() { ready=false; count=0; }
+    void Push(const skatepeer::Packet& board,const Packet& pose,uint32_t now) {
+        if(ready) {
+            const auto& last=kept[count-1];
+            if(last.pose.epoch!=pose.epoch || last.pose.rig!=pose.rig || last.pose.map!=pose.map || last.pose.mesh!=pose.mesh
+                || now-received>=skatepeer::ExpireMs) Clear();
+            else if(int32_t(board.sentAt-last.board.sentAt)<=0) return;
         }
-        board.scale=fromBoard.scale+t*(toBoard.scale-fromBoard.scale);
-        const auto q=Blend({fromBoard.state.rotation[0],fromBoard.state.rotation[1],fromBoard.state.rotation[2],fromBoard.state.rotation[3]},
-            {toBoard.state.rotation[0],toBoard.state.rotation[1],toBoard.state.rotation[2],toBoard.state.rotation[3]},t);
+        const uint32_t measured=now-board.sentAt;
+        const int32_t later=int32_t(measured-clock);
+        // Lean toward the least delayed packets, but in small steps: a jump of the clock is a jump of the skater.
+        clock=ready?clock+uint32_t(later<0?later/8:(std::min)(later,1)):measured;
+        received=now; ready=true;
+        if(count==Kept) { std::move(kept.begin()+1,kept.end(),kept.begin()); --count; }
+        kept[count++]={board,pose};
+    }
+    void Sample(uint32_t now,skatepeer::Packet& board,Packet& pose,Point& anchor) const {
+        const uint32_t play=now-clock-DelayMs;
+        unsigned next=0;
+        while(next+1<count && int32_t(play-kept[next].board.sentAt)>0) ++next;
+        const auto& b=kept[next]; const auto& a=kept[next?next-1:0];
+        const float span=float(b.board.sentAt-a.board.sentAt);
+        // A late packet coasts the anchor for at most one more interval; everything else holds.
+        const float travel=span>0?(std::max)(0.f,(std::min)(2.f,int32_t(play-a.board.sentAt)/span)):1.f,t=(std::min)(1.f,travel);
+        board=b.board; pose=b.pose;
+        for(unsigned i=0;i<3;++i) {
+            (&anchor.x)[i]=a.board.actor[i]+travel*(b.board.actor[i]-a.board.actor[i]);
+            board.state.offset[i]=a.board.state.offset[i]+t*(b.board.state.offset[i]-a.board.state.offset[i]);
+            (&pose.worldOffset.x)[i]=(&a.pose.worldOffset.x)[i]+t*((&b.pose.worldOffset.x)[i]-(&a.pose.worldOffset.x)[i]);
+        }
+        board.scale=a.board.scale+t*(b.board.scale-a.board.scale);
+        const auto* p=a.board.state.rotation; const auto* r=b.board.state.rotation;
+        const auto q=Blend({p[0],p[1],p[2],p[3]},{r[0],r[1],r[2],r[3]},t);
         memcpy(board.state.rotation,&q,sizeof(q));
-        pose.model=Blend(fromPose.model,toPose.model,t);
+        pose.model=Blend(a.pose.model,b.pose.model,t);
         for(unsigned i=0;i<skaterig::BodyCount;++i) {
-            const Q world=Blend(characterretarget::Multiply(fromPose.model,fromPose.rotations[i]),
-                characterretarget::Multiply(toPose.model,toPose.rotations[i]),t);
+            const Q world=Blend(characterretarget::Multiply(a.pose.model,a.pose.rotations[i]),
+                characterretarget::Multiply(b.pose.model,b.pose.rotations[i]),t);
             pose.rotations[i]=characterretarget::Multiply(characterretarget::Inverse(pose.model),world);
         }
-    }
-    void Push(const skatepeer::Packet& board,const Packet& pose,uint32_t now,Point native,bool observerGrounded) {
-        const bool reset=!ready || toPose.epoch!=pose.epoch || toPose.rig!=pose.rig || toPose.map!=pose.map
-            || toPose.mesh!=pose.mesh || now-at>=skatepeer::ExpireMs;
-        const Point previous=reset?native:Actor(now,native);
-        const bool landing=!reset && airAnchor && (targetAir || waitingNativeGround || now-at<100);
-        targetAir=board.actorKnown && (board.state.flags&skatepeer::Airborne) && !(board.state.flags&skatepeer::Free);
-        // Source touchdown can precede the observer's stock jump. Stay on the source floor until it catches up.
-        waitingNativeGround=board.actorKnown && landing && !targetAir && !observerGrounded;
-        airAnchor=board.actorKnown && (targetAir || landing);
-        fromAnchor=previous;
-        toAnchor={board.actor[0],board.actor[1],board.actor[2]};
-        if(reset) { fromBoard=board; fromPose=pose; }
-        else { skatepeer::Packet currentBoard; Packet currentPose; Sample(now,currentBoard,currentPose); fromBoard=currentBoard; fromPose=currentPose; }
-        toBoard=board; toPose=pose; at=now; ready=true;
     }
 };
 inline bool ModelRotation(const float* matrix,Q& rotation,float& scale) {

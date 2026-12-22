@@ -1,5 +1,23 @@
 # Phase 5 group board replication
 
+## Current transport and playback (2026-12-21)
+
+This section replaces what is said below about party/raid channels, the roster, the 95-character
+envelope, and the 100 ms transition / native ground anchor. The payload layouts are otherwise unchanged.
+
+* **Relay.** The client whispers `WRSP5` and `WRRP5` to itself. `mod-esteria-skate` passes them on to every
+  player within 100 yards in the same phase, grouped or not, while the sender has the Skateboard aura. The
+  receiver finds the sender by name among the players it can see. The realm needs the module's relay: without
+  it nobody sees anybody.
+* **Timestamp.** An active board message ends with `:TTTTTTTT`, the sender's millisecond clock at capture
+  (hexadecimal), making it 104 characters. The 70-character form is the off message.
+* **Playback.** `skatepeerpose::Presentation` keeps the last eight pairs and shows the skater 150 ms behind its
+  own clock, between the two pairs around that moment. The transmitted position is used on the ground and in the
+  air, so the viewer's movement prediction no longer moves the skater. A late packet coasts one interval.
+  Beyond 12 yards from the native position the native position is used.
+* **Rig fingerprint.** It covers the skeleton only. Rotation-track coverage was dropped because it depends on
+  which animations a client has loaded, which could refuse the rider pose for the same model.
+
 The original Phase 5 plan keeps the donor's party/raid addon-message route before
 the later server opcode. That route is now built into the existing UI-ready Lua
 bootstrap; no extra addon installation or server modification is required.

@@ -101,6 +101,22 @@ Client integration and live terrain/WMO landing acceptance are separate from
 this helper contract. No new operation extracts triangles, moves a WoW player,
 or deploys anything into a running client.
 
+## Tuning, tricks and manuals
+
+Op **13** takes push and acceleration (f32, 0.5 to 3) and, optionally, the pop scale (f32, 1 to 4). Op 48 resets
+them. The client sends 1, 1, 2.5: on flat ground pop 1 clears 1.28 yd (0.73 s), 2 clears 3.19, 2.5 clears 4.14
+(1.63 s), 3 clears 5.08 and 4 clears 6.96.
+
+Op **24** is what op 20 returns plus live points, landed count, total and the live and last trick labels
+(`SkateLogic/trick-state.h`). The client asks for it after every step.
+
+Op **4** (x, y, z, heading; f32) stands the board up level and at rest there, from any state, in about 4 ms. The client
+uses it when riding starts, 3 s after a fall, at once when the engine puts the rider on foot (states 5xx, which wait for a
+mount button the client never sends), and when board and character are apart. Op 48 (about 10 s) is only for a new session.
+
+Op **51** takes nothing and returns three f32: the manual's measured angle and target angle in radians and the
+seconds held, all 0 outside a manual. The client asks only while the live label contains `MANUAL`.
+
 ## Helper verification
 
 From the `wotlkskate` root, build to a separate target directory so the accepted

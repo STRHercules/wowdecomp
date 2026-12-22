@@ -15,7 +15,8 @@ Skate runs while the player has the Skateboard aura (spell 914800): use the Skat
 in Collections > Skate; EsteriaWoW `modules/mod-esteria-skate`), cancel the buff or press the EsteriaSkate addon's Leave
 button to stop. Release all controls to arm, then use pad A/B and left stick, or keyboard W/S and A/D (arrow keys also
 work); the keyboard is ignored while an edit box (chat) has focus. Ollie: right stick down then up, or hold/release
-Space. Pad Y toggles simulation mode. Losing the aura or window focus suspends helper input; resume requires neutral
+Space (Q/E while releasing flips). Manual: right stick half down/up, or hold Z (X for a nose manual). `skateVolume` (Sound
+options, default 0.6) scales the board's sounds. The EsteriaSkate addon shows tricks, points and manual balance. Pad Y toggles simulation mode. Losing the aura or window focus suspends helper input; resume requires neutral
 controls. `skateDebug 1` shows the state line (grounded state, engine position and velocity on the client's own
 collision, Phase 2: ops 48/49/50, see `docs/SKATE_INTEGRATION.md`); the board waits until that world is installed.
 Phase 3: while the aura is up the board drives the local player through stock movement calls

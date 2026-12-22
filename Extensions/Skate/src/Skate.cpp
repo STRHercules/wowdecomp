@@ -13,6 +13,7 @@
 #include "Engine/Source/Base/CDataStore.h"
 #include <map>
 #include "SkateLogic/model-board-size.h"
+#include "SkateLogic/trick-score.h"
 #include <algorithm>
 #include <fstream>
 #include "Engine/Source/Model2/M2Data.h"
@@ -57,6 +58,7 @@ bool resync = false;
 // the driver waits until the collision around the player is installed in its frame (otherwise it steers the
 // player back to the old spot). placeRefresh: the shifted refresh was submitted. PlacingMs bounds the wait.
 bool placing = false, placeRefresh = false;
+bool placeAsked = false; // helper.Place was called
 uint32_t placingAt = 0;
 constexpr uint32_t PlacingMs = 20000;
 constexpr float PlacedXY = 2.f, PlacedZ = 4.f;
@@ -80,7 +82,8 @@ float AudioGain() {
     const auto enabled=[](const char* name) { const auto* v=CVar::Lookup(name); return v && v->m_intValue!=0; };
     const auto volume=[](const char* name) { const auto* v=CVar::Lookup(name); return v?v->m_floatValue:0.f; };
     return skateaudio::GameGain(enabled("Sound_EnableAllSound"),enabled("Sound_EnableSFX"),
-        volume("Sound_MasterVolume"),volume("Sound_SFXVolume"),focused,enabled("Sound_EnableSoundWhenGameIsInBG"));
+        volume("Sound_MasterVolume"),volume("Sound_SFXVolume"),focused,enabled("Sound_EnableSoundWhenGameIsInBG"))
+        *skateaudio::Clamp(volume("skateVolume"),0,1);
 }
 int32_t LocalPlayer(lua_State* L) {
     lua_pushboolean(L, inWorld && lua_isstring(L,1) && !strcmp(lua_tostring(L,1),"player") && ClntObjMgrGetActivePlayerObj());
@@ -172,6 +175,7 @@ bool driving = false;
 uint64_t driveGuid = 0;
 skatedrive::PendingJump pendingJump;
 uint32_t lastResync = 0;
+skatedrive::Fallen fallen;
 // The ollie's vertical path: the character's fall follows the board's arc (SkateUnit::OnMoverFallDistance).
 skatedrive::Arc arc;
 uint32_t arcAt = 0;
@@ -192,7 +196,7 @@ constexpr int32_t SkateboardAura = 914800;
 void KeyOverrides(bool on) {
     FrameScript_Execute(on
         ? "local o=WrathSkateKeys or CreateFrame('Button','WrathSkateKeys') o:UnregisterAllEvents() if InCombatLockdown() then return end "
-          "for _,k in ipairs({'W','S','A','D','Q','E','UP','DOWN','LEFT','RIGHT','SPACE'}) do SetOverrideBindingClick(o,true,k,'WrathSkateKeys') end"
+          "for _,k in ipairs({'W','S','A','D','Q','E','Z','X','UP','DOWN','LEFT','RIGHT','SPACE'}) do SetOverrideBindingClick(o,true,k,'WrathSkateKeys') end"
         : "local o=WrathSkateKeys if not o then return end if not InCombatLockdown() then ClearOverrideBindings(o) return end "
           "o:RegisterEvent('PLAYER_REGEN_ENABLED') o:SetScript('OnEvent',function(s) ClearOverrideBindings(s) s:UnregisterAllEvents() end)",
         "SkateKeys",nullptr);
@@ -219,6 +223,29 @@ void Release(const char* reason) {
     if (inWorld) KeyOverrides(false);
     sExtensionMgr->Log("Skate: drive off (%s), run speed restored to %.2f",reason,restore);
 }
+// Brings the board to the player: shifts the session there, then stands the board up once its collision is installed.
+void BeginPlacing(CGUnit_C& player,uint32_t now) {
+    placing = true; placingAt = now; placeRefresh = placeAsked = false; fallen = {}; lastResync = now;
+    StopArc();
+    // Shift the board under the player unless it already sits there; re-init (about 9 s) only without a session.
+    skatetransport::Pose start; bool startFailed; float origin[3];
+    float board[3];
+    const C3Vector at = player.GetPosition();
+    const bool known = helper.Snapshot(start,startFailed,origin) && !startFailed && collision.session
+        && collision.map == ClntObjMgrGetMapID();
+    if (known) skatedrive::World(origin,start.position,board);
+    if (!known) {
+        resync = true;
+        sExtensionMgr->Log("Skate: no board session yet, initializing it at the player");
+    }
+    else if (!(hypotf(board[0]-at.x,board[1]-at.y) < PlacedXY) || !(fabsf(board[2]-at.z) < PlacedZ)) {
+        const float shift[3]{at.x-board[0],at.y-board[1],at.z-board[2]};
+        helper.Rebase(shift);
+        haveCentre = false; gatherCooldown = 0; // gather around the player now
+        sExtensionMgr->Log("Skate: board shifted %.1f %.1f %.1f yd to the player",shift[0],shift[1],shift[2]);
+    }
+    else placeRefresh = true;
+}
 void Drive(const skate::Controls& controls) {
     auto* player = ClntObjMgrGetActivePlayerObj();
     const uint64_t guid = ClntObjMgrGetActivePlayer().m_guid;
@@ -232,25 +259,7 @@ void Drive(const skate::Controls& controls) {
         driving = true; driveGuid = guid; driver.Clear(); lease = {};
         StopKeys(now); KeyOverrides(true);
         sExtensionMgr->Log("Skate: drive on, run speed %.2f",movement.m_runSpeed);
-        placing = true; placingAt = now; placeRefresh = false;
-        // Shift the board under the player unless it already sits there; re-init only without a session.
-        skatetransport::Pose start; bool startFailed; float origin[3];
-        float board[3];
-        const C3Vector at = player->GetPosition();
-        const bool known = helper.Snapshot(start,startFailed,origin) && !startFailed && collision.session
-            && collision.map == ClntObjMgrGetMapID();
-        if (known) skatedrive::World(origin,start.position,board);
-        if (!known) {
-            resync = true; lastResync = now;
-            sExtensionMgr->Log("Skate: no board session yet, initializing it at the player");
-        }
-        else if (!(hypotf(board[0]-at.x,board[1]-at.y) < PlacedXY) || !(fabsf(board[2]-at.z) < PlacedZ)) {
-            const float shift[3]{at.x-board[0],at.y-board[1],at.z-board[2]};
-            helper.Rebase(shift);
-            haveCentre = false; gatherCooldown = 0; // gather around the player now
-            sExtensionMgr->Log("Skate: board shifted %.1f %.1f %.1f yd to the player",shift[0],shift[1],shift[2]);
-        }
-        else placeRefresh = true;
+        BeginPlacing(*player,now);
     }
     skatetransport::Pose pose; bool failed;
     skatedrive::Frame frame;
@@ -264,20 +273,27 @@ void Drive(const skate::Controls& controls) {
         skatedrive::World(frame.origin,frame.position,board);
         const bool under = frame.valid && !resync && placeRefresh && !collision.pending && !collision.awaiting
             && hypotf(board[0]-actual[0],board[1]-actual[1]) < PlacedXY && fabsf(board[2]-actual[2]) < PlacedZ;
-        if (under || now - placingAt > PlacingMs) {
+        if (under && !placeAsked) { helper.Place(actual,player->GetFacing()); placeAsked = true; return; }
+        if ((under && !helper.Placing()) || now - placingAt > PlacingMs) {
             placing = false; driver.Clear();
             sExtensionMgr->Log("Skate: board %s after %u ms",under ? "placed under the player" : "not placed in time",now - placingAt);
         }
         else return;
     }
+    skate::VisualSnapshot visual;
+    const bool seen = helper.Visual(visual);
+    if (seen && fallen.Up(visual.state,visual.frame->boardHidden,now)) {
+        sExtensionMgr->Log("Skate: off the board (state %u), standing it back up",visual.state);
+        StopKeys(now); BeginPlacing(*player,now); return;
+    }
+    frame.falling = (movement.m_flags & (MOVEMENTFLAG_FALLING|MOVEMENTFLAG_FALLING_FAR)) != 0;
     const float allowance = (std::min)(lease.Observe(movement.m_runSpeed),groundtuning::MaxYards);
     // The board may not outrun the character (the donor's op 11 cap): a board 20 yd ahead forces a re-init.
     helper.Cap(allowance * skatedrive::Yards);
-    const auto c = driver.Step(frame,actual,allowance,controls.pop > 0,now);
-    // Never queue another re-init while one is in flight (its old pose still reads as apart).
-    if (c.resync && !resync && !collision.pending && now - lastResync > 3000) {
-        resync = true; lastResync = now;
-        sExtensionMgr->Log("Skate: board and character apart, re-initializing the board at the player");
+    const auto c = driver.Step(frame,actual,allowance,controls.pop > 20000,now); // a full flick; a nose manual is a smaller tilt
+    if (c.resync && now - lastResync > 3000) {
+        sExtensionMgr->Log("Skate: board and character apart, bringing the board to the player");
+        StopKeys(now); BeginPlacing(*player,now); return;
     }
     if (c.drive) { cameraTarget = c.facing; cameraSpeed = c.speed; cameraAt = now; }
     if (c.forward) {
@@ -287,8 +303,7 @@ void Drive(const skate::Controls& controls) {
     auto* input = CGInputControl::s_inputControl;
     if (input && c.forward != ((input->m_flags & INPUT_MOVE_PLAYER_FORWARD_KEY) != 0))
         input->ToggleControlBit(INPUT_MOVE_PLAYER_FORWARD_KEY,c.forward,now,0);
-    skate::VisualSnapshot visual;
-    const bool bail = (helper.Visual(visual) && skaterig::Ragdoll(visual.state)) || static_cast<int32_t>(forceBailUntil - now) > 0;
+    const bool bail = (seen && skaterig::Ragdoll(visual.state)) || static_cast<int32_t>(forceBailUntil - now) > 0;
     if (!frame.valid || bail) StopArc();
     if (c.jump && !bail) {
         StopArc();
@@ -305,6 +320,29 @@ void Drive(const skate::Controls& controls) {
         else if (arcFalling || now - arcAt > 500) StopArc();
         if (now - arcAt > static_cast<uint32_t>(skatedrive::Arc::MaxSeconds * 1000)) StopArc();
     }
+}
+// The trick HUD (EsteriaSkate addon): the engine's own trick names, points and manual balance.
+trickscore::Tracker trick;
+float manual[3]{};
+double trickTotal = 0;
+void UpdateTrick(bool active) {
+    static std::shared_ptr<const skatevisual::Mesh> mesh; // a new mesh is a new helper session, its totals start over
+    static uint32_t epoch = 0;
+    skate::VisualSnapshot visual;
+    const bool ready = helper.Visual(visual);
+    if (ready && visual.mesh != mesh) { mesh = visual.mesh; ++epoch; }
+    trick.Observe(epoch,OsGetAsyncTimeMs(),ready && active && driving,visual.trick);
+    trickTotal = trick.total;
+    memcpy(manual,visual.manual,sizeof(manual));
+}
+// kind (0 none, 1 going, 2 landed, 3 bailed), points, age in seconds, engine trick name, session total,
+// board angle and the angle asked for (degrees), seconds in the manual (0 outside one).
+int32_t ScriptTrick(lua_State* L) {
+    const auto shown = trick.Show(OsGetAsyncTimeMs());
+    lua_pushnumber(L,driving ? shown.kind : 0); lua_pushnumber(L,shown.points); lua_pushnumber(L,shown.age); lua_pushstring(L,shown.name);
+    lua_pushnumber(L,trickTotal);
+    lua_pushnumber(L,manual[0] * 57.29578f); lua_pushnumber(L,manual[1] * 57.29578f); lua_pushnumber(L,manual[2]);
+    return 8;
 }
 void UpdateAudio(bool active) {
     skate::VisualSnapshot visual;
@@ -433,6 +471,7 @@ void UpdateRig() {
     }
     if (!rigModel) return; // not skating (status already logged)
     if (!rigSupported) { RigStatus("off: rig not mapped (see the rig line above)"); return; }
+    if (placing) { rigPose.ready = false; RigStatus("waiting: placing the board"); return; } // the old pose, not this spot's
     skate::VisualSnapshot visual;
     skatetransport::Pose pose; bool failed; float origin[3];
     if (!helper.Visual(visual)) {
@@ -507,7 +546,7 @@ struct BoardModel {
 } board;
 struct PeerBoard {
     uint64_t guid=0;
-    std::string token;
+    std::string name;
     skatepeer::Packet packet;
     skatepeer::Lease lease;
     CM2Model* model=nullptr;
@@ -524,11 +563,11 @@ struct PeerBoard {
         bool supported=false,reported=false,applied=false;
     } rider;
     bool paired=false;
-    skatepeer::Packet displayed;
     skatepeerpose::Packet receivedPose;
     skatepeerpose::Presentation presentation;
     skatepeerpose::Packet renderPose;
     C3Vector renderActor;
+    bool anchored=false; // renderActor is the played-back position, not this client's own prediction
     uint32_t preparedAt=0;
     skatepeerspeed::Lease speed;
     CM2Model* speedModel=nullptr;
@@ -541,6 +580,23 @@ void DropPeerPose(CM2Model* model) {
     for(auto& view:peerPoseViews) if(view.model==model) view={};
 }
 std::map<uint64_t,PeerBoard> peers;
+CGUnit_C* PeerUnit(uint64_t guid) {
+    auto* object=ClntObjMgrObjectPtr(WOWGUID{guid},TYPEMASK_PLAYER,__FILE__,__LINE__);
+    return object && object->m_obj?static_cast<CGUnit_C*>(object):nullptr;
+}
+// The server names the sender; only another player this client can see matches.
+CGUnit_C* PeerSender(const char* name) {
+    for(const auto& entry:peers) if(entry.second.name==name) return PeerUnit(entry.first);
+    struct Search { const char* name; CGUnit_C* unit; } search{name,nullptr};
+    ClntObjMgrEnumVisibleObjects([](WOWGUID guid,void* param) -> int32_t {
+        auto& s=*static_cast<Search*>(param);
+        auto* unit=guid==ClntObjMgrGetActivePlayer()?nullptr:PeerUnit(guid.m_guid);
+        const char* found=unit?unit->GetUnitName(nullptr,0):nullptr;
+        if(found && !strcmp(found,s.name)) { s.unit=unit; return 0; }
+        return 1;
+    },&search);
+    return search.unit;
+}
 skatepeertrace::Capture peerTrace;
 uint32_t traceMessages=0,traceOpcode=0,traceMessageAt=0;
 void TraceUnit(CGUnit_C& unit,unsigned stage,const PeerBoard* peer=nullptr) {
@@ -592,10 +648,10 @@ skatepeerpose::Packet peerPoseOutgoing;
 bool peerPoseOutgoingReady=false;
 void ReleasePeerSpeed(PeerBoard& peer) {
     if(!peer.speed.Held()) return;
-    auto* object=ClntObjMgrObjectPtr(WOWGUID{peer.guid},TYPEMASK_PLAYER,__FILE__,__LINE__);
+    auto* unit=PeerUnit(peer.guid);
     float restore;
-    if(object && object->m_obj && object->m_obj->m_guid!=ClntObjMgrGetActivePlayer()) {
-        auto& movement=static_cast<CGUnit_C*>(object)->m_movementData;
+    if(unit && unit->m_obj->m_guid!=ClntObjMgrGetActivePlayer()) {
+        auto& movement=unit->m_movementData;
         if(peer.speed.Release(movement.m_runSpeed,restore)) movement.ChangeRunSpeed(restore);
     } else peer.speed.Release(NAN,restore);
     peer.speedModel=nullptr;
@@ -709,7 +765,7 @@ void UpdateBoard() {
     const bool bail = forced || skaterig::Ragdoll(visual.state);
     const auto fit = skateboard::ChooseFit(bail,*visual.frame,rider.air,modelScale,{origin[0],origin[1],origin[2]},centre);
     skateboard::Placed placed;
-    bool shown = !stalled && !visual.frame->boardHidden;
+    bool shown = !stalled && !placing && !visual.frame->boardHidden;
     if (shown && !skateboard::Place(board.rest,*visual.frame,{p.x,p.y,p.z},fit,placed)) {
         shown = false; BoardStatus("hidden: the streamed board no longer matches its rest shape");
     }
@@ -719,7 +775,7 @@ void UpdateBoard() {
         peerOutgoing.state.flags=skatepeer::Active | (visual.frame->pose.airborne?skatepeer::Airborne:0) | (bail?skatepeer::Free:0);
         peerOutgoing.state.speed=player->m_movementData.m_runSpeed; // Ground prediction must match the actual mover, not helper velocity.
         peerOutgoing.actorKnown=true;
-        peerOutgoing.actor[0]=p.x; peerOutgoing.actor[1]=p.y; peerOutgoing.actor[2]=p.z;
+        peerOutgoing.actor[0]=p.x; peerOutgoing.actor[1]=p.y; peerOutgoing.actor[2]=p.z; peerOutgoing.sentAt=now;
         skatepeer::Capture(peerOutgoing,placed,{p.x,p.y,p.z},board.peerBasis);
         peerShown=true; peerShownAt=now;
         if(rigModel==player->m_worldModel && rigPose.ready && rigSupported && rigSignature) {
@@ -750,17 +806,22 @@ int32_t ScriptPeerState(lua_State* L) {
     } else lua_pushnil(L);
     return 3;
 }
+// Why another skater's state is not used, once per reason: without it an unseen skater leaves no trace in the log.
+void PeerRefused(const char* name,const char* why) {
+    static std::map<std::string,const char*> logged;
+    auto& last=logged[name];
+    if(last!=why) { last=why; sExtensionMgr->Log("Skate: peer %s ignored: %s",name,why); }
+}
 int32_t ScriptPeerReceive(lua_State* L) {
     bool accepted=false;
-    size_t size=0,tokenSize=0;
-    const char* token=lua_type(L,1)==LUA_TSTRING?lua_tolstring(L,1,&tokenSize):nullptr;
+    size_t size=0;
+    const char* name=lua_type(L,1)==LUA_TSTRING?lua_tostring(L,1):nullptr;
     const char* text=lua_type(L,2)==LUA_TSTRING?lua_tolstring(L,2,&size):nullptr;
     skatepeer::Packet packet;
-    if (inWorld && token && text && tokenSize<=6 && strlen(token)==tokenSize && skatepeer::Token(token) && skatepeer::Decode(text,size,packet)
+    if (inWorld && name && text && skatepeer::Decode(text,size,packet)
         && packet.map==ClntObjMgrGetMapID() && board.built && board.peerReady && packet.mesh==board.peerMesh) {
-        auto* unit=GetUnitFromName(token);
-        if (unit && unit->m_obj && (unit->m_obj->m_type&TYPEMASK_PLAYER) && unit->m_obj->m_guid!=ClntObjMgrGetActivePlayer()
-            && skatepeer::NearActor(packet,{unit->GetPosition().x,unit->GetPosition().y,unit->GetPosition().z})) {
+        auto* unit=PeerSender(name);
+        if (unit && skatepeer::NearActor(packet,{unit->GetPosition().x,unit->GetPosition().y,unit->GetPosition().z})) {
             const uint64_t guid=unit->m_obj->m_guid.m_guid;
             auto found=peers.find(guid);
             if (found!=peers.end() || peers.size()<39) {
@@ -771,35 +832,34 @@ int32_t ScriptPeerReceive(lua_State* L) {
                     if(peer.paired && (packet.epoch!=peer.packet.epoch || !(packet.state.flags&skatepeer::Active) || (packet.state.flags&skatepeer::Hidden))) {
                         peer.paired=false; peer.presentation.Clear(); DropPeerPose(peer.rider.model); peer.rider.pose.ready=false; peer.rider.hook.Release();
                     }
-                    peer.packet=packet; peer.token=token; accepted=true;
+                    peer.packet=packet; peer.name=name; accepted=true;
                     UpdatePeerSpeed(peer,*unit);
                     TraceUnit(*unit,2,&peer);
-                    if (first) sExtensionMgr->Log("Skate: pid %u group peer %s accepted (private mesh matched)",GetCurrentProcessId(),token);
+                    if (first) sExtensionMgr->Log("Skate: pid %u peer %s accepted (private mesh matched)",GetCurrentProcessId(),name);
                 }
             }
         }
     }
+    if(inWorld && name && !accepted) PeerRefused(name,!text || !skatepeer::Decode(text,size,packet)?"unreadable message"
+        :packet.map!=ClntObjMgrGetMapID()?"other map":!board.built || !board.peerReady?"own board not loaded yet"
+        :packet.mesh!=board.peerMesh?"different board mesh":!PeerSender(name)?"player not visible":"position too far from the player, or old message");
     lua_pushboolean(L,accepted); return 1;
 }
 int32_t ScriptPeerPoseReceive(lua_State* L) {
-    size_t tokenSize=0,size=0;
-    const char* token=lua_type(L,1)==LUA_TSTRING?lua_tolstring(L,1,&tokenSize):nullptr;
+    size_t size=0;
+    const char* name=lua_type(L,1)==LUA_TSTRING?lua_tostring(L,1):nullptr;
     const char* text=lua_type(L,2)==LUA_TSTRING?lua_tolstring(L,2,&size):nullptr;
     skatepeerpose::Packet packet; bool accepted=false;
-    if(inWorld && token && text && tokenSize<=6 && strlen(token)==tokenSize && skatepeer::Token(token)
-        && skatepeerpose::Decode(text,size,packet)) {
-        auto* unit=GetUnitFromName(token);
-        if(unit && unit->m_obj && unit->m_obj->m_guid!=ClntObjMgrGetActivePlayer()) {
+    if(inWorld && name && text && skatepeerpose::Decode(text,size,packet)) {
+        if(auto* unit=PeerSender(name)) {
             auto found=peers.find(unit->m_obj->m_guid.m_guid);
             if(found!=peers.end()) {
                 auto& peer=found->second;
-                if(skatepeerpose::Match(packet,peer.packet) && peer.lease.Visible(OsGetAsyncTimeMs())
-                    && !(peer.rider.model==unit->m_worldModel && peer.rider.signature && peer.rider.signature!=packet.rig)
+                if(skatepeerpose::Match(packet,peer.packet) && peer.packet.actorKnown && peer.lease.Visible(OsGetAsyncTimeMs())
+                    && !(peer.rider.model && peer.rider.model==unit->m_worldModel && (!peer.rider.supported || peer.rider.signature!=packet.rig))
                     && (!peer.paired || packet.epoch!=peer.receivedPose.epoch || packet.sequence!=peer.receivedPose.sequence)) {
-                    peer.displayed=peer.packet; peer.receivedPose=packet; peer.paired=true; peer.poseAt=OsGetAsyncTimeMs();
-                    const C3Vector actor=unit->GetPosition();
-                    const bool grounded=(unit->m_movementData.m_flags&(MOVEMENTFLAG_FALLING|MOVEMENTFLAG_FALLING_FAR))==0;
-                    peer.presentation.Push(peer.packet,packet,peer.poseAt,{actor.x,actor.y,actor.z},grounded); accepted=true;
+                    peer.receivedPose=packet; peer.paired=true; peer.poseAt=OsGetAsyncTimeMs();
+                    peer.presentation.Push(peer.packet,packet,peer.poseAt); accepted=true;
                 }
             }
         }
@@ -826,18 +886,18 @@ void UpdatePeerRider(PeerBoard& peer,CGUnit_C& unit,const C3Vector& actor) {
         const char* why=skaterig::Plan(r.bones.data(),uint32_t(r.bones.size()),keys.data(),uint32_t(keys.size()),r.rig);
         r.supported=!why && skaterig::Bind(r.bones.data(),uint32_t(r.bones.size()),r.rig,r.pose);
         if(r.supported) r.signature=skatepeerpose::RigId(r.bones,r.rig);
-        sExtensionMgr->Log("Skate: pid %u peer %s rider %s",GetCurrentProcessId(),peer.token.c_str(),r.supported?"rig bound":"unsupported rig (stock fallback)");
+        sExtensionMgr->Log("Skate: pid %u peer %s rider %s",GetCurrentProcessId(),peer.name.c_str(),r.supported?"rig bound":"unsupported rig (stock fallback)");
     }
     if(!r.supported || r.signature!=peer.receivedPose.rig) {
         r.pose.ready=false; r.hook.Release(); peer.paired=false;
-        if(!r.reported) { r.reported=true; sExtensionMgr->Log("Skate: peer %s rider model mismatch; stock fallback",peer.token.c_str()); }
+        if(!r.reported) { r.reported=true; sExtensionMgr->Log("Skate: peer %s rider model mismatch; stock fallback",peer.name.c_str()); }
         return;
     }
     characterretarget::Pose target; skaterig::Point offset;
     if(!skatepeerpose::Restore(peer.renderPose,r.rig,&model->m_worldTransform.a0,{actor.x,actor.y,actor.z},target,offset)
         || !skaterig::Fill(r.bones.data(),r.rig,target,offset,r.pose)) { r.pose.ready=false; r.hook.Release(); return; }
     r.hook.Own(model);
-    if(!r.applied) { r.applied=true; sExtensionMgr->Log("Skate: pid %u peer %s rider pose active (%u semantic roles)",GetCurrentProcessId(),peer.token.c_str(),skaterig::BodyCount); }
+    if(!r.applied) { r.applied=true; sExtensionMgr->Log("Skate: pid %u peer %s rider pose active (%u semantic roles)",GetCurrentProcessId(),peer.name.c_str(),skaterig::BodyCount); }
     for(unsigned i=0;i<peerPoseCount;++i) if(peerPoseViews[i].model==model) { peerPoseViews[i].pose=&r.pose; return; }
     if(peerPoseCount<peerPoseViews.size()) peerPoseViews[peerPoseCount++]={model,&r.pose};
 }
@@ -856,13 +916,17 @@ void UpdatePeers() {
     unsigned drawn=0;
     for(auto it=peers.begin();it!=peers.end();) {
         auto& peer=it->second;
-        auto* unit=GetUnitFromName(peer.token.c_str());
-        if (!unit || !unit->m_obj || unit->m_obj->m_guid.m_guid!=peer.guid) { PeerDestroy(peer); it=peers.erase(it); continue; }
+        auto* unit=PeerUnit(peer.guid);
+        if (!unit) { PeerDestroy(peer); it=peers.erase(it); continue; }
         const C3Vector p=unit->GetPosition();
         UpdatePeerSpeed(peer,*unit);
-        auto displayed=peer.paired?peer.displayed:peer.packet;
-        if(peer.paired) peer.presentation.Sample(now,displayed,peer.renderPose);
-        const auto anchor=peer.paired?peer.presentation.Actor(now,{p.x,p.y,p.z}):skaterig::Point{p.x,p.y,p.z};
+        auto displayed=peer.packet;
+        skaterig::Point anchor{p.x,p.y,p.z};
+        if(peer.paired) peer.presentation.Sample(now,displayed,peer.renderPose,anchor);
+        // Too far from the character's own model to carry the rider there: use the native position.
+        const skaterig::Point apart{anchor.x-p.x,anchor.y-p.y,anchor.z-p.z};
+        peer.anchored=peer.paired && characterretarget::Length(apart)<=12.f;
+        if(!peer.anchored) anchor={p.x,p.y,p.z};
         peer.renderActor=C3Vector(anchor.x,anchor.y,anchor.z);
         const bool visible=board.built && board.peerReady && peer.packet.mesh==board.peerMesh
             && peer.packet.map==ClntObjMgrGetMapID() && peer.lease.Visible(now)
@@ -877,7 +941,7 @@ void UpdatePeers() {
         }
         if (peer.model && !peer.entity) {
             peer.entity=CMap::ObjectCreate(peer.model,PeerObject,&peer,0,0,10);
-            if (peer.entity) sExtensionMgr->Log("Skate: pid %u group peer %s board created",GetCurrentProcessId(),peer.token.c_str());
+            if (peer.entity) sExtensionMgr->Log("Skate: pid %u peer %s board created",GetCurrentProcessId(),peer.name.c_str());
         }
         if (peer.model && peer.entity) {
             if(drawn<8) TraceUnit(*unit,1,&peer);
@@ -964,7 +1028,7 @@ public:
             || !peer.lease.Visible(now) || now-peer.poseAt>=skatepeer::ExpireMs) return;
         // Animate just placed the avatar with this frame's native facing/origin. Compensate THAT matrix,
         // not the preceding frame's matrix sampled by OnWorldUpdate; MT will only read the finished locals.
-        UpdatePeerRider(peer,unit,peer.presentation.airAnchor?peer.renderActor:unit.GetPosition());
+        UpdatePeerRider(peer,unit,peer.anchored?peer.renderActor:unit.GetPosition());
     }
     void OnMoverStartFalling(CGUnit_C& mover, CMovement_C&, float& velocity) override {
         if (!driving || mover.m_obj->m_guid != ClntObjMgrGetActivePlayer()) return;
@@ -1007,6 +1071,7 @@ public:
         CVar::Register("skateAssetPath","Converted Skate assets directory (rig.json)",0,"Skate/assets",nullptr,0,false,nullptr,false);
         CVar::Register("skateHelperPath","x64 wrath-skate-bridge.exe",0,"Skate/wrath-skate-bridge.exe",nullptr,0,false,nullptr,false);
         CVar::Register("skateAudioPath","Exported Skate WAV bank; empty disables Skate audio",0,"Skate/audio",nullptr,0,false,nullptr,false);
+        CVar::Register("skateVolume","Skate sound volume (0.0 to 1.0), on top of the effects volume",0,"0.6",nullptr,7,false,nullptr,false);
         CVar::Register("skatePeerTrace","Opt-in 60-second per-process movement/peer diagnostic CSV",0,"0",nullptr,0,false,nullptr,false);
         ConsoleCommandRegister("skateBail",ConsoleSkateBail,CATEGORY_GAME,"[seconds, default 3] draw the Skate bail (ragdoll) pose while skating");
         CVar::Register("skateDebug","1 shows the Skate state line at the top of the screen",0,"0",nullptr,0,false,nullptr,false);
@@ -1021,7 +1086,7 @@ public:
         std::string path;
         for(wchar_t ch:log) path+=static_cast<char>(ch); // Generated log filenames contain ASCII only.
         sExtensionMgr->Log("Skate: pid %u helper stderr %s",GetCurrentProcessId(),path.c_str());
-        sExtensionMgr->Log("Skate: use the Skateboard item to ride; neutral controls to arm; A/W push, B/S brake, arrows/A/D steer");
+        sExtensionMgr->Log("Skate: use the Skateboard item to ride; neutral controls to arm; A/W push, B/S brake, arrows/A/D steer, Space ollie (Q/E flip), Z/X manual");
     }
     // The player and its movement are gone here; logout resets the server speed rate and the UI bindings.
     void OnLeaveWorld() override { peerTrace.Stop(); PeerClear(); audio.Stop(); StopArc(); RigRelease(); inWorld = false; driving = false; cameraFollow.Clear(); cameraAt = 0; BoardDestroy(); helper.Stop(); }
@@ -1053,9 +1118,12 @@ public:
             const bool space = Down(VK_SPACE);
             if (spaceHeld_ && !space) popUntil_ = GetTickCount() + 120;
             spaceHeld_ = space;
-            state.pad.ry = space ? -32767 : static_cast<LONG>(GetTickCount() - popUntil_) < 0 ? 32767 : 0;
-            // Q/E held through the pop: flip left/right (the pad's right stick X).
-            if (state.pad.ry) state.pad.rx = Down('Q') == Down('E') ? 0 : Down('Q') ? -32767 : 32767;
+            const bool flick = !space && static_cast<LONG>(GetTickCount() - popUntil_) < 0;
+            // Z/X: a half tilt down/up, which the engine reads as a manual/nose manual.
+            const int16_t tilt = Down('Z') == Down('X') ? 0 : Down('Z') ? -14000 : 17000;
+            state.pad.ry = space ? -32767 : flick ? 32767 : tilt;
+            // Q/E held through the pop: flip left/right (right stick X). A crouch that is already sideways never pops.
+            if (flick) state.pad.rx = Down('Q') == Down('E') ? 0 : Down('Q') ? -32767 : 32767;
         }
         auto* self = ClntObjMgrGetActivePlayerObj();
         const bool held = self && self->HasAuraBySpellId(SkateboardAura);
@@ -1064,6 +1132,7 @@ public:
         Drive(controls);
         UpdateTrace();
         UpdateAudio(controls.active);
+        UpdateTrick(controls.active);
         statusTime_ += elapsed;
         if (held != previousHeld_ || (held && statusTime_ >= 10.f)) {
             statusTime_ = 0;
@@ -1160,6 +1229,7 @@ void AddSkateExtension() {
     sExtensionMgr->RegisterLuaFunction("WrathSkatePeerState",ScriptPeerState,FRAMESCRIPT_CONTEXTS_GAME);
     sExtensionMgr->RegisterLuaFunction("WrathSkatePeerReceive",ScriptPeerReceive,FRAMESCRIPT_CONTEXTS_GAME);
     sExtensionMgr->RegisterLuaFunction("WrathSkatePeerPoseReceive",ScriptPeerPoseReceive,FRAMESCRIPT_CONTEXTS_GAME);
+    sExtensionMgr->RegisterLuaFunction("WrathSkateGetTrick",ScriptTrick,FRAMESCRIPT_CONTEXTS_GAME);
     // /run WrathSkateBail(seconds): the console's skateBail, for clients started without the console.
     sExtensionMgr->RegisterLuaFunction("WrathSkateBail",[](lua_State* L) -> int32_t {
         ConsoleSkateBail("skateBail",lua_isnumber(L,1) ? lua_tostring(L,1) : ""); return 0; });

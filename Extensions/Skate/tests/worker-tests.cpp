@@ -94,6 +94,15 @@ int wmain(int argc,wchar_t** argv) {
         assert(helper.Visual(visual) && visual.mesh && visual.mesh->colors.size()==1 && visual.state==100);
         assert(helper.Snapshot(pose,failed) && visual.frame->pose.airborne==1 && visual.frame->anchors[23].y>1.f);
         assert(visual.frame->vertices.size()==1);
+        assert(visual.trick.valid && visual.trick.points==skate::PopScale && visual.manual[2]==0); // op 13 reached the helper after op 48
+    }
+    // A half tilt is a manual: its label comes with the balance (op 51), which is gone again afterwards.
+    helper.Input(true,false,false,0,-14000);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    {
+        skate::VisualSnapshot visual;
+        assert(helper.Visual(visual) && !strcmp(visual.trick.live,"ID_TRICK_GROUND_TRICK_MANUAL"));
+        assert(visual.manual[0]==.1f && visual.manual[1]==.2f && visual.manual[2]==1.5f);
     }
     helper.Input(true,false,false,0,0);
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -146,6 +155,13 @@ int wmain(int argc,wchar_t** argv) {
     assert(helper.Snapshot(pose,failed) && !failed && pose.position[0]>0 && pose.airborne==0);
     { skate::VisualSnapshot visual; assert(!helper.Visual(visual)); }
     helper.Stop();
+    // A helper from before the pop scale keeps working with its own ollie.
+    helper.Start(argv[1],L"old-helper"); helper.Submit(World(true,0));
+    assert(Await(helper,false,pose));
+    helper.Input(true,true,false,0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    { skate::VisualSnapshot visual; assert(helper.Snapshot(pose,failed) && !failed && helper.Visual(visual) && visual.trick.points==1); }
+    helper.Stop();
     // A wipeout (source state 300) reaches the main thread with its frame; Stop clears it.
     helper.Start(argv[1],L"bail"); helper.Submit(World(true,0));
     assert(Await(helper,false,pose));
@@ -154,6 +170,12 @@ int wmain(int argc,wchar_t** argv) {
         skate::VisualSnapshot visual; bool seen=false;
         for(int n=0;n<300 && !seen;++n) { seen=helper.Visual(visual) && visual.state==300; std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
         assert(seen);
+        // Standing the board up ends the wipeout there; the frame of the new spot is published with it.
+        const float at[3]{-8790.f,640.f,95.f};
+        helper.Place(at,1.f); assert(helper.Placing());
+        for(int n=0;n<300 && helper.Placing();++n) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        assert(!helper.Placing() && helper.Visual(visual) && visual.state==100);
+        assert(helper.Snapshot(pose,failed) && !failed && fabsf(pose.position[0]-9.144f)<2.f && visual.frame->pose.position[0]>9.f);
         helper.Stop(); assert(!helper.Visual(visual));
     }
     for(const wchar_t* mode : {L"stale",L"stale-id",L"oversized",L"truncated",L"bad-magic"}) {

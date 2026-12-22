@@ -31,43 +31,25 @@ int main() {
         lua_pushlstring(L,body.data(),body.size()); lua_setglobal(L,("pose"+std::to_string(i)).c_str());
     }
     assert(luaL_dostring(L,R"lua(
-now=0 active=true sent=0 received=0 poseReceived=0 party=1
-function GetTime() return now end
-function GetNumPartyMembers() return party end function GetNumRaidMembers() return 0 end
-function UnitName(unit) return unit=="party1" and "Peer" or "Self" end
-function UnitIsUnit() return false end
+active=true sent=0 log={}
+function UnitName() return "Self" end
 function CreateFrame() frame={} function frame:RegisterEvent() end function frame:SetScript(k,v) self[k]=v end return frame end
-function WrathSkatePeerReceive(unit,text) assert(unit=="party1") received=received+1 lastBoard=text return true end
-function WrathSkatePeerPoseReceive(unit,text) assert(unit=="party1") poseReceived=poseReceived+1 lastPose=text return true end
+function WrathSkatePeerReceive(name,text) assert(name=="Peer") log[#log+1]=text end
+function WrathSkatePeerPoseReceive(name,text) assert(name=="Peer") log[#log+1]=text end
 function WrathSkatePeerState() return board1,active,pose1 end
-function SendAddonMessage(prefix,text,channel) assert(channel=="PARTY") assert(#prefix+#text+1<255) sent=sent+1 end
+function SendAddonMessage(prefix,text,channel,to) assert(channel=="WHISPER" and to=="Self") assert(#prefix+#text+1<255) sent=sent+1 end
 )lua")==0);
     assert(luaL_dostring(L,skatepeer::Lua)==0);
     assert(luaL_dostring(L,R"lua(
 -- Keep the fractional timer remainder: all common display rates sustain the intended ten pairs/second.
-for i=1,30 do now=now+.033 frame.OnUpdate(frame,.033) end
+for i=1,30 do frame.OnUpdate(frame,.033) end
 assert(sent==18) -- nine pairs in .99 s; discarding the remainder emitted only seven
--- A delayed event pump coalesces to the newest pair, not an older sample followed by a 90 ms rejection.
-frame.OnEvent(frame,"CHAT_MSG_ADDON","WRSP5",board1,"PARTY","Peer")
-frame.OnEvent(frame,"CHAT_MSG_ADDON","WRRP5",pose1,"PARTY","Peer")
-frame.OnEvent(frame,"CHAT_MSG_ADDON","WRSP5",board2,"PARTY","Peer")
-frame.OnEvent(frame,"CHAT_MSG_ADDON","WRRP5",pose2,"PARTY","Peer")
-assert(received==0 and poseReceived==0)
-frame.OnUpdate(frame,0)
-assert(received==1 and poseReceived==1 and lastBoard==board2 and lastPose==pose2)
-frame.OnEvent(frame,"CHAT_MSG_ADDON","WRSP5",board2,"PARTY","Peer")
-frame.OnEvent(frame,"CHAT_MSG_ADDON","WRRP5",pose2,"PARTY","Peer")
-frame.OnUpdate(frame,0) assert(received==1 and poseReceived==1)
--- The next fresh pair may arrive quickly after the previous one; it must not be discarded.
-frame.OnEvent(frame,"CHAT_MSG_ADDON","WRRP5",pose3,"PARTY","Peer")
-frame.OnEvent(frame,"CHAT_MSG_ADDON","WRSP5",board3,"PARTY","Peer")
-frame.OnUpdate(frame,0) assert(received==2 and poseReceived==2 and lastBoard==board3 and lastPose==pose3)
-frame.OnEvent(frame,"CHAT_MSG_ADDON","WRSP5",board1,"WHISPER","Peer")
-frame.OnEvent(frame,"CHAT_MSG_ADDON","WRSP5",board1,"PARTY","Stranger")
-frame.OnUpdate(frame,0) assert(received==2)
-frame.OnEvent(frame,"CHAT_MSG_ADDON","WRSP5",board1,"PARTY","Peer")
-party=0 frame.OnEvent(frame,"PARTY_MEMBERS_CHANGED")
-frame.OnUpdate(frame,0) assert(received==2) -- roster changes clear queued state
+-- Bunched pairs all reach the playback buffer, in order.
+for i=1,3 do
+ frame.OnEvent(frame,"CHAT_MSG_ADDON","WRSP5",_G["board"..i],"WHISPER","Peer")
+ frame.OnEvent(frame,"CHAT_MSG_ADDON","WRRP5",_G["pose"..i],"WHISPER","Peer")
+end
+assert(#log==6 and log[1]==board1 and log[2]==pose1 and log[5]==board3 and log[6]==pose3)
 )lua")==0);
     lua_close(L);
 }

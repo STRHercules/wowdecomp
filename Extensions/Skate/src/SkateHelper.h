@@ -1,6 +1,7 @@
 #pragma once
 #include "SkateCollision.h"
 #include "SkateLogic/skate-visual.h"
+#include "SkateLogic/trick-state.h"
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -20,12 +21,16 @@ struct CollisionState {
     uint32_t map = 0, installed = 0;
     float origin[3]{};
 };
-// Phase 4: the skater frame (24 body anchors + board) from the last step, its source state (op 20) and the
+// Ollie strength (op 13). The engine's own 1 clears 1.28 yd, less than a stock jump; 2.5 clears about 4.1 yd.
+constexpr float PopScale = 2.5f;
+// Phase 4: the skater frame (24 body anchors + board) from the last step, its source state (op 24) and the
 // preview mesh (op 7). Immutable once published; the main thread copies the pointers.
 struct VisualSnapshot {
     std::shared_ptr<const skatevisual::Frame> frame;
     std::shared_ptr<const skatevisual::Mesh> mesh;
     uint32_t state = 0;
+    trickstate::State trick;
+    float manual[3]{}; // op 51: measured angle, target angle (radians), seconds held; zero outside a manual
 };
 class Helper {
 public:
@@ -51,6 +56,10 @@ public:
     // The client's origin gains the shift; refresh snapshots are sent shifted back into the session's frame, so the
     // collision around the new spot lands around the board. Drops a queued refresh gathered before the shift.
     void Rebase(const float yards[3]);
+    // Main thread: stands the board upright and at rest at a world position (op 4, milliseconds), whatever state it was
+    // in. Placing() is true until the pose and frame of that spot are published.
+    void Place(const float world[3], float heading);
+    bool Placing();
 private:
     void Run(std::wstring binary, std::wstring assets, std::wstring log, LONG epoch);
     std::wstring logPath_;
@@ -67,6 +76,8 @@ private:
     bool queued_ = false;
     CollisionSnapshot next_;
     CollisionState collision_;
+    bool place_ = false;
+    float placeAt_[4]{}; // engine metres and heading
     float shift_[3]{}; // client origin = session (wire) origin + shift_; cleared when an init installs
 };
 }
