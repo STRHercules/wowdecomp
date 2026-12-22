@@ -4432,6 +4432,11 @@ void CGChat::ZoneUpdate() {
                 s_pendingChannelNumbers.Clear();
             }
 
+            // Esteria: everyone is in World (mod-world-chat), but this client ignores a join it didn't request
+            if (!GetChannelByName("World")) {
+                InternalJoinChannel("World", "", 0, false, &zoneChannelName, &zoneChannelID, true, 0, 1, 0);
+            }
+
             CGChat::m_registered = 1;
         }
     }
