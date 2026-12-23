@@ -598,6 +598,43 @@ function Inv:RunFollowUp()
     end
 end
 
+-- The shared dropdown is tainted once any add-on has used it, and using an item or casting from there is forbidden.
+-- These two buttons lie over the menu lines that do so. They are made while this file loads, before any add-on, and
+-- read the bag and slot from the frame IDs, so a click on them stays trusted.
+local function overMenu(onClick)
+    local holder = CreateFrame("Frame")
+    holder:Hide()
+    local over = CreateFrame("Button", nil, holder)
+    over:SetAllPoints(holder)
+    over:SetScript("OnClick", onClick)
+    over:SetScript("PostClick", function(self)
+        local after = self.after
+        CloseDropDownMenus()
+        if after then after() end
+    end)
+    over:SetScript("OnEnter", function() local line = holder:GetParent(); line:GetScript("OnEnter")(line) end)
+    over:SetScript("OnLeave", function() local line = holder:GetParent(); line:GetScript("OnLeave")(line) end)
+    -- The list is shared: leave with it, or the button would cover another menu's line.
+    holder:SetScript("OnHide", function(self) self:Hide() end)
+    return over
+end
+local useOver = overMenu(function(self) UseContainerItem(self:GetParent():GetID(), self:GetID()) end)
+local disenchantOver = overMenu(function() CastSpellByName("Disenchant") end)
+
+local function placeOver(over, label, bag, slot, after)
+    for i = 1, UIDROPDOWNMENU_MAXBUTTONS do
+        local line = _G["DropDownList1Button" .. i]
+        if line and line:IsShown() and line:GetText() == label then
+            local holder = over:GetParent()
+            holder:SetParent(line); holder:SetAllPoints(line)
+            holder:SetFrameLevel(line:GetFrameLevel() + 2); over:SetFrameLevel(line:GetFrameLevel() + 3)
+            holder:SetID(bag); over:SetID(slot); over.after = after
+            holder:Show()
+            return
+        end
+    end
+end
+
 local popupWindow, popupRow
 local menuFrame
 function Inv:OpenMenu(tile)
@@ -620,8 +657,8 @@ function Inv:OpenMenu(tile)
                 entry(level, "Sell", function() I:Request(ACTION.sell, row) end)
             end
             entry(level, equipment and "Equip" or "Use", function()
-                if row.digital then I:Request(equipment and ACTION.equip or ACTION.use, row)
-                else ContainerFrameItemButton_OnClick(tile, "RightButton") end
+                -- An item in the bags is used by useOver.
+                if row.digital then I:Request(equipment and ACTION.equip or ACTION.use, row) end
             end)
             if State.atBanker or State.unlocked then
                 entry(level, "Send to bank", function() I:Request(ACTION.deposit, row, nil, nil, nil, 1) end)
@@ -644,9 +681,7 @@ function Inv:OpenMenu(tile)
         end
         if not bank then
             if equipment and row.quality >= 2 and row.quality <= 4 then
-                entry(level, "Disenchant", function()
-                    I:Physical(row, function(bag, slot) CastSpellByName("Disenchant"); UseContainerItem(bag, slot) end)
-                end)
+                entry(level, "Disenchant") -- disenchantOver
             end
             if equipment then
                 entry(level, "Socket gems...", function()
@@ -667,6 +702,11 @@ function Inv:OpenMenu(tile)
         entry(level, "Cancel", nil)
     end, "MENU")
     ToggleDropDownMenu(1, nil, menuFrame, "cursor", 0, 0)
+    if bank then return end
+    if not row.digital then placeOver(useOver, row.inventoryType > 0 and "Equip" or "Use", row.bag, row.slot) end
+    placeOver(disenchantOver, "Disenchant", 0, 0, function()
+        if SpellIsTargeting() then I:Physical(row, function(bag, slot) UseContainerItem(bag, slot) end) end
+    end)
 end
 
 -- Guild bank tiles: left-click picks up/drops, right-click withdraws, shift splits (stock behavior).
@@ -688,6 +728,11 @@ end
 local function click(self, mouse)
     local I, row = self.window, self.row
     if I.scope == 2 then return guildClick(self, mouse) end
+    -- A spell waiting for an item (Disenchant, an enchant, a sharpening stone) needs a carried one.
+    if row and I.view ~= 1 and SpellIsTargeting() and SpellCanTargetItem() then
+        I:Physical(row, function(bag, slot) UseContainerItem(bag, slot) end)
+        return
+    end
     if CursorHasItem() and (not row or row.digital or I.dragFrom) then I:DropCursor(self); return end
     if not row then return end
     if IsControlKeyDown() then DressUpItemLink(fullLink(row)); return end

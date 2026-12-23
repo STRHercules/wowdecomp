@@ -38,6 +38,7 @@ local function rarityColor(r)
 end
 local function rarityName(r) return _G["ITEM_QUALITY" .. r .. "_DESC"] or "Special"; end
 local function percentOf(weight, total)
+    if total == 0 then return "0%"; end
     local p = weight * 100 / total;
     if p == math.floor(p) then return string.format("%d%%", p); end
     return (string.format("%.2f", p):gsub("0+$", "")) .. "%";
@@ -273,8 +274,12 @@ local function makeCard(parent, w, h, iconSize)
         GameTooltip:SetHyperlink("item:" .. self.reward.item .. ":0:0:0:0:0:0:0");
         if self.total then
             GameTooltip:AddLine(" ");
-            GameTooltip:AddDoubleLine("Chance", percentOf(self.reward.weight, self.total), 1, 1, 1, 1, 1, 1);
-            GameTooltip:AddDoubleLine("Exact odds", self.reward.weight .. " / " .. self.total, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6);
+            if self.reward.known then
+                GameTooltip:AddLine("You own this, so the crate will not give it to you.", 0.55, 0.88, 0.5, true);
+            else
+                GameTooltip:AddDoubleLine("Chance", percentOf(self.reward.weight, self.total), 1, 1, 1, 1, 1, 1);
+                GameTooltip:AddDoubleLine("Exact odds", self.reward.weight .. " / " .. self.total, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6);
+            end
         end
         GameTooltip:AddDoubleLine("Grade", rarityName(self.reward.rarity), 0.6, 0.6, 0.6, unpack(rarityColor(self.reward.rarity)));
         if self.reward.count > 1 then GameTooltip:AddDoubleLine("Quantity", self.reward.count, 0.6, 0.6, 0.6, 1, 1, 1); end
@@ -306,7 +311,7 @@ local function fillCard(card, reward, total)
     card.glow:SetAlpha(0);
     ES.Tint(card.edge, c, reward.rarity >= 5 and 0.9 or 0.4);
     ES.Tint(card.iconEdge, c, 0.9);
-    card.foot:SetText(total and percentOf(reward.weight, total) or "");
+    card.foot:SetText(total and not reward.known and percentOf(reward.weight, total) or "");
     if reward.rarity >= 5 then card.foot:SetTextColor(1, 0.55, 0.35); else card.foot:SetTextColor(0.55, 0.88, 0.5); end
     card.grade:SetText(total and rarityName(reward.rarity) or "");
     card.owned:SetText(total and reward.known and "Owned" or "");
@@ -445,7 +450,7 @@ FX.Pulse(over, function(t)
 end);
 
 local function weightedReward(c)
-    local roll = math.random(1, c.total);
+    local roll = math.random(1, math.max(1, c.total));
     for _, reward in ipairs(c.rewards) do
         if roll <= reward.weight then return reward; end
         roll = roll - reward.weight;
@@ -491,9 +496,28 @@ for _, side in ipairs({ -1, 1 }) do
     else line:SetGradientAlpha("HORIZONTAL", 0.54, 0.43, 0.18, 1, 0.54, 0.43, 0.18, 0); end
 end
 
-local grid = CreateFrame("Frame", nil, panel);
-grid:SetSize(W - 40, 2 * GRID_H + 12);
-grid:SetPoint("TOP", contains, "BOTTOM", 0, -14);
+-- Two rows show between the heading and the footer; the rest scroll.
+local GRID_ROW = GRID_H + 12;
+local GRID_VIEW = 2 * GRID_ROW - 12;
+local gridView = CreateFrame("ScrollFrame", nil, panel);
+gridView:SetSize(W - 40, GRID_VIEW);
+gridView:SetPoint("TOP", contains, "BOTTOM", 0, -14);
+local grid = CreateFrame("Frame", nil, gridView);
+grid:SetSize(W - 40, GRID_VIEW);
+gridView:SetScrollChild(grid);
+local gridBar = CreateFrame("Slider", nil, panel);
+gridBar:SetOrientation("VERTICAL");
+gridBar:SetSize(8, GRID_VIEW);
+gridBar:SetPoint("LEFT", gridView, "RIGHT", 3, 0);
+gridBar:SetMinMaxValues(0, 0);
+gridBar:SetValueStep(1);
+ES.Solid(gridBar, "BACKGROUND", { 1, 1, 1 }, 0.06):SetAllPoints();
+local gridThumb = ES.Solid(gridBar, "ARTWORK", ES.GOLD, 0.8);
+gridThumb:SetSize(8, 60);
+gridBar:SetThumbTexture(gridThumb);
+gridBar:SetScript("OnValueChanged", function(self, value) gridView:SetVerticalScroll(value); end);
+gridView:EnableMouseWheel(true);
+gridView:SetScript("OnMouseWheel", function(self, delta) gridBar:SetValue(gridBar:GetValue() - delta * GRID_ROW); end);
 local gridCards = {};
 
 -- footer: its own strip, so the grid can never cover it
@@ -584,6 +608,8 @@ local function refreshAction()
     if not c or not c.total then return; end
     if phase == "pending" or phase == "spin" then
         action:Style(GREY, spaced("UNLOCKING") .. "...", false);
+    elseif c.total == 0 then
+        action:Style(GREY, spaced("ALL COLLECTED"), false);
     elseif c.crates < 1 and c.cratePrice > 0 then
         action:Style(AMBER, "Buy " .. (c.crateName or "Crate") .. "   " .. coins(c.cratePrice), GetMoney() >= c.cratePrice);
     elseif c.crates < 1 then
@@ -616,9 +642,14 @@ render = function()
         local row, col = math.floor((i - 1) / PER_ROW), (i - 1) % PER_ROW;
         local inRow = math.min(PER_ROW, n - row * PER_ROW);
         card:ClearAllPoints();
-        card:SetPoint("TOPLEFT", grid, "TOP", (col - inRow / 2) * GRID_STEP + 4, -row * (GRID_H + 12));
+        card:SetPoint("TOPLEFT", grid, "TOP", (col - inRow / 2) * GRID_STEP + 4, -row * GRID_ROW);
         fillCard(card, c.rewards[i], c.total);
     end
+    local overflow = math.max(0, math.ceil(n / PER_ROW) * GRID_ROW - 12 - GRID_VIEW);
+    grid:SetHeight(GRID_VIEW + overflow);
+    gridBar:SetMinMaxValues(0, overflow);
+    if grid.crate ~= current then grid.crate = current; gridBar:SetValue(0); end
+    if overflow > 0 then gridBar:Show(); else gridBar:Hide(); end
     for i = n + 1, #gridCards do gridCards[i]:Hide(); end
     if phase == "idle" and not c.reelFilled then
         fillReel(c);
@@ -1171,6 +1202,7 @@ function EsteriaCrates_Open(crate)
 end
 
 local ERRORS = {
+    owned = "You already own everything in this crate.",
     nocrate = "You have no crate of this kind left.",
     nokey = "You need a matching key.",
     state = "You can't do that right now (combat, dead, or inventory busy).",

@@ -13,6 +13,7 @@ function methods:SetText(t) self.text = t end
 function methods:GetText() return rawget(self, "text") or "" end
 function methods:GetName() return rawget(self, "_name") end
 function methods:GetParent() return rawget(self, "parent") end
+function methods:SetParent(p) self.parent = p end
 function methods:GetWidth() return 120 end
 function methods:GetHeight() return 14 end
 function methods:GetScale() return 1 end
@@ -169,9 +170,26 @@ EsteriaInventory_Request = function() return nil end
 -- addon handles parks the template on an empty bag, then PostClick restores the IDs and runs the addon click.
 function GetContainerItemInfo() return nil end
 function ContainerFrame_UpdateCooldown() end
-function UIDropDownMenu_Initialize() end
-function ToggleDropDownMenu() end
+local menuLines, buildMenu = {}, nil
+UIDROPDOWNMENU_MAXBUTTONS = 24
+for i = 1, 24 do New("Button", "DropDownList1Button" .. i):Hide() end
+function UIDropDownMenu_Initialize(_, build) buildMenu = build end
+function UIDropDownMenu_AddButton(info)
+  menuLines[#menuLines + 1] = info
+  local line = _G["DropDownList1Button" .. #menuLines]; line:SetText(info.text); line:Show()
+end
+function CloseDropDownMenus()
+  for i = 1, 24 do
+    local line = _G["DropDownList1Button" .. i]; line:Hide()
+    for _, f in ipairs(frames) do if f:GetParent() == line then f:Hide() end end -- like the client's OnHide for children
+  end
+  menuLines = {}
+end
+function ToggleDropDownMenu() CloseDropDownMenus(); buildMenu(nil, 1) end
 function DressUpItemLink() end
+local targeting = false
+function SpellIsTargeting() return targeting end
+function SpellCanTargetItem() return targeting end
 function IsModifierKeyDown() return IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown() end
 local used, handled = {}, {}
 function ContainerFrameItemButton_OnClick(b, mouse) handled[#handled + 1] = b:GetParent():GetID() end
@@ -192,8 +210,44 @@ press("RightButton")
 assert(used[1] == 2 and #handled == 0, "plain right-click should be left to the secure template")
 EsteriaInventoryDB.contextMenu = true; press("RightButton"); EsteriaInventoryDB.contextMenu = false
 assert(used[2] == 99 and tile:GetParent():GetID() == 2 and tile.count == 3, "context-menu click should park and restore")
+-- Using or disenchanting from the menu goes through the buttons laid over its lines, not the shared dropdown.
+do
+  local did, useItem = {}, UseContainerItem
+  UseContainerItem = function(bag, slot) did[#did + 1] = "use" .. bag .. ":" .. slot end
+  CastSpellByName = function(name) did[#did + 1] = name; targeting = true end
+  local function over(label)
+    for _, f in ipairs(frames) do
+      local holder = f.kind == "Button" and f:GetParent()
+      local line = holder and holder:IsShown() and holder:GetParent()
+      if line and line:GetText() == label and f:GetScript("PostClick") then return f end
+    end
+  end
+  local function choose(label)
+    inv:OpenMenu(tile); local b = assert(over(label), "nothing over " .. label)
+    b.scripts.OnClick(b); b.scripts.PostClick(b); targeting = false
+  end
+  choose("Use")
+  assert(#did == 1 and did[1] == "use2:5", "menu Use should use bag 2 slot 5")
+  local row = tile.row
+  tile.row = setmetatable({ inventoryType = 13, quality = 3 }, { __index = row })
+  did = {}; choose("Disenchant")
+  assert(did[1] == "Disenchant" and did[2] == "use2:5", "menu Disenchant should cast, then pick the item")
+  tile.row = setmetatable({ digital = true }, { __index = row }); inv:OpenMenu(tile)
+  assert(not over("Use"), "a stored item is used by the server")
+  CloseDropDownMenus(); tile.row, UseContainerItem = row, useItem
+end
 IsControlKeyDown = function() return true end; press("RightButton"); IsControlKeyDown = function() return false end
 assert(used[3] == 99 and #handled == 0, "ctrl-click should stay with the addon (dress up)")
+-- A spell waiting for an item (Disenchant) takes a stored item out and is then pointed at it in the bag.
+do
+  local physical, useItem, spent = inv.Physical, UseContainerItem
+  inv.Physical = function(_, row, fn) spent = row.guid; fn(1, 4) end
+  UseContainerItem = function(bag, slot) spent = spent .. ":" .. bag .. ":" .. slot end
+  local row = tile.row; tile.row = setmetatable({ guid = 9, digital = true }, { __index = row })
+  targeting = true; press("LeftButton"); targeting = false
+  assert(spent == "9:1:4", "a targeting spell should reach the withdrawn item")
+  tile.row, inv.Physical, UseContainerItem = row, physical, useItem
+end
 -- Dragging. A stored item has no cursor item: it leaves storage only for a frame that accepts it, then lands there.
 local sent, put = {}, {}
 EsteriaInventory_Request = function(action, _, guid, _, _, _, _, _, _, scope)

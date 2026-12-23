@@ -45,6 +45,13 @@ function methods:SetHeight(h) self.h = h end
 function methods:GetWidth() return self.w or 0 end
 function methods:GetHeight() return self.h or 0 end
 function methods:SetHorizontalScroll(x) self.scroll = x end
+function methods:SetVerticalScroll(y) self.vscroll = y end
+function methods:SetMinMaxValues(low, high) self.low, self.high = low, high; self:SetValue(self.value or 0) end
+function methods:GetValue() return self.value or 0 end
+function methods:SetValue(v)
+    self.value = math.max(self.low or 0, math.min(self.high or 0, v))
+    if self.scripts.OnValueChanged then self.scripts.OnValueChanged(self, self.value) end
+end
 function methods:CreateTexture() return newObject() end
 function methods:CreateFontString() local o = newObject(); table.insert(texts, o); return o end
 function methods:StartMoving() end
@@ -169,6 +176,20 @@ action = EsteriaCratesAction
     lua.execute('details(1, 1); click(action); tick(11)')
     assert lua.eval('lastSent()') == "D:3450101", lua.eval('lastSent()')
     assert lua.eval('action.enabled') is True
+
+    # Owned rewards weigh nothing; with everything owned the crate cannot be opened.
+    lua.execute('msg("H:3450101:3450001:1000000:1:1:1:0:11:10:250000")')
+    lua.execute('for i = 1, 11 do msg("R:3450101:" .. (i - 1) .. ":" .. (900 + i) .. ":1:0:4:1") end; msg("RE:3450101"); tick(0.5)')
+    assert lua.eval('action.enabled') is False and lua.eval('action.text.text') == "A L L   C O L L E C T E D", \
+        lua.eval('action.text.text')
+
+    # A long reward list scrolls inside its two visible rows instead of running out of the window.
+    lua.execute('msg("H:3450101:3450001:1000000:1:1:1:0:28:28:250000")')
+    lua.execute('for i = 1, 28 do msg("R:3450101:" .. (i - 1) .. ":" .. (900 + i) .. ":1:1:4:0") end; msg("RE:3450101"); tick(0.5)')
+    lua.execute('for _, f in ipairs(frames) do if f.scripts.OnMouseWheel then view = f elseif f.low and f.scripts.OnValueChanged then bar = f end end')
+    assert lua.eval('view.h') == 268 and lua.eval('bar.high') == 3 * 140 and lua.eval('bar.shown'), lua.eval('bar.high')
+    lua.execute('for _ = 1, 9 do view.scripts.OnMouseWheel(view, -1) end')
+    assert lua.eval('view.vscroll') == 420, "the wheel stops at the last row"
     print("EsteriaCrates: all checks passed")
 
 
