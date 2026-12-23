@@ -1,41 +1,32 @@
--- Puts back the stock globals that 3.3.5a code depends on with its own semantics, then lists every other stock
--- global the retail files replaced (DevHarness logs it), so a new collision is seen rather than guessed at.
-local RESTORE = {
-	-- retail CVarUtil rewires these through C_CVar; stock callers expect the engine functions.
-	"GetCVar", "SetCVar", "GetCVarBool", "GetCVarDefault", "RegisterCVar", "GetCVarBitfield", "SetCVarBitfield",
-	-- UIParent's fade/flash state machine and its tables.
-	"UIFrameFade", "UIFrameFadeIn", "UIFrameFadeOut", "UIFrameFadeRemoveFrame", "UIFrameFade_OnUpdate", "UIFrameIsFading",
-	"UIFrameFlash", "UIFrameFlashStop", "UIFrameFlash_OnUpdate", "UIFrameIsFlashing", "FADEFRAMES", "FLASHFRAMES",
-	"RaiseFrameLevel", "RaiseFrameLevelByTwo", "LowerFrameLevel",
-}
-
+-- Lists every stock global and widget method this add-on has written (loaded last; DevHarness logs it, /ruitaint prints
+-- it). There must be none: stock code reading a name an add-on wrote is tainted, and using an item, casting or
+-- targeting from it is blocked. Post-hooks (hooksecurefunc) keep a name secure. Give a retail version its own Retail
+-- name instead (Tools/RetailUI/isolate.py).
+local ADDON = "EsteriaRetailUI"
 local stock = EsteriaRetailUI.stock
-EsteriaRetailUI.retail = {}
-for _, name in ipairs(RESTORE) do
-	if stock[name] ~= nil and _G[name] ~= stock[name] then
-		EsteriaRetailUI.retail[name] = _G[name] -- kept for retail code that wants its own version
-		_G[name] = stock[name]
-	end
-end
-
--- C_UIColor.GetColors makes retail write ColorMixin objects over stock colour tables (NORMAL_FONT_COLOR ...). Keep
--- the stock tables, so both UIs share them, and give them the colour methods.
-for name, value in pairs(stock) do
-	local new = _G[name]
-	if new ~= value and type(value) == "table" and type(new) == "table" and value.r and new.GetRGB then
-		for k, v in pairs(new) do
-			if type(v) == "function" and value[k] == nil then value[k] = v end
-		end
-		value.a = value.a or new.a
-		_G[name] = value
-	end
-end
-
-local replaced = {}
-for name, value in pairs(stock) do
-	if _G[name] ~= value then replaced[#replaced + 1] = name end
-end
-table.sort(replaced)
-EsteriaRetailUI.replaced = replaced
 EsteriaRetailUI.stock = nil
-if DevHarness_Log then DevHarness_Log("EsteriaRetailUI replaced " .. #replaced .. " stock globals: " .. table.concat(replaced, " ")) end
+
+function EsteriaRetailUI.WrittenStockNames()
+	local written = {}
+	local function check(label, ...)
+		local secure, owner = issecurevariable(...)
+		if not secure and owner == ADDON then written[#written + 1] = label end
+	end
+	for name in pairs(stock) do
+		if type(name) == "string" then check(name, name) end
+	end
+	for kind, names in pairs(EsteriaRetailUI.stockMethods) do
+		for name in pairs(names) do check(kind .. ":" .. name, EsteriaRetailUI.widgetTypes[kind], name) end
+	end
+	table.sort(written)
+	return written
+end
+
+local function summary()
+	local written = EsteriaRetailUI.WrittenStockNames()
+	return "EsteriaRetailUI wrote " .. #written .. " stock names" .. (#written > 0 and ": " .. table.concat(written, " ") or "")
+end
+if DevHarness_Log then DevHarness_Log(summary()) end
+
+SLASH_ESTERIARUITAINT1 = "/ruitaint"
+SlashCmdList["ESTERIARUITAINT"] = function() DEFAULT_CHAT_FRAME:AddMessage(summary()) end

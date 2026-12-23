@@ -18,7 +18,7 @@ function EsteriaRetailUI.ToggleCommunities(show)
 	if communities:IsShown() and show == nil then HideUIPanel(communities) else ShowUIPanel(communities) end
 end
 
-function ToggleFriendsFrame(tab)
+local function toggleFriends(tab)
 	if tab == 3 then return EsteriaRetailUI.ToggleCommunities() end
 	if tab == 4 then return end -- stock chat-channel tab: channels live in the chat frame here
 	RetailToggleFriendsFrame(tab and RETAIL_TAB[tab])
@@ -26,17 +26,33 @@ end
 
 function ToggleGuildFrame() EsteriaRetailUI.ToggleCommunities() end
 
--- Anything that still shows the stock window (who results, /friends, other addons) gets the retail one.
+-- ToggleFriendsFrame itself stays the stock function (a replaced one is tainted). It shows or hides the stock window,
+-- which is taken off the panel system, so that it moves no other window, and leaves the screen as soon as it is shown.
+-- The hook then toggles the retail window. Anything else that shows the stock window (who results, /groster, other
+-- addons) runs no hook and gets the retail one on the next frame.
 if FriendsFrame then
-	FriendsFrame:HookScript("OnShow", function(self)
-		local tab = PanelTemplates_GetSelectedTab(self) or 1
-		HideUIPanel(self)
-		if tab == 3 then
+	FriendsFrame:SetAttribute("UIPanelLayout-defined", true)
+	FriendsFrame:SetAttribute("UIPanelLayout-enabled", false)
+	local opener = CreateFrame("Frame")
+	opener:Hide()
+	opener:SetScript("OnUpdate", function(self)
+		self:Hide()
+		if self.tab == 3 then
 			EsteriaRetailUI.ToggleCommunities(true)
 		else
-			RetailPanelTemplates_SetTab(friends, RETAIL_TAB[tab] or 1)
+			RetailPanelTemplates_SetTab(friends, RETAIL_TAB[self.tab] or 1)
 			if friends:IsShown() then RetailFriendsFrame_OnShow(friends) else ShowUIPanel(friends) end
 		end
+	end)
+	FriendsFrame:SetScript("OnHide", nil)
+	FriendsFrame:SetScript("OnShow", function(self)
+		self:Hide()
+		opener.tab = PanelTemplates_GetSelectedTab(self) or 1
+		opener:Show()
+	end)
+	hooksecurefunc("ToggleFriendsFrame", function(tab)
+		opener:Hide()
+		toggleFriends(tab)
 	end)
 end
 

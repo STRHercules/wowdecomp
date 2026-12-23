@@ -3,10 +3,14 @@
 
 local function noop() end
 local types = {}
+local stockMethods = {} -- kind -> the method names it had before this add-on, for Compat\Report.lua
 do
 	local holder = CreateFrame("Frame")
 	holder:Hide()
-	local function add(kind, object) types[kind] = getmetatable(object).__index end
+	local function add(kind, object)
+		types[kind], stockMethods[kind] = getmetatable(object).__index, {}
+		for name in pairs(types[kind]) do stockMethods[kind][name] = true end
+	end
 	for _, kind in ipairs({ "Frame", "Button", "CheckButton", "EditBox", "ScrollFrame", "Slider", "StatusBar", "Cooldown",
 			"Model", "PlayerModel", "SimpleHTML", "MessageFrame", "ScrollingMessageFrame", "ColorSelect", "GameTooltip" }) do
 		local ok, object = pcall(CreateFrame, kind, nil, holder)
@@ -36,7 +40,7 @@ local REGIONS = { "Texture", "FontString" }
 for _, k in ipairs(FRAMES) do REGIONS[#REGIONS + 1] = k end
 local BUTTONS = { "Button", "CheckButton" }
 local ANIMS = { "Alpha", "Scale", "Translation", "Rotation", "Animation" }
-EsteriaRetailUI.widgetTypes = types
+EsteriaRetailUI.widgetTypes, EsteriaRetailUI.stockMethods = types, stockMethods
 
 -- Regions ------------------------------------------------------------------------------------------------------------
 provide(REGIONS, "SetShown", function(self, shown) if shown then self:Show() else self:Hide() end end)
@@ -81,7 +85,7 @@ provide(REGIONS, "AdjustPointsOffset", function(self, dx, dy) offsetPoints(self,
 provide(REGIONS, "SetPointsOffset", function(self, x, y) offsetPoints(self, x or 0, y or 0, true) end)
 provide(REGIONS, "ClearPointsOffset", function(self) offsetPoints(self, 0, 0, true) end)
 provide(REGIONS, "GetScaledRect", function(self)
-	local left, bottom, width, height = self:GetRect()
+	local left, bottom, width, height = self:RetailGetRect()
 	if not left then return end
 	local scale = self:GetEffectiveScale()
 	return left * scale, bottom * scale, width * scale, height * scale
@@ -136,7 +140,9 @@ provide({ "Texture" }, "SetTextureSliceMode", noop)
 provide({ "Texture" }, "SetRotationRadians", function(self, r) self:SetRotation(r) end)
 
 -- Methods the retail files call under Retail names (see Tools/RetailUI/isolate.py METHODS), because addons such as
--- ClassicAPI replace the ordinary ones on the shared widget metatables. RetailSetAtlas/RetailGetAtlas are native.
+-- ClassicAPI replace the ordinary ones on the shared widget metatables, or because retail needs another behaviour: a
+-- stock method written here would be tainted, and so would all stock code calling it. Never use `always` for a stock
+-- name (Compat\Report.lua lists any). RetailSetAtlas/RetailGetAtlas are native.
 local function always(kinds, name, func)
 	for _, kind in ipairs(kinds) do if types[kind] then types[kind][name] = func end end
 end
@@ -160,7 +166,7 @@ end)
 do
 	local setTexCoord = types.Texture and types.Texture.SetTexCoord
 	if setTexCoord then
-		always({ "Texture" }, "SetTexCoord", function(self, a, b, c, d, ...)
+		always({ "Texture" }, "RetailSetTexCoord", function(self, a, b, c, d, ...)
 			if a == 0 and b == 1 and c == 0 and d == 1 and select("#", ...) == 0 and self:RetailGetAtlas() then return end
 			return setTexCoord(self, a, b, c, d, ...)
 		end)
@@ -247,8 +253,8 @@ end)
 provide({ "FontString" }, "IsTruncated", function(self) return self:GetStringWidth() > (self:GetWidth() + 0.5) end)
 provide({ "FontString" }, "SetMaxLines", noop)
 provide({ "FontString" }, "GetMaxLines", function() return 0 end)
--- always: ClassicAPI ships a SetTextToFit that does not set the text.
-always({ "FontString" }, "SetTextToFit", function(self, text) self:SetText(text) self:SetWidth(self:GetStringWidth()) end)
+-- ClassicAPI ships a SetTextToFit that does not set the text.
+always({ "FontString" }, "RetailSetTextToFit", function(self, text) self:RetailSetText(text) self:SetWidth(self:GetStringWidth()) end)
 provide({ "FontString" }, "SetTextScale", noop)
 provide({ "FontString" }, "GetTextScale", function() return 1 end)
 provide({ "FontString" }, "SetFormattedTextScale", noop)
@@ -289,10 +295,18 @@ provide(REGIONS, "SetToDefaults", function(self)
 end)
 
 -- Retail's secure helpers reach the engine's original widget methods through these (e.g. GetFontStringMetatable().__index.SetText).
+-- Font strings get the versions that know atlas markup, in a table of their own.
 for kind, name in pairs({ FontString = "GetFontStringMetatable", Frame = "GetFrameMetatable", Button = "GetButtonMetatable",
 		Texture = "GetTextureMetatable", EditBox = "GetEditBoxMetatable", StatusBar = "GetStatusBarMetatable" }) do
 	if types[kind] and rawget(_G, name) == nil then
-		local metatable = { __index = types[kind] }
+		local methods = types[kind]
+		if kind == "FontString" then
+			methods = setmetatable({}, { __index = function(_, method)
+				if method == "SetText" or method == "SetFormattedText" then method = "Retail" .. method end
+				return types.FontString[method]
+			end })
+		end
+		local metatable = { __index = methods }
 		_G[name] = function() return metatable end
 	end
 end
@@ -318,7 +332,7 @@ do
 	for _, kind in ipairs({ "Texture", "FontString" }) do
 		local original = types[kind] and types[kind].GetRect
 		if original then
-			always({ kind }, "GetRect", function(self)
+			always({ kind }, "RetailGetRect", function(self)
 				local item = self:GetParent()
 				if item and item.GetElementDescription then
 					if self:GetNumPoints() >= 2 then return end
@@ -335,7 +349,7 @@ end
 do
 	local original = types.Texture and types.Texture.GetDrawLayer
 	if original then
-		always({ "Texture" }, "GetDrawLayer", function(self)
+		always({ "Texture" }, "RetailGetDrawLayer", function(self)
 			local layer, sublevel = original(self)
 			return layer, sublevel or 0
 		end)
@@ -365,12 +379,19 @@ do
 	local setText = types.FontString and types.FontString.SetText
 	local setFormatted = types.FontString and types.FontString.SetFormattedText
 	if setText then
-		always({ "FontString" }, "SetText", function(self, text, ...) return setText(self, convert(text), ...) end)
+		always({ "FontString" }, "RetailSetText", function(self, text, ...) return setText(self, convert(text), ...) end)
 	end
 	if setText and setFormatted then
-		always({ "FontString" }, "SetFormattedText", function(self, format, ...)
+		always({ "FontString" }, "RetailSetFormattedText", function(self, format, ...)
 			if type(format) == "string" and format:find("|A:", 1, true) then return setText(self, convert(format:format(...))) end
 			return setFormatted(self, format, ...)
 		end)
+	end
+end
+
+-- The other widget types (buttons, edit boxes, tooltips ...) have nothing to change: the Retail name is the stock method.
+for _, methods in pairs(types) do
+	for _, name in ipairs({ "SetText", "SetFormattedText", "SetTexCoord", "GetRect", "GetDrawLayer" }) do
+		if methods[name] and not methods["Retail" .. name] then methods["Retail" .. name] = methods[name] end
 	end
 end

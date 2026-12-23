@@ -96,6 +96,10 @@ def main(root, src, out, *args):
         if name.endswith(".xml"):
             text = open(os.path.join(src, "Compat", name), encoding="utf-8").read()
             defined.update(n[len(isolate.PREFIX):] for n in isolate._XML_NAME.findall(text) if n.startswith(isolate.PREFIX))
+    # The colours Compat/Providers/Core.lua hands to retail's color.lua, which makes a global table and a "_CODE" string
+    # of each: under their own names they would replace (and taint) the stock NORMAL_FONT_COLOR ones.
+    colors = re.findall(r'^\t\{ "(\w+)"', open(os.path.join(src, "Compat", "Colors.lua"), encoding="utf-8").read(), re.M)
+    defined.update(colors, [c + "_CODE" for c in colors])
     frames = sorted({n for k, t in texts.items() if k.endswith(".xml")
                      for n in isolate._XML_NAME.findall(t) if n in defined and len(n) >= 8}, key=len, reverse=True)
     for rel, text in texts.items():

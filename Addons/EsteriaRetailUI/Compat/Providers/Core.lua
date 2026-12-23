@@ -3,7 +3,7 @@
 RetailC_UIColor.GetColors = function()
 	local list = {}
 	for i, c in ipairs(EsteriaRetailUI.colors) do
-		list[i] = { baseTag = c[1], color = { r = c[2], g = c[3], b = c[4], a = c[5] } }
+		list[i] = { baseTag = "Retail" .. c[1], color = { r = c[2], g = c[3], b = c[4], a = c[5] } }
 	end
 	return list
 end

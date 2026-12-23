@@ -12,11 +12,12 @@ Constants, events, global strings of the engine) are left alone; Compat/ provide
 import re
 
 PREFIX = "Retail"
-# Widget methods that addons (ClassicAPI) replace on the shared widget metatables with incompatible versions; the
-# retail files call Retail<Method>, which the engine (RetailSetAtlas/RetailGetAtlas) or Compat/Widgets.lua provide.
+# Widget methods that addons (ClassicAPI) replace on the shared widget metatables with incompatible versions, and stock
+# ones that retail needs to behave differently (replacing those would taint every stock caller). The retail files call
+# Retail<Method>, which the engine (RetailSetAtlas/RetailGetAtlas) or Compat/Widgets.lua provide.
 METHODS = {"SetAtlas", "GetAtlas", "SetRotation", "GetRotation", "SetNormalAtlas", "SetPushedAtlas", "SetHighlightAtlas",
            "SetDisabledAtlas", "SetCheckedAtlas", "SetDisabledCheckedAtlas", "SetStatusBarAtlas", "GetStatusBarAtlas", "ClearText",
-           "CopyFontObject"}
+           "CopyFontObject", "SetText", "SetFormattedText", "SetTextToFit", "SetTexCoord", "GetRect", "GetDrawLayer"}
 # Shared with the engine or provided by Compat/, never renamed even if a retail file assigns them.
 EXEMPT = {"Enum", "Constants", "_G", "self", "SlashCmdList", "StaticPopupDialogs", "UISpecialFrames", "UIPanelWindows"}
 
@@ -35,7 +36,7 @@ _LUA_TOKEN = re.compile(
     r"|'((?:\\.|[^'\\\n])*)'"          # 'string'
     r'|([A-Za-z_]\w*)', re.S)
 _XML_ATTRS = ("name", "inherits", "mixin", "secureMixin", "function", "parent", "relativeTo", "text", "font", "style",
-              "value", "intrinsic-base")
+              "value", "color", "intrinsic-base")
 _XML_ATTR = re.compile(r'\b(%s)="([^"]*)"' % "|".join(_XML_ATTRS))
 _XML_TAG = re.compile(r"(</?)([A-Za-z_]\w*)")
 # A handler with a body; self-closing <OnLoad method="OnLoad"/> has none and stays XML.
@@ -144,6 +145,7 @@ def _selftest():
     # A self-closing handler before a template must not swallow the XML that follows it.
     out = rename_xml('<OnShow method="OnShow"/><Button name="FriendsFrame"/><OnHide>x()</OnHide>', defined)
     assert out == '<OnShow method="OnShow"/><Button name="RetailFriendsFrame"/><OnHide>x()</OnHide>', out
+    assert rename_xml('<Color color="RED_COLOR"/>', {"RED_COLOR"}) == '<Color color="RetailRED_COLOR"/>'
     xml = '<Frame name="FriendsFrame" inherits="A, FriendsFrame" parentKey="FriendsFrame"><Scripts>' \
           '<OnLoad function="FriendsFrame_OnLoad">FriendsFrame_OnLoad(self)</OnLoad></Scripts></Frame><FriendsFrame/>'
     out = rename_xml(xml, defined, ["FriendsFrame"])
