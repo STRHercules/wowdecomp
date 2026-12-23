@@ -179,7 +179,7 @@
 namespace {
 // User inactivity thresholds in milliseconds; signed to match idleTime arithmetic.
 const int32_t AUTO_SIT_IDLE_TIME = 300000;
-const int32_t AUTO_LOGOUT_IDLE_TIME = 1800000;
+const int32_t AUTO_LOGOUT_IDLE_TIME = 7200000; // 120 minutes; stock is 30
 }
 
 // STATIC: 0x00ACC3F8
