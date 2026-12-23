@@ -4907,8 +4907,8 @@ bool CMap::GetMapObjFacets(CAaBox* queryBox, CAaBox* box, World::FacetData* face
     }
 
     for (CMapObjDef* def = CMap::mapObjDefHash.m_fulllist.Head(); def; def = CMap::mapObjDefHash.m_fulllist.Next(def)) {
-        // Moving ship WMOs use the vehicle GUID. Do not block their own active mover.
-        if (def->m_objectGuid.m_guid && def->m_objectGuid == CGUnit_C::s_activeMover)
+        // Moving ship WMOs use the vehicle GUID. Do not block their own mover, local or remote.
+        if (def->m_objectGuid.m_guid && (def->m_objectGuid == CGUnit_C::s_activeMover || def->m_objectGuid == CMap::s_facetMover))
             continue;
         if (def->m_flags & 0x100) {
             continue;
@@ -5068,6 +5068,7 @@ bool CMap::CreateFlightBoundsFacets(int32_t areaX, int32_t areaY, CAaBox* box, W
 
 // Not in the original binary (Esteria): see Map.h.
 void (*CMap::s_extraFacets)(const CAaBox& box, World::FacetData* facets) = nullptr;
+WOWGUID CMap::s_facetMover;
 
 // VERIFY: f40f6721 manual
 // OFFSET: 0x007A5F20

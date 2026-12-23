@@ -33,6 +33,7 @@
 #include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
 #include "WoW/Source/UIUtil/InputControl.h"
 #include "WoW/Source/Object/ObjectClient/ShipRig.h"
+#include "WoW/Source/WorldClient/Map.h"
 #include "WoW/Source/WorldClient/World.h"
 #include "WoW/Source/WowSvcs/WowSvcsClient/ClientServices.h"
 
@@ -56,6 +57,14 @@ static CAaBox s_queryBox;
 
 // STATIC: 0x00C9ECC8
 static int32_t s_flushingQueue;
+
+// Not in the original binary (Esteria): names the mover, so a ship another player steers skips its own hull.
+static bool GetMoverFacets(const CGUnit_C* unit, CAaBox* box, CAaBox* query, World::FacetData* facets, uint32_t flags) {
+    CMap::s_facetMover = unit->m_obj->m_guid;
+    bool found = World::GetFacets(box, query, facets, flags, nullptr);
+    CMap::s_facetMover = WOWGUID();
+    return found;
+}
 
 // VERIFY: 9482b603 manual
 // OFFSET: 0x006EBC70
@@ -2401,7 +2410,7 @@ int32_t CMovement_C::CollisionBoxDoesntFit(const CAaBox& box) {
     uint32_t flags = this->GetFacetQueryFlags();
     s_queryBox = box;
 
-    if (!World::GetFacets(&s_queryBox, &s_moveFacets, flags, nullptr)) {
+    if (!GetMoverFacets(this->m_unit, &s_queryBox, &s_queryBox, &s_moveFacets, flags)) {
         return 1;
     }
 
@@ -2422,7 +2431,7 @@ int32_t CMovement_C::BoxDoesntFit(float height, float radius) {
     s_queryBox.t.y = position.y + s_queryBox.t.y;
     s_queryBox.t.z = position.z + s_queryBox.t.z;
 
-    if (!World::GetFacets(&s_queryBox, &s_moveFacets, flags, nullptr)) {
+    if (!GetMoverFacets(this->m_unit, &s_queryBox, &s_queryBox, &s_moveFacets, flags)) {
         return 1;
     }
 
@@ -2919,12 +2928,12 @@ int32_t CMovement_C::ValidateTestVsFacetQuery(C3Vector move) const {
     CAaBox query(C3Vector(moved.b.x - 0.16666667f, moved.b.y - 0.16666667f, moved.b.z - 0.16666667f), C3Vector(moved.t.x + 0.16666667f, moved.t.y + 0.16666667f, moved.t.z + 0.16666667f));
     query |= s_queryBox;
 
-    if (!World::GetFacets(&box, &query, &s_moveFacets, this->GetFacetQueryFlags(), nullptr)) {
+    if (!GetMoverFacets(this->m_unit, &box, &query, &s_moveFacets, this->GetFacetQueryFlags())) {
         return 0;
     }
 
     if (this->m_flags & MOVEMENTFLAG_SWIMMING) {
-        World::GetFacets(&box, &query, &s_liquidFacets, 0x20000, nullptr);
+        GetMoverFacets(this->m_unit, &box, &query, &s_liquidFacets, 0x20000);
 
         for (uint32_t i = 0; i < s_liquidFacets.facets.m_count; i++) {
             CFacet& facet = s_liquidFacets.facets.m_data[i];
@@ -3211,12 +3220,12 @@ int32_t CMovement_C::GetMoveFacets(float distance, uint32_t elapsed, C3Vector di
     s_queryBox.t.y = s_queryBox.t.y + 0.0013888889f;
     s_queryBox.t.z = s_queryBox.t.z + 0.0013888889f;
 
-    if (!World::GetFacets(&box, &s_queryBox, &s_moveFacets, this->GetFacetQueryFlags(), nullptr)) {
+    if (!GetMoverFacets(this->m_unit, &box, &s_queryBox, &s_moveFacets, this->GetFacetQueryFlags())) {
         return 0;
     }
 
     if (this->m_flags & MOVEMENTFLAG_SWIMMING) {
-        World::GetFacets(&box, &s_queryBox, &s_liquidFacets, 0x20000, nullptr);
+        GetMoverFacets(this->m_unit, &box, &s_queryBox, &s_liquidFacets, 0x20000);
 
         for (uint32_t i = 0; i < s_liquidFacets.facets.m_count; i++) {
             CFacet& facet = s_liquidFacets.facets.m_data[i];
@@ -6956,7 +6965,7 @@ void CMovement_C::SnapToGroundIfCloseEnough() {
         this->m_position.z = hit.z;
         this->BuildCollisionBox(this->m_position, s_queryBox);
 
-        if (World::GetFacets(&s_queryBox, &s_moveFacets, flags, nullptr)) {
+        if (GetMoverFacets(this->m_unit, &s_queryBox, &s_queryBox, &s_moveFacets, flags)) {
             this->GroundNormal();
         }
     }
@@ -7019,7 +7028,7 @@ void CMovement_C::CollideWithTransport(uint32_t time, uint32_t elapsed, float di
         flags |= 0x8000;
     }
 
-    if (!World::GetFacets(&box, &s_queryBox, &s_moveFacets, flags, nullptr)) {
+    if (!GetMoverFacets(this->m_unit, &box, &s_queryBox, &s_moveFacets, flags)) {
         return;
     }
 

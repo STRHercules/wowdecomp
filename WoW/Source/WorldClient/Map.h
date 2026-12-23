@@ -434,6 +434,8 @@ class CMap {
     // Esteria: extra collision triangles for a query box (Extensions/Foundation's house skirts); added after the
     // map objects, so terrain and models gather as before.
     static void (*s_extraFacets)(const CAaBox& box, World::FacetData* facets);
+    // Esteria: the unit whose movement is being collided, empty otherwise. A ship must not hit its own hull.
+    static WOWGUID s_facetMover;
     static void AppendMapObjFacets(CMapDoodadDef* def, CAaBox* box, World::FacetData* facets);
     static bool GetDoodadDefFacets(TSList<CMapBaseObjLink, TSGetExplicitLink<CMapBaseObjLink> >* linkList, CAaBox* box, World::FacetData* facets, uint32_t flags);
     static int32_t GetFlightBounds(const C3Vector& pos, float* height, int32_t which);

@@ -370,8 +370,8 @@ std::vector<WOWGUID> s_hulls;
 void ExtraFacets(const CAaBox& box, World::FacetData* facets) {
     FoundationFacets(box, facets);
     for (WOWGUID guid : s_hulls) {
-        if (guid == CGUnit_C::s_activeMover)
-            continue; // never collide with the hull being steered
+        if (guid == CGUnit_C::s_activeMover || guid == CMap::s_facetMover)
+            continue; // never collide with the hull being steered, here or by another player
         auto* ship = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(guid, TYPEMASK_UNIT, __FILE__, __LINE__));
         if (!ship || !ship->GetObjectModel() || !ship->GetObjectModel()->IsLoaded())
             continue;
