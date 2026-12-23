@@ -729,6 +729,12 @@ void CGReputationInfo::EnterWorld() {
 
         CGReputationInfo::m_factionStandings[faction->m_reputationIndex].m_factionId = faction->m_id;
 
+        // Esteria: custom races match no row below, so the server's visible flag alone lists the faction. The server
+        // also adds their starting value to the standing it sends.
+        if (CGReputationInfo::m_factionStandings[faction->m_reputationIndex].m_flags & 0x1) {
+            CGReputationInfo::AddVisibleFaction(faction->m_reputationIndex, 0);
+        }
+
         for (uint32_t k = 0; k < 4; k++) {
             int32_t raceMask = faction->m_reputationRaceMask[k];
             const ClassMask& classMask = faction->m_reputationClassMask[k];
@@ -746,10 +752,6 @@ void CGReputationInfo::EnterWorld() {
             }
 
             CGReputationInfo::m_factionStandings[faction->m_reputationIndex].m_base = faction->m_reputationBase[k];
-
-            if (CGReputationInfo::m_factionStandings[faction->m_reputationIndex].m_flags & 0x1) {
-                CGReputationInfo::AddVisibleFaction(faction->m_reputationIndex, 0);
-            }
         }
     }
 
