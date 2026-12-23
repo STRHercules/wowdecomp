@@ -15,7 +15,7 @@ from pathlib import Path
 from effects import EFFECTS, LOCKED
 
 REPO = Path(__file__).resolve().parents[2]
-CATALOG = REPO / "Esteria_Fate_Trait_Catalog.json"
+CATALOG = REPO / "docs" / "Esteria_Fate_Trait_Catalog.json"
 LUA = REPO / "Tools" / "RetailAssets" / "glue" / "fate_traits.lua"
 KINDS = {"neutral": "Neutral", "quirk": "Quirk", "merit": "Merit", "flaw": "Flaw"}
 FLAG_LOCKS = {"Esteria.Fate.HousingTraits.Enable": "Needs housing integration",

@@ -12,11 +12,6 @@ local KINDS = { "all", "merit", "flaw", "quirk", "chosen" };
 local KIND_TEXT = { all = "ALL", merit = "MERITS", flaw = "FLAWS", quirk = "QUIRKS", chosen = "CHOSEN" };
 local CAP = { quirk = T.maxQuirks, merit = T.maxMerits, flaw = T.maxFlaws };
 local NEED = { "a mana pool", "a combat pet", "healing spells" };
-local NEED_CLASS = {
-    { PALADIN = 1, HUNTER = 1, PRIEST = 1, SHAMAN = 1, MAGE = 1, WARLOCK = 1, DRUID = 1 },
-    { HUNTER = 1, DEATHKNIGHT = 1, WARLOCK = 1 },
-    { PALADIN = 1, PRIEST = 1, SHAMAN = 1, DRUID = 1 },
-};
 
 local byId, cats = {}, { "All categories" };
 for _, trait in ipairs(T.list) do
@@ -35,10 +30,6 @@ local function Shares(a, b)
     end
 end
 
-local function Usable(trait, class)
-    return not trait.need or not class or NEED_CLASS[trait.need][class] ~= nil;
-end
-
 -- Points granted by flaws, points spent on merits, points left, and how many of each kind.
 function P.Budget(chosen)
     local flaws, spent, count = 0, 0, { quirk = 0, merit = 0, flaw = 0 };
@@ -54,9 +45,8 @@ function P.Budget(chosen)
 end
 
 -- Why `trait` cannot be added to the build, or nil. Going over budget is allowed while editing.
-function P.Blocked(trait, chosen, class)
+function P.Blocked(trait, chosen)
     if trait.lock then return trait.lock; end
-    if not Usable(trait, class) then return "Your class has no use for it: needs " .. NEED[trait.need]; end
     local flaws, _, _, count = P.Budget(chosen);
     if count[trait.kind] >= CAP[trait.kind] then return "At most " .. CAP[trait.kind] .. " " .. trait.kind .. "s"; end
     for id in pairs(chosen) do
@@ -68,13 +58,13 @@ function P.Blocked(trait, chosen, class)
 end
 
 -- Why the whole build cannot be used, or nil when it is allowed.
-function P.Problem(chosen, class)
+function P.Problem(chosen)
     local _, _, left = P.Budget(chosen);
     for id in pairs(chosen) do
         local trait, rest = byId[id], {};
         if not trait then return "Unknown trait " .. tostring(id); end
         for other in pairs(chosen) do if other ~= id then rest[other] = true; end end
-        local why = P.Blocked(trait, rest, class);
+        local why = P.Blocked(trait, rest);
         if why then return trait.name .. ": " .. why; end
     end
     if left < 0 then return "Over budget by " .. -left .. (left == -1 and " point" or " points"); end
@@ -121,7 +111,7 @@ local function Flat(parent, width, height, text, onClick)
 end
 
 -- Returns the picker: .list and .detail are frames (340 wide) for the host to place; :SetChosen(ids), :Ids(),
--- :Problem(), :SetClass(token) and .onChange (called after every pick) are the rest of the interface.
+-- :Problem() and .onChange (called after every pick) are the rest of the interface.
 function P.Create(parent, name)
     local pk = { chosen = {}, kind = "all", cat = 1, search = "", offset = 0, view = {}, rows = {}, hideLocked = false };
     local list = CreateFrame("Frame", name and (name .. "List") or nil, parent);
@@ -249,7 +239,7 @@ function P.Create(parent, name)
             row.trait = trait;
             if trait then
                 local on = self.chosen[trait.id];
-                local blocked = not on and P.Blocked(trait, self.chosen, self.class);
+                local blocked = not on and P.Blocked(trait, self.chosen);
                 local color = on and GOLD or blocked and MUTED or TEXT;
                 row.points:SetText(P.Points(trait));
                 -- red = costs points, green = gives points, grey = free (a quirk's drawback pays for its advantage)
@@ -275,7 +265,7 @@ function P.Create(parent, name)
         self.budget:SetText("POINTS  " .. left);
         local bc = left < 0 and BAD or left == 0 and MUTED or GOLD;
         self.budget:SetTextColor(bc[1], bc[2], bc[3]);
-        local problem = P.Problem(self.chosen, self.class);
+        local problem = P.Problem(self.chosen);
         local color = problem and BAD or GOOD;
         self.status:SetText("Base " .. T.base .. "  +  flaws " .. flaws .. "  -  merits " .. spent .. "  =  " .. left .. "\n"
             .. (problem and ("NOT VALID: " .. problem) or "VALID. Unspent points are simply lost."));
@@ -300,10 +290,10 @@ function P.Create(parent, name)
         text.up:SetText(trait.up or "None");
         text.down:SetText(trait.down or "None");
         local lines = {};
-        local blocked = not on and P.Blocked(trait, self.chosen, self.class);
+        local blocked = not on and P.Blocked(trait, self.chosen);
         if on then lines[#lines + 1] = "Chosen. Click it again to remove it."; end
         if blocked then lines[#lines + 1] = "Cannot be added: " .. blocked .. "."; end
-        if trait.need then lines[#lines + 1] = "Needs " .. NEED[trait.need] .. "."; end
+        if trait.need then lines[#lines + 1] = "Only has an effect with " .. NEED[trait.need] .. "."; end
         local rivals = {};
         for _, other in ipairs(T.list) do
             if other ~= trait and Shares(trait, other) then rivals[#rivals + 1] = other.name; end
@@ -316,7 +306,7 @@ function P.Create(parent, name)
     function pk:Toggle(trait)
         if self.chosen[trait.id] then
             self.chosen[trait.id] = nil;
-        elseif P.Blocked(trait, self.chosen, self.class) then
+        elseif P.Blocked(trait, self.chosen) then
             self:Show(trait);
             return;
         else
@@ -334,14 +324,8 @@ function P.Create(parent, name)
         self:Refresh();
     end
 
-    function pk:SetClass(class)
-        if self.class == class then return; end
-        self.class = class;
-        self:Refresh();
-    end
-
     function pk:Ids() return P.Sorted(self.chosen); end
-    function pk:Problem() return P.Problem(self.chosen, self.class); end
+    function pk:Problem() return P.Problem(self.chosen); end
 
     pk:Show(T.list[1]);
     pk:Refresh();

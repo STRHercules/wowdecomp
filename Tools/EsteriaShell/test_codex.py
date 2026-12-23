@@ -40,8 +40,8 @@ for path = 0, 5 do
     for slot = 1, 9 do
         local tier = slot <= 3 and 0 or slot <= 6 and 1 or slot <= 8 and 2 or 3
         local id = path * 10 + slot
-        if id ~= 5 then CARDS[#CARDS + 1] = { id = id, path = path, tier = tier, maxRank = tier >= 2 and 1 or 2,
-            cost = tier == 3 and 2 or 1 } end
+        CARDS[#CARDS + 1] = { id = id, path = path, tier = tier, maxRank = tier >= 2 and 1 or 2,
+            cost = tier == 3 and 2 or 1 }
     end
 end
 local GATES = { [0] = { 10, 0 }, { 30, 2 }, { 50, 4 }, { 70, 6 } }
@@ -84,11 +84,13 @@ function deliver() current = snapshot(); event("ESTERIA_PERK_SNAPSHOT") end
 L = LuaRuntime()
 L.execute(HARNESS + "\nHarnessWidget = W\n")
 L.execute(GAME)
-for path in (GLUE / "esteria_style.lua", ADDON / "Data.lua", ADDON / "Codex.lua"):
+for path in (GLUE / "esteria_style.lua", GLUE / "fate_traits.lua", GLUE / "fate_picker.lua", ADDON / "Data.lua",
+             ADDON / "Codex.lua", ADDON / "Traits.lua"):
     L.execute(path.read_text(encoding="utf-8"))
 L.execute(r'''
 local function check(cond, msg) if not cond then error("FAIL: " .. msg, 2) end print("ok  " .. msg) end
 local C = EsteriaCodex
+EsteriaPerksTraits.snap = { ids = { 2 } } -- the character holds Glass Cannon
 local function key(k) EsteriaCodexFrame._scripts.OnKeyDown(EsteriaCodexFrame, k) fire() end
 local function shownCards() local n = 0 for _, c in ipairs(C.cards) do if c.data and c:IsShown() then n = n + 1 end end return n end
 
@@ -103,7 +105,7 @@ SlashCmdList.ESTERIAPERKS("")
 fire(3)
 check(EsteriaCodexFrame:IsShown() and EsteriaCodexFrame:GetAlpha() == 1 and EsteriaCodexFrame:GetScale() == 1, "/fate opens the Codex fully")
 check(C.boardTitle._text == "1  COMBAT", "starts on Combat")
-check(shownCards() == 8, "Combat shows 8 cards (no Steady Focus for a warrior)")
+check(shownCards() == 9, "Combat shows all 9 cards")
 check(C.unspent._text == "5" and C.points._text:find("0 OF 5"), "5 unspent of 5")
 check(C.trait.label._text:find("GLASS CANNON"), "trait badge")
 check(C.topRule._w == 940, "top rule grew to full width")

@@ -2672,47 +2672,74 @@
     {
       "id": 111,
       "kind": "quirk",
-      "category": "Esteria Housing & Community",
-      "name": "Shopkeeper",
-      "benefit": "−10% commission on sales through your offline player shop",
-      "drawback": "+10% Auction House sales commission",
+      "category": "Survival, Food, Medicine & Rest",
+      "name": "Food Coma",
+      "benefit": "+25% health restored by eating food",
+      "drawback": "−4% foot speed during the first 15 seconds of out-of-combat travel",
       "cost": 0,
       "grant": 0,
       "eligibility": "",
-      "feature_flag": "Esteria.Fate.HousingTraits.Enable",
+      "feature_flag": "",
       "conflict_family": "",
-      "implementation_status": "not_implemented",
-      "effect_handlers": []
+      "implementation_status": "implemented",
+      "effect_handlers": [
+        [
+          "FoodHeal",
+          0.25
+        ],
+        [
+          "MoveTravelEarly",
+          -0.04
+        ]
+      ]
     },
     {
       "id": 112,
       "kind": "quirk",
-      "category": "Esteria Housing & Community",
-      "name": "Market Merchant",
-      "benefit": "−10% Auction House sales commission",
-      "drawback": "+10% player-shop sales commission",
+      "category": "Strange, Cursed & Unusual",
+      "name": "Vampire Manners",
+      "benefit": "Killing an experience-eligible enemy restores 2% maximum health (10-second internal cooldown)",
+      "drawback": "−4% out-of-combat foot speed during daytime",
       "cost": 0,
       "grant": 0,
       "eligibility": "",
-      "feature_flag": "Esteria.Fate.HousingTraits.Enable",
+      "feature_flag": "",
       "conflict_family": "",
-      "implementation_status": "not_implemented",
-      "effect_handlers": []
+      "implementation_status": "implemented",
+      "effect_handlers": [
+        [
+          "KillHeal",
+          0.02
+        ],
+        [
+          "MoveDay",
+          -0.04
+        ]
+      ]
     },
     {
       "id": 113,
       "kind": "quirk",
-      "category": "Esteria Housing & Community",
-      "name": "Interior Artisan",
-      "benefit": "+15% skill-gain chance when crafting housing decorations",
-      "drawback": "−8% skill-gain chance for other crafting recipes",
+      "category": "Gold, Loot & Commerce",
+      "name": "Sticky Fingers",
+      "benefit": "+15% gold found inside treasure chests",
+      "drawback": "−6% vendor sale prices",
       "cost": 0,
       "grant": 0,
-      "eligibility": "requires housing decor recipe system",
-      "feature_flag": "Esteria.Fate.HousingTraits.Enable",
+      "eligibility": "",
+      "feature_flag": "",
       "conflict_family": "",
-      "implementation_status": "not_implemented",
-      "effect_handlers": []
+      "implementation_status": "implemented",
+      "effect_handlers": [
+        [
+          "GoldChest",
+          0.15
+        ],
+        [
+          "Sell",
+          -0.06
+        ]
+      ]
     },
     {
       "id": 114,
@@ -2741,62 +2768,98 @@
     {
       "id": 115,
       "kind": "quirk",
-      "category": "Esteria Housing & Community",
-      "name": "Tavernkeeper",
-      "benefit": "+8% proceeds from services provided by your player-owned tavern",
-      "drawback": "−8% proceeds from ordinary player-shop sales",
+      "category": "Exploration, Traveling & Movement",
+      "name": "Fair-Weather Friend",
+      "benefit": "+3% outdoor foot speed during clear weather",
+      "drawback": "−6% during rain or snow",
       "cost": 0,
       "grant": 0,
       "eligibility": "",
-      "feature_flag": "Esteria.Fate.HousingTraits.Enable",
+      "feature_flag": "",
       "conflict_family": "",
-      "implementation_status": "not_implemented",
-      "effect_handlers": []
+      "implementation_status": "implemented",
+      "effect_handlers": [
+        [
+          "MoveClear",
+          0.03
+        ],
+        [
+          "MoveRain",
+          -0.06
+        ]
+      ]
     },
     {
       "id": 116,
       "kind": "quirk",
       "category": "Esteria Housing & Community",
-      "name": "Antique Dealer",
-      "benefit": "+10% sales proceeds from housing decorations sold in your shop",
-      "drawback": "−5% proceeds from other shop merchandise",
+      "name": "House Cat",
+      "benefit": "+20% rested XP accumulation inside your own home",
+      "drawback": "−12% swimming speed",
       "cost": 0,
       "grant": 0,
       "eligibility": "",
       "feature_flag": "Esteria.Fate.HousingTraits.Enable",
       "conflict_family": "",
-      "implementation_status": "not_implemented",
-      "effect_handlers": []
+      "implementation_status": "implemented",
+      "effect_handlers": [
+        [
+          "RestHome",
+          0.2
+        ],
+        [
+          "Swim",
+          -0.12
+        ]
+      ]
     },
     {
       "id": 117,
       "kind": "quirk",
-      "category": "Esteria Housing & Community",
-      "name": "Guild Steward",
-      "benefit": "−10% required contributions toward guild-hall upkeep",
-      "drawback": "+10% upkeep costs for your personal home",
+      "category": "Gold, Loot & Commerce",
+      "name": "Retail Therapy",
+      "benefit": "−10% Auction House sales commission",
+      "drawback": "+8% NPC vendor purchase prices",
       "cost": 0,
       "grant": 0,
       "eligibility": "",
-      "feature_flag": "Esteria.Fate.HousingTraits.Enable",
+      "feature_flag": "",
       "conflict_family": "",
-      "implementation_status": "not_implemented",
-      "effect_handlers": []
+      "implementation_status": "implemented",
+      "effect_handlers": [
+        [
+          "AhCut",
+          -0.1
+        ],
+        [
+          "Buy",
+          0.08
+        ]
+      ]
     },
     {
       "id": 118,
       "kind": "quirk",
-      "category": "Esteria Housing & Community",
-      "name": "Generous Host",
-      "benefit": "+15% duration of food buffs you serve to guests at your property",
-      "drawback": "−10% duration of food buffs you consume outside your property",
+      "category": "Survival, Food, Medicine & Rest",
+      "name": "Liquid Courage",
+      "benefit": "+3 percentage points hit chance against NPCs while intoxicated",
+      "drawback": "−5 percentage points dodge chance against NPCs while intoxicated",
       "cost": 0,
       "grant": 0,
       "eligibility": "",
-      "feature_flag": "Esteria.Fate.HousingTraits.Enable",
+      "feature_flag": "",
       "conflict_family": "",
-      "implementation_status": "not_implemented",
-      "effect_handlers": []
+      "implementation_status": "implemented",
+      "effect_handlers": [
+        [
+          "HitDrunk",
+          0.03
+        ],
+        [
+          "DodgeDrunk",
+          -0.05
+        ]
+      ]
     },
     {
       "id": 119,
@@ -3706,7 +3769,8 @@
     [
       "Night Owl",
       "Early Riser",
-      "Moon-Cursed"
+      "Moon-Cursed",
+      "Vampire Manners"
     ],
     [
       "Beastbreaker",
@@ -3752,7 +3816,8 @@
       "Repair Savant",
       "Poor Negotiator",
       "Wasteful",
-      "Durable Tools"
+      "Durable Tools",
+      "Retail Therapy"
     ],
     [
       "Story Seeker",
@@ -3772,7 +3837,8 @@
     ],
     [
       "Iron Stomach",
-      "Thirsty Mind"
+      "Thirsty Mind",
+      "Food Coma"
     ],
     [
       "Potion Affinity",
@@ -3797,16 +3863,18 @@
     [
       "Homebody",
       "Restless Sleeper",
-      "Deep Sleeper"
+      "Deep Sleeper",
+      "House Cat"
     ],
     [
-      "Shopkeeper",
-      "Market Merchant"
+      "Vampire Manners",
+      "Grave Feeder"
     ],
     [
       "Riverborn",
       "River Runner",
-      "Short Breath"
+      "Short Breath",
+      "House Cat"
     ],
     [
       "Beast Bond",
@@ -3820,7 +3888,8 @@
       "Gilded Tongue",
       "Shy Vendor",
       "Mercantile",
-      "Scrap Dealer"
+      "Scrap Dealer",
+      "Sticky Fingers"
     ],
     [
       "Local Legend",
@@ -3832,6 +3901,22 @@
       "Frenzied",
       "Heavy Handed",
       "Unsteady Hands"
+    ],
+    [
+      "Sticky Fingers",
+      "Chest Rat"
+    ],
+    [
+      "Sticky Fingers",
+      "Hoarder"
+    ],
+    [
+      "Fair-Weather Friend",
+      "Stormborn"
+    ],
+    [
+      "Liquid Courage",
+      "Tipsy Brawler"
     ]
   ]
 }

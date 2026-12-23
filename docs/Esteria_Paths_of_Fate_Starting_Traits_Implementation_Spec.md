@@ -256,14 +256,14 @@ remaining     = base_points + flaw_points - merit_spend
 |---:|---|---:|---|---|
 | 109 | Homebody | 0 | +20% rested XP accumulation inside your own home | −10% rested XP accumulation in ordinary inns |
 | 110 | Wandering Tenant | 0 | −20% personal housing teleport cooldown | +20% Hearthstone cooldown |
-| 111 | Shopkeeper | 0 | −10% commission on sales through your offline player shop | +10% Auction House sales commission |
-| 112 | Market Merchant | 0 | −10% Auction House sales commission | +10% player-shop sales commission |
-| 113 | Interior Artisan | 0 | +15% skill-gain chance when crafting housing decorations | −8% skill-gain chance for other crafting recipes |
+| 111 | Food Coma | 0 | +25% health restored by eating food | −4% foot speed during the first 15 seconds of out-of-combat travel |
+| 112 | Vampire Manners | 0 | Killing an experience-eligible enemy restores 2% maximum health (10-second internal cooldown) | −4% out-of-combat foot speed during daytime |
+| 113 | Sticky Fingers | 0 | +15% gold found inside treasure chests | −6% vendor sale prices |
 | 114 | Neighborhood Regular | 0 | +8% out-of-combat foot speed in housing neighborhoods | −3% out-of-combat foot speed in capital cities |
-| 115 | Tavernkeeper | 0 | +8% proceeds from services provided by your player-owned tavern | −8% proceeds from ordinary player-shop sales |
-| 116 | Antique Dealer | 0 | +10% sales proceeds from housing decorations sold in your shop | −5% proceeds from other shop merchandise |
-| 117 | Guild Steward | 0 | −10% required contributions toward guild-hall upkeep | +10% upkeep costs for your personal home |
-| 118 | Generous Host | 0 | +15% duration of food buffs you serve to guests at your property | −10% duration of food buffs you consume outside your property |
+| 115 | Fair-Weather Friend | 0 | +3% outdoor foot speed during clear weather | −6% during rain or snow |
+| 116 | House Cat | 0 | +20% rested XP accumulation inside your own home | −12% swimming speed |
+| 117 | Retail Therapy | 0 | −10% Auction House sales commission | +8% NPC vendor purchase prices |
+| 118 | Liquid Courage | 0 | +3 percentage points hit chance against NPCs while intoxicated | −5 percentage points dodge chance against NPCs while intoxicated |
 
 ### Combat (7)
 | ID | Trait | FTP | Benefit | Drawback |
@@ -349,7 +349,7 @@ remaining     = base_points + flaw_points - merit_spend
 
 **The catalog is an implementation target, not permission to display fake functionality.** Flags control affected categories or individual traits. No selectable trait can be marked implemented until each benefit, each drawback, all eligibility checks, relevant PvP exclusions, and the character save/reload test exist. A feature-gated trait stays in metadata and UI as `Coming Later` but is disabled and cannot enter a saved build. If the matching custom system is already present, wire it, test it and enable it.
 
-- All 10 housing/community quirks need actual housing/shops/teleport/decoration/inn/service hooks. Examples: `Guild Steward` needs real maintenance costs; if guild halls have no upkeep concept, that card remains disabled, **not** an invented currency.
+- Housing/community quirks need actual housing, teleport and inn hooks. Seven that waited on shop commission, taverns or upkeep were replaced in December 2026 (ids 111-113 and 115-118).
 - `Stormborn` requires an actual per-map weather state and transition callback. No guessed weather from sky texture alone.
 - `Errand Runner`, `Bounty Pursuer`, `Bounty Earner`, `Dungeon Disciple`, `Open Road`, and Merit `Dungeon Regular` need a verified, maintained quest-category registry. Do not infer kill/delivery type from objective presence alone; some are mixed.
 - `High Roller` needs quest acceptance/death/completion identity and per-character saved state, including logging off/relogging; no XP farming from repeated repeatables and no accepting a quest again to exploit the reward boost. Its bonus is **gold**, not an epic drop increase.
@@ -386,7 +386,7 @@ The following groups are a **conservative initial mutual-exclusion table**, not 
 20. `Thick Hide`, `Spellscarred`, `Thin Blood`, `Arcane Sensitivity`.
 21. `Restless Sleeper`, `Deep Sleeper`, `Restless Mind`.
 22. `Homebody`, `Restless Sleeper`, `Deep Sleeper`.
-23. `Shopkeeper`, `Market Merchant`.
+23. `Vampire Manners`, `Grave Feeder`. The full, current list is `conflict_sets` in the catalog JSON.
 24. `Riverborn`, `River Runner`, `Short Breath`.
 25. `Beast Bond`, `Feral Pact`, `Protective Handler`, `Wild Handler`, `Pet Trainer`, `Weak Bond`.
 26. `Gilded Tongue`, `Shy Vendor`, `Mercantile`, `Scrap Dealer`.

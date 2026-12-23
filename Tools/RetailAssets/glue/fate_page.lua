@@ -269,11 +269,6 @@ local function Tick()
         local row = _G["CharacterCustomizationButtonFrame" .. i];
         if row and row:IsShown() then row:Hide(); end
     end
-    -- A flaw has to be able to bite: the class decides which traits can be picked.
-    if GetSelectedClass then
-        local _, class = GetSelectedClass();
-        FP.picker:SetClass(class);
-    end
     -- Follow the skin's collapsible side panels.
     local shown = CreatorSkin_PaneShown and CreatorSkin_PaneShown() or 1;
     FP.page:SetAlpha(shown);

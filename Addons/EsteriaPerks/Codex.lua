@@ -557,7 +557,7 @@ function C.PaintCard(card)
     card:Show();
 end
 
--- Fills the slots with the path's cards (Steady Focus is missing for classes that cannot use it).
+-- Fills the slots with the path's cards.
 local function FillBoard(path)
     for _, card in ipairs(SLOTS) do card.data = nil; end
     local byTier = {};

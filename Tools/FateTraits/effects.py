@@ -180,12 +180,15 @@ EFFECTS = {
     80: [("DrinkMana", 0.20), ("FoodHeal", -0.20)],
     109: [("RestHome", 0.20), ("RestInn", -0.10)],
     110: [("HouseHearth", -0.20), ("Hearth", 0.20)],
+    # Replaced seven housing and shop quirks that had nothing to act on (23 December 2026)
+    111: [("FoodHeal", 0.25), ("MoveTravelEarly", -0.04)],
+    112: [("KillHeal", 0.02), ("MoveDay", -0.04)],
+    113: [("GoldChest", 0.15), ("Sell", -0.06)],
+    115: [("MoveClear", 0.03), ("MoveRain", -0.06)],
+    116: [("RestHome", 0.20), ("Swim", -0.12)],
+    117: [("AhCut", -0.10), ("Buy", 0.08)],
+    118: [("HitDrunk", 0.03), ("DodgeDrunk", -0.05)],
 }
 
 # Why a trait without effects is locked, by id; anything else locked reads "Coming later".
-LOCKED = {
-    111: "Player shops have no sales commission yet", 112: "Player shops have no sales commission yet",
-    113: "Needs housing decor recipes with their own skill-ups", 115: "Needs player-owned taverns",
-    116: "Shop earnings are pooled by account, not by character", 117: "Needs guild-hall and home upkeep",
-    118: "Needs hosted food buffs",
-}
+LOCKED = {}

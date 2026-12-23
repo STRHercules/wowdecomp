@@ -47,19 +47,21 @@ local function set(...) local s = {} for _, id in ipairs({ ... }) do s[id] = tru
 -- ---- the catalog and the advisory rules (the server's are PerkTraitRules.h) ----
 check(#T.list == 162 and T.list[1].id == 1 and T.list[162].id == 162, "162 traits, ids 1..162 in order")
 local live = 0 for _, t in ipairs(T.list) do if not t.lock then live = live + 1 end end
-check(live == 155, "155 traits can be picked, the rest are locked with a reason")
+check(live == 162, "every trait can be picked")
 local _, _, left = P.Budget(set())
-check(left == 4 and P.Problem(set(), "WARRIOR") == nil, "empty build: 4 points, valid")
-check(P.Problem(set(119), "WARRIOR") == nil and select(3, P.Budget(set(119))) == 0, "a 4 point merit spends the base points")
-check(string.find(P.Problem(set(119, 126), "WARRIOR"), "Over budget by 3"), "two merits without flaws are over budget")
-check(P.Problem(set(119, 126, 130, 145, 147, 149), "WARRIOR") == nil, "3 + 3 + 2 flaw points pay for three merits")
-check(string.find(P.Blocked(P.byId[149], set(139, 147), "WARRIOR"), "at most 8"), "a third 3 point flaw would pass the flaw cap")
-check(string.find(P.Blocked(P.byId[11], set(1, 9), "WARRIOR"), "At most 2 quirks"), "third quirk refused")
-check(string.find(P.Blocked(P.byId[3], set(2), "WARRIOR"), "Glass Cannon"), "Ironbound conflicts with Glass Cannon")
-check(string.find(P.Blocked(P.byId[119], set(2), "WARRIOR"), "Glass Cannon"), "conflicts cross kinds: Vigorous and Glass Cannon")
-check(P.Blocked(P.byId[161], set(), "WARRIOR") and not P.Blocked(P.byId[161], set(), "MAGE"), "a mana flaw is not free points for a warrior")
-check(P.Blocked(P.byId[133], set(), "MAGE") and not P.Blocked(P.byId[133], set(), "HUNTER"), "pet traits need a pet class")
-check(P.Blocked(P.byId[111], set(), "WARRIOR") == P.byId[111].lock and P.byId[111].lock ~= nil, "a locked trait says why")
+check(left == 4 and P.Problem(set()) == nil, "empty build: 4 points, valid")
+check(P.Problem(set(119)) == nil and select(3, P.Budget(set(119))) == 0, "a 4 point merit spends the base points")
+check(string.find(P.Problem(set(119, 126)), "Over budget by 3"), "two merits without flaws are over budget")
+check(P.Problem(set(119, 126, 130, 145, 147, 149)) == nil, "3 + 3 + 2 flaw points pay for three merits")
+check(string.find(P.Blocked(P.byId[149], set(139, 147)), "at most 8"), "a third 3 point flaw would pass the flaw cap")
+check(string.find(P.Blocked(P.byId[11], set(1, 9)), "At most 2 quirks"), "third quirk refused")
+check(string.find(P.Blocked(P.byId[3], set(2)), "Glass Cannon"), "Ironbound conflicts with Glass Cannon")
+check(string.find(P.Blocked(P.byId[119], set(2)), "Glass Cannon"), "conflicts cross kinds: Vigorous and Glass Cannon")
+for _, id in ipairs({ 121, 122, 133, 134, 161 }) do check(not P.Blocked(P.byId[id], set()), "a Hero can take trait " .. id) end
+P.byId[111].lock = "Coming later"
+check(P.Blocked(P.byId[111], set()) == "Coming later", "a locked trait says why")
+P.byId[111].lock = nil
+check(string.find(P.Blocked(P.byId[118], set(88)), "Tipsy Brawler"), "Liquid Courage conflicts with Tipsy Brawler")
 check(P.Points(P.byId[119]) == "-4" and P.Points(P.byId[139]) == "+3" and P.Points(P.byId[9]) == "0", "points read -N, +N and 0")
 
 -- ---- the page ----
@@ -133,15 +135,6 @@ CharacterCreate_Back()
 check(backs == 0 and not FatePageReview:IsShown() and FatePage_Open(), "Back closes the summary first")
 CharacterCreate_Okay(); CharacterCreate_Okay()
 check(okayBuild == "2,126,130,145", "the build goes out ascending")
-
--- The class decides what can be picked.
-classFile = "MAGE"; fire()
-FatePageList._scripts.OnMouseWheel(FatePageList, 100); scrollTo(161)
-for i = 1, 11 do local row = _G["FatePageRow" .. i] if row.trait and row.trait.id == 161 then
-    check(row.mark._text == "FLAW", "Unfocused Mage is open to a mage") end end
-classFile = "WARRIOR"; fire()
-for i = 1, 11 do local row = _G["FatePageRow" .. i] if row.trait and row.trait.id == 161 then
-    check(row.mark._text == "UNAVAILABLE", "and closed to a warrior") end end
 
 -- Back leaves Fate first, then goes to the stock handler.
 CharacterCreate_Back()

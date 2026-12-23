@@ -148,9 +148,7 @@ function X.Open()
     EsteriaPerks_RequestTraits();
     if not X.snap then return; end -- shown once the server has answered
     if not dialog then Build(); end
-    local _, class = UnitClass("player");
     dialog.armed, dialog.message = false, nil;
-    dialog.picker:SetClass(class);
     dialog.picker:SetChosen(X.snap.ids);
     dialog:Show();
     Paint();
