@@ -7414,24 +7414,6 @@ int32_t Spell_C_WasItemRecentlyUsed(int32_t itemId) {
     return 0;
 }
 
-// VERIFY: 35a53b59 auto
-// OFFSET: 0x007FFD60
-static int32_t FindAmmoByType(const CGItem_C* item, void* param) {
-    AmmoSearch* search = static_cast<AmmoSearch*>(param);
-
-    if (item->GetClassID() == 6 && item->GetSubtypeID() == search->m_ammoType) {
-        if (!search->m_ammoId || item->m_obj->m_entryID == search->m_ammoId) {
-            search->m_item = item;
-            return 1;
-        }
-    } else if (const_cast<CGItem_C*>(item)->GetBag() && search->m_item) {
-        search->m_item = const_cast<CGItem_C*>(item)->GetBag()->FindItem(FindAmmoByType, search, 0);
-        return 1;
-    }
-
-    return 0;
-}
-
 // VERIFY: 58b676ca manual
 // OFFSET: 0x007FFDE0
 bool Spell_C_IsActivePlayerCasting() {
@@ -7589,57 +7571,8 @@ bool Spell_C_HaveEquippedSpellItems(CGUnit_C* unit, const SpellRec* spell, bool 
         return false;
     }
 
-    if (!checkAmmo) {
-        return true;
-    }
-
-    uint32_t count = g_itemSubClassDB.m_numRecords;
-
-    for (uint32_t i = 0; i < count; i++) {
-        ItemSubClassRec* subClass = g_itemSubClassDB.GetRecordByIndex(i);
-
-        if (subClass->m_classID == item->GetClassID() && subClass->m_subClassID == item->GetSubtypeID()) {
-            if (subClass->m_flags & 0x10) {
-                return true;
-            }
-
-            break;
-        }
-    }
-
-    WOWGUID none = { 0 };
-    ItemStats_C* stats = g_itemDBCache.GetRecord(item->m_obj->m_entryID, none, nullptr, nullptr, false);
-
-    if (!stats) {
-        return true;
-    }
-
-    int32_t ammoType = stats->m_ammoType;
-
-    if (!ammoType) {
-        return true;
-    }
-
-    if (!CGCharacterInfo::GetActivePlayerAmmoID(player)) {
-        if (report) {
-            Spell_C_SpellFailed(cast, spell, 52, ammoType, -1, false);
-        }
-
-        return false;
-    }
-
-    AmmoSearch search;
-    search.m_ammoType = ammoType;
-    search.m_ammoId = CGCharacterInfo::GetActivePlayerAmmoID(player);
-    search.m_item = nullptr;
-
-    if (!player->m_bag.FindItem(FindAmmoByType, &search, 0)) {
-        if (report) {
-            Spell_C_SpellFailed(cast, spell, 52, ammoType, -1, false);
-        }
-
-        return false;
-    }
+    // Esteria: bows, guns and crossbows need no ammunition; the server adds its damage.
+    (void)checkAmmo;
 
     return true;
 }
