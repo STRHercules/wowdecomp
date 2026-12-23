@@ -22259,6 +22259,15 @@ void CGUnit_C::UpdateSwimmingStatus(uint32_t time, int32_t a3) {
         return;
     }
 
+    // Not in the original (Esteria): ships walk on water, a swimming one would dive.
+    if (this->m_movementData.FloatShip()) {
+        if (this->m_movement->m_flags & 0x200000) {
+            this->StopSwimming(time, a3);
+        }
+
+        return;
+    }
+
     int32_t liquidType;
     float height;
     int32_t liquidFlags;

@@ -32,6 +32,7 @@
 #include "WoW/Source/ObjectMgrClient/CClientObjCreate.h"
 #include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
 #include "WoW/Source/UIUtil/InputControl.h"
+#include "WoW/Source/Object/ObjectClient/ShipRig.h"
 #include "WoW/Source/WorldClient/World.h"
 #include "WoW/Source/WowSvcs/WowSvcsClient/ClientServices.h"
 
@@ -4245,6 +4246,28 @@ transport:
     return elapsed;
 }
 
+// Not in the original binary (Esteria): a hull stays on the water's surface, whatever it ran into. True for ships.
+bool CMovement_C::FloatShip() {
+    if (ShipIndex(this->m_unit->m_obj->m_entryID) < 0) {
+        return false;
+    }
+
+    // Reaches 8 yards under the keel, so a hull that climbed another one comes down again.
+    C3Vector probe(this->m_position.x, this->m_position.y, this->m_position.z - 8.0f);
+    int32_t type;
+    float level;
+
+    if (!this->m_transportGuid && !this->IsOnSpline() && World::QueryLiquidStatus(&probe, &type, &level)) {
+        this->m_position.z = level;
+
+        if (this->m_flags & MOVEMENTFLAG_FALLING) {
+            this->StopFalling();
+        }
+    }
+
+    return true;
+}
+
 // VERIFY: 9ba90a88 manual
 // OFFSET: 0x00762E00
 uint32_t CMovement_C::CollideRequestMove(uint32_t time, uint32_t elapsed, C3Vector move) {
@@ -4376,6 +4399,7 @@ groundNormal:
     }
 
 done:
+    this->FloatShip();
     this->ValidateWorldPosition(CPassenger::GetPosition(this->m_position));
     return consumed;
 }

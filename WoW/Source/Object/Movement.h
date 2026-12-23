@@ -276,6 +276,7 @@ class CMovement_C : public CMovementShared {
     int32_t AttemptStepUp(const C2Vector& direction, C3Vector normal);
     uint32_t TraceSurface(uint32_t time, uint32_t elapsed, float distance, const C2Vector& direction);
     uint32_t HoverMove(uint32_t time, uint32_t elapsed, float distance, C3Vector direction);
+    bool FloatShip();
     uint32_t CollideRequestMove(uint32_t time, uint32_t elapsed, C3Vector move);
     void OnSplineStop(uint32_t time);
     void SkipTime(uint32_t time);
