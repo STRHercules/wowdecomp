@@ -1,0 +1,4 @@
+## Interface: 30300
+## Title: Esteria Unstuck
+## Notes: /unstuck sends you to your inn, even when dead. 30 minute cooldown.
+EsteriaUnstuck.lua
