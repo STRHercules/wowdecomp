@@ -337,7 +337,9 @@ void CMapArea::ProcessIffChunks() {
     this->m_modelFilenamesOffsets = reinterpret_cast<uint32_t*>(&reinterpret_cast<SIffChunk*>(header + this->m_header->m_mmid)->m_data);
     this->m_wmoFilenamesOffsets = reinterpret_cast<uint32_t*>(&reinterpret_cast<SIffChunk*>(header + this->m_header->m_mwid)->m_data);
 
-    if (this->m_header->m_flags & 0x1) {
+    // Esteria: not on the joined seas. The islands' and Northrend's flight boxes fold shut along their edges, which
+    // put invisible walls for flyers in the open water between maps.
+    if ((this->m_header->m_flags & 0x1) && !SeamlessOceanMap()) {
         this->m_flyingBbox = reinterpret_cast<int16_t*>(&reinterpret_cast<SIffChunk*>(header + this->m_header->m_mfbo)->m_data);
     }
 

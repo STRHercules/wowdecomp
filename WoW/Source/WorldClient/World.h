@@ -591,5 +591,7 @@ extern int32_t s_disableAreaAmbient;
 bool SeamlessOceanBlocks(const C3Vector& from, const C3Vector& to);
 // The other map of `map`'s coordinate frame from oceanMaps ("map:sibling"), or -1.
 int32_t SeamlessOceanSibling(uint32_t map);
+// Whether the current map is one of the oceanMaps.
+bool SeamlessOceanMap();
 
 #endif

@@ -96,6 +96,11 @@ static bool OceanMap(int32_t* sibling) {
     return OceanMapEntry(ClntObjMgrGetMapID(), sibling);
 }
 
+bool SeamlessOceanMap() {
+    int32_t sibling;
+    return OceanMapEntry(s_mapId, &sibling);
+}
+
 int32_t SeamlessOceanSibling(uint32_t map) {
     int32_t sibling = -1;
     return OceanMapEntry(map, &sibling) ? sibling : -1;
