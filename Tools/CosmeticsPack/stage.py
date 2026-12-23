@@ -92,7 +92,7 @@ def merge_registry(base, additions, fields, string_fields):
 
 def spell_row():
     row = [0]*234
-    row[0], row[28], row[46], row[68], row[71], row[86], row[133], row[224] = (
+    row[0], row[28], row[46], row[68], row[71], row[86], row[133], row[225] = (
         USE_SPELL, 1, 1, 0xffffffff, 3, 1, 1, 1)
     return row
 
