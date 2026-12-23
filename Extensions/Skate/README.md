@@ -268,6 +268,8 @@ The structural planner now selects the co-located direct child with greater
 rotation-track coverage for the ankle role. The passive wrapper retains the
 shin's palette; binding also refuses to copy its descendant foot's rotation back
 onto that wrapper. Selection uses loaded track metadata, not model/race/bone IDs.
+When a leg carries the thigh, knee and ankle key bones (56/58/59, 55/57/60), those win: Vulpera legs have
+hip and mid-shin helpers that the tree walk took for joints.
 Ordinary donor mapping and synthetic/default metadata retain their previous path.
 
 The private skin fixture contains 27,365 real lower-leg vertices; 13,588 have

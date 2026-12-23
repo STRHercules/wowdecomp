@@ -178,6 +178,15 @@ inline const char* Structural(const SourceBone* bones, uint32_t count, const uin
             int32_t joint = r.bone[legs[side][j-1]] >= 0 ? t.Next(r.bone[legs[side][j-1]]) : -1;
             r.bone[legs[side][j]] = j==2 ? t.RotationJoint(joint) : joint;
         }
+        // Retail rigs tag thigh, knee and ankle. Vulpera also have a hip and a mid-shin helper in the chain, which
+        // the walk above takes for joints: the foot then bends at the knee.
+        const uint32_t tags[2][3] = {{56,58,59},{55,57,60}};
+        const int32_t hip = key(tags[side][0]), knee = key(tags[side][1]), ankle = key(tags[side][2]);
+        if (hip >= 0 && knee >= 0 && ankle >= 0 && hip != knee && knee != ankle
+            && t.Ancestor(thigh[side], hip) && t.Ancestor(hip, knee) && t.Ancestor(knee, ankle)) {
+            r.bone[legs[side][0]] = hip; r.bone[legs[side][1]] = knee;
+            r.bone[legs[side][2]] = ankle; r.bone[legs[side][3]] = t.Next(ankle);
+        }
     }
     return Check(bones, count, r);
 }

@@ -1108,12 +1108,13 @@ public:
             auto event = sExtensionMgr->GetFrameScriptEventIndex("WRATH_SKATE_PAD_CHANGED");
             if (event != UINT32_MAX) FrameScript_SignalEvent(event,"%d",connected);
         }
-        // Typing in an edit box (chat) must not steer the board.
-        if (!connected && focused && !CSimpleEditBox::s_currentFocus) {
+        // Typing in an edit box (chat) must not steer the board. A key overrides the pad only while it is held, and an
+        // idle pad must not block the keyboard: Wine can list a device that is not a gamepad as one.
+        if (focused && !CSimpleEditBox::s_currentFocus) {
             if (Down('W') || Down(VK_UP)) state.pad.buttons |= 0x1000;
             if (Down('S') || Down(VK_DOWN)) state.pad.buttons |= 0x2000;
             const bool left = Down('A') || Down(VK_LEFT), right = Down('D') || Down(VK_RIGHT);
-            state.pad.lx = left == right ? 0 : left ? -32767 : 32767;
+            if (left != right) state.pad.lx = left ? -32767 : 32767;
             // Space: hold to crouch (stick down), release to pop (stick flicked up for 120 ms), like the donor's ollie key.
             const bool space = Down(VK_SPACE);
             if (spaceHeld_ && !space) popUntil_ = GetTickCount() + 120;
@@ -1121,9 +1122,9 @@ public:
             const bool flick = !space && static_cast<LONG>(GetTickCount() - popUntil_) < 0;
             // Z/X: a half tilt down/up, which the engine reads as a manual/nose manual.
             const int16_t tilt = Down('Z') == Down('X') ? 0 : Down('Z') ? -14000 : 17000;
-            state.pad.ry = space ? -32767 : flick ? 32767 : tilt;
+            if (space || flick || tilt) state.pad.ry = space ? -32767 : flick ? 32767 : tilt;
             // Q/E held through the pop: flip left/right (right stick X). A crouch that is already sideways never pops.
-            if (flick) state.pad.rx = Down('Q') == Down('E') ? 0 : Down('Q') ? -32767 : 32767;
+            if (flick && Down('Q') != Down('E')) state.pad.rx = Down('Q') ? -32767 : 32767;
         }
         auto* self = ClntObjMgrGetActivePlayerObj();
         const bool held = self && self->HasAuraBySpellId(SkateboardAura);

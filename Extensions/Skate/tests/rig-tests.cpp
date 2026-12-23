@@ -110,6 +110,27 @@ int main() {
         assert(bound.entries[bound.slot[17]].source!=bound.entries[bound.slot[16]].source);
         ++checks;
     }
+    // Vulpera: a hip helper above the thigh and one halfway down the shin. The tagged joints are the leg; the helpers
+    // follow the pelvis and the knee.
+    {
+        auto helped=Humanoid(); helped.resize(14); // drop the legs and the finger
+        for (int side=0;side<2;++side) {
+            const float y=side?-.1f:.1f; const int32_t at=int32_t(helped.size()); // 14 left, 20 right
+            const int32_t tag[3]={side?55:56,side?57:58,side?60:59};
+            const SourceBone leg[]={{-1,1,0x200,{0,y*.5f,1.f}},{tag[0],at,0x200,{0,y,.9f}},{tag[1],at+1,0x200,{0,y,.55f}},
+                {-1,at+2,0x200,{0,y,.33f}},{tag[2],at+3,0x200,{0,y,.1f}},{-1,at+4,0x200,{.15f,y,.02f}}};
+            helped.insert(helped.end(),std::begin(leg),std::end(leg));
+        }
+        const auto helpedKeys=Keys(helped,80);
+        skaterig::Roles roles; static skaterig::Rig planned; skaterig::Pose bound;
+        assert(!skaterig::Structural(helped.data(),uint32_t(helped.size()),helpedKeys.data(),80,roles));
+        const int32_t left[]={15,16,18,19}; const unsigned l[]={7,14,20,32},r[]={8,15,22,33};
+        for (int i=0;i<4;++i) assert(roles.bone[l[i]]==left[i] && roles.bone[r[i]]==left[i]+6);
+        assert(!skaterig::Reduce(helped.data(),uint32_t(helped.size()),roles,planned));
+        assert(skaterig::Bind(helped.data(),uint32_t(helped.size()),planned,bound));
+        assert(bound.entries[bound.slot[17]].source==bound.entries[bound.slot[16]].source);
+        assert(bound.entries[bound.slot[14]].source==bound.entries[bound.slot[1]].source); ++checks;
+    }
     // Unmapped bones (fingers, helpers, anything outside the model) keep the stock local.
     float stock[16]; for (int i=0;i<16;++i) stock[i]=local[i]=float(i);
     assert(!skaterig::Apply(pose,22,local) && !memcmp(local,stock,sizeof(stock))); ++checks;
@@ -211,7 +232,7 @@ int main() {
         assert(RoleBone(rig,4)==16 && RoleBone(rig,9)==23 && RoleBone(rig,16)==39); ++checks;               // chest, neck, head
         assert(RoleBone(rig,10)==21 && RoleBone(rig,11)==22 && RoleBone(rig,17)==27 && RoleBone(rig,18)==28); ++checks;
         assert(RoleBone(rig,7)==6 && RoleBone(rig,8)==5 && RoleBone(rig,14)==13 && RoleBone(rig,15)==12); ++checks; // thighs, knees
-        assert(RoleBone(rig,20)==19 && RoleBone(rig,22)==18 && RoleBone(rig,32)==32 && RoleBone(rig,33)==31); ++checks; // ankles, toes
+        assert(RoleBone(rig,20)==26 && RoleBone(rig,22)==25 && RoleBone(rig,32)==32 && RoleBone(rig,33)==31); ++checks; // ankles, toes
         for (unsigned side=0;side<2;++side) {
             const auto u=rb[RoleBone(rig,17+side)].pivot,e=rb[RoleBone(rig,30+side)].pivot,h=rb[RoleBone(rig,36+2*side)].pivot;
             assert(u.z>e.z && e.z>h.z && (side ? h.y<e.y : h.y>e.y));                                        // arm hangs down and out
