@@ -785,6 +785,7 @@ class CGUnit_C : public CGObject_C, public CGUnit {
     bool CanAssist(const CGUnit_C* unit, bool ignoreFlags) const;
     bool CanAttackNow(const CGUnit_C* unit) const;
     bool CanCooperate(const CGUnit_C* unit) const;
+    bool CanSocialize(const CGUnit_C* unit) const;
     void HandleNPCFeedback();
     CVehicleCamera_C* CreateVehicleCamera();
     bool IsOutdoors() const;

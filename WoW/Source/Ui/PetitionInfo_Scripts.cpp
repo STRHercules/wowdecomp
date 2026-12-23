@@ -195,7 +195,7 @@ static int32_t Script_OfferPetition(lua_State* L) {
         return 0;
     }
 
-    if (!player->CanCooperate(target)) {
+    if (!player->CanSocialize(target)) {
         CGGameUI::DisplayError(ERR_GUILD_NOT_ALLIED);
         return 0;
     }

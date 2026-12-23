@@ -13463,6 +13463,19 @@ bool CGUnit_C::CanCooperate(const CGUnit_C* unit) const {
     return !this->CanAttack(unit);
 }
 
+// Esteria: trade, invite, inspect and the like treat all players as one faction. Battlegrounds and arenas keep the
+// stock rule, and so does everything about combat, which still asks CanCooperate and CanAttack.
+bool CGUnit_C::CanSocialize(const CGUnit_C* unit) const {
+    MapRec* map = g_mapDB.GetRecord(CGGameUI::m_iCurrentMapID);
+    bool inMatch = map && (map->m_instanceType == 3 || map->m_instanceType == 4);
+
+    if (!inMatch && unit != this && (this->m_obj->m_type & TYPEMASK_PLAYER) && (unit->m_obj->m_type & TYPEMASK_PLAYER)) {
+        return true;
+    }
+
+    return this->CanCooperate(unit);
+}
+
 // VERIFY: 3e3b824a manual
 // OFFSET: 0x0072A680
 void CGUnit_C::HandleNPCFeedback() {

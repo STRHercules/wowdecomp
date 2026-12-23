@@ -89,6 +89,18 @@ def patched_dragonui(client):
     return out
 
 
+def patched_unit_popup(client):
+    """The portrait menu hides Inspect and Compare Achievements for anyone attackable. UnitCanCooperate is true for
+    every player outside a match (CGUnit_C::CanSocialize), so asking it too keeps them for players of any faction."""
+    name = "Interface" + B + "FrameXML" + B + "UnitPopup.lua"
+    text = mpq_extract.MPQ(os.path.join(client, "Data", "enUS", "patch-enUS-3.MPQ")).read_file(name)[0].decode("utf-8")
+    old = 'if ( not dropdownMenu.unit or UnitCanAttack("player", dropdownMenu.unit) ) then'
+    if text.count(old) != 1:
+        raise SystemExit(f"UnitPopup.lua: expected 1 match of the inspect rule, found {text.count(old)}")
+    new = 'if ( not dropdownMenu.unit or (canCoop == 0 and UnitCanAttack("player", dropdownMenu.unit)) ) then'
+    return {name: text.replace(old, new).encode("utf-8")}
+
+
 def sheet(draw_icon):
     """Four 64x82 cells (up, mouseover, down, disabled) on a 256x128 sheet, drawn at 4x and reduced."""
     S = 4
@@ -296,6 +308,7 @@ def main():
     args = ap.parse_args()
 
     entries = patched_dragonui(args.client)
+    entries.update(patched_unit_popup(args.client))
     entries[DUI + "modules" + B + "esteria_microbuttons.lua"] = (REPO / "Addons" / "EsteriaShell" / "esteria_microbuttons.lua").read_bytes()
     entries[DUI + "Textures" + B + "Micromenu" + B + "esteria-transmog.tga"] = tga(sheet(tunic))
     entries[DUI + "Textures" + B + "Micromenu" + B + "esteria-ship.tga"] = tga(sheet(ship))

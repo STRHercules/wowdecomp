@@ -2988,7 +2988,7 @@ int32_t CGGameUI::OnSpriteLeftClick(WOWGUID guid) {
         if (object->m_obj->m_type & TYPEMASK_PLAYER) {
             if (player->IsDeadOrGhost()) {
                 CGGameUI::DisplayError(ERR_PLAYER_DEAD);
-            } else if (!player->CanCooperate(static_cast<CGUnit_C*>(object))) {
+            } else if (!player->CanSocialize(static_cast<CGUnit_C*>(object))) {
                 CGGameUI::DisplayError(ERR_PLAYER_WRONG_FACTION);
             } else if (!CGTradeInfo::m_tradingPlayer) {
                 CGTradeInfo::InitiateTrade(guid, 1);
@@ -4150,7 +4150,7 @@ bool CGGameUI::CanInspect(CGUnit_C* unit) {
         return false;
     }
 
-    if (!(unit->m_obj->m_type & TYPEMASK_PLAYER) || player->CanAttack(unit)) {
+    if (!(unit->m_obj->m_type & TYPEMASK_PLAYER) || (player->CanAttack(unit) && !player->CanSocialize(unit))) {
         return false;
     }
 
@@ -7011,7 +7011,7 @@ void CGGameUI::UpdateInteractTarget() {
     if (type & TYPEMASK_UNIT) {
         CGUnit_C* unit = static_cast<CGUnit_C*>(object);
 
-        if (((type & TYPEMASK_PLAYER) && player->m_obj->m_guid != object->m_obj->m_guid && !player->CanCooperate(unit)) || (!(object->m_obj->m_type & TYPEMASK_PLAYER) && !player->CanInteract(unit))) {
+        if (((type & TYPEMASK_PLAYER) && player->m_obj->m_guid != object->m_obj->m_guid && !player->CanSocialize(unit)) || (!(object->m_obj->m_type & TYPEMASK_PLAYER) && !player->CanInteract(unit))) {
             clear = true;
         }
     }

@@ -4856,7 +4856,7 @@ static int32_t Script_DropItemOnUnit(lua_State* L) {
             }
 
             player->AutoEquipCursorItem(0);
-        } else if (player && player->CanCooperate(unit)) {
+        } else if (player && player->CanSocialize(unit)) {
             if (unit->m_obj->m_guid == CGTradeInfo::m_tradingPlayer) {
                 CGTradeInfo::AddCursorItem(item->IsBound());
             } else if (!CGTradeInfo::m_tradingPlayer) {
@@ -5640,7 +5640,7 @@ static int32_t Script_InitiateTrade(lua_State* L) {
         return 0;
     }
 
-    if (player->CanCooperate(target)) {
+    if (player->CanSocialize(target)) {
         CGTradeInfo::InitiateTrade(guid, 0);
     } else {
         CGGameUI::DisplayError(ERR_PLAYER_WRONG_FACTION);
@@ -5664,7 +5664,7 @@ static int32_t Script_CanInspect(lua_State* L) {
         if (unit) {
             CGPlayer_C* player = ClntObjMgrGetActivePlayerObj();
 
-            if (player && (unit->m_obj->m_type & TYPEMASK_PLAYER) && !player->CanAttack(unit)) {
+            if (player && (unit->m_obj->m_type & TYPEMASK_PLAYER) && (!player->CanAttack(unit) || player->CanSocialize(unit))) {
                 C3Vector unitPosition = unit->GetPosition();
                 C3Vector delta = player->GetPosition() - unitPosition;
 
