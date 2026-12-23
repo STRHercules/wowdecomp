@@ -1333,6 +1333,26 @@ int32_t CM2Shared::InitializeSkinProfile() {
 
         this->m_wideVertexStarts = starts;
         this->m_maxInstances = 1;
+    } else {
+        // Esteria: a skin from another build of the model can name vertices this one lacks; reading them crashed.
+        // Pointing them all at vertex 0 leaves their triangles empty.
+        const uint32_t modelVertices = this->m_data->m_vertices.m_count;
+        uint32_t missing = 0;
+
+        for (uint32_t i = 0; i < skinData->m_vertices.m_count; i++) {
+            if (skinData->m_vertices[i] >= modelVertices) {
+                skinData->m_vertices[i] = 0;
+                missing++;
+            }
+        }
+
+        if (missing) {
+            DebugLog("Skin does not match its model, %u vertices missing: %s", missing, this->m_fileName);
+
+            if (!modelVertices) {
+                return 0;
+            }
+        }
     }
 
     uint32_t size = sizeof(M2SkinSection) * skinData->m_skinSections.m_count;
