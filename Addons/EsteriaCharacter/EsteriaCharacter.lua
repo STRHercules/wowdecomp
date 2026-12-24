@@ -867,6 +867,22 @@ local function factions()
     return out, groups
 end
 
+-- The rows of the faction list: one group, or every match under its group's heading.
+local function factionRows(list, group, query)
+    local rows, last = {}, nil
+    for _, e in ipairs(list) do
+        local ok = query ~= "" and e.name:lower():find(query, 1, true) or query == "" and (group == nil or e.group == group)
+        if ok then
+            if e.group ~= last and e.group ~= "" and (query ~= "" or group == nil) then
+                rows[#rows + 1] = { name = e.group, subHeader = true }
+            end
+            last = e.group
+            rows[#rows + 1] = e
+        end
+    end
+    return rows
+end
+
 local function standingColor(standing)
     local c = FACTION_BAR_COLORS and FACTION_BAR_COLORS[standing or 4]
     return c and { c.r, c.g, c.b } or ES.GOLD
@@ -920,12 +936,7 @@ end
 
 local function paintReputation(p)
     local list, groups = factions()
-    local query = p.search:GetText():lower()
-    local rows = {}
-    for _, e in ipairs(list) do
-        local ok = query ~= "" and e.name:lower():find(query, 1, true) or query == "" and (p.group == nil or e.group == p.group)
-        if ok then rows[#rows + 1] = e end
-    end
+    local rows = factionRows(list, p.group, p.search:GetText():lower())
     paintRail(p, groups, #list, "All factions")
     p.list.data = rows; p.list:Refresh()
     local d, e = p.detail, nil
@@ -1456,7 +1467,7 @@ if CharacterFrame then
 end
 
 EsteriaCharacter_Test = { statSections = statSections, averageItemLevel = averageItemLevel, itemDetails = itemDetails,
-                          factions = factions, skills = skills, currencies = currencies, titleRows = titleRows,
+                          factions = factions, factionRows = factionRows, skills = skills, currencies = currencies, titleRows = titleRows,
                           selected = selected, panes = panes, setOpt = function(k, v) setOpt(k, v) end,
                           popout = function() return popout end,
                           refresh = function() dirty = true; if frame then frame:GetScript("OnUpdate")(frame) end end }

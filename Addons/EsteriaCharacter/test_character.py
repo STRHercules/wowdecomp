@@ -198,6 +198,17 @@ assert(#titles == 3 and titles[3].name == "the Immortal", "titles: none + known,
 
 local facs, groups = T.factions()
 assert(expandedWrath and #groups == 2 and groups[1].count == 1, "collapsed header expanded, grouped")
+-- The Burning Crusade's factions sit under their own heading, not the Classic subheading above them.
+local rowNames = function(...)
+  local out = {}
+  for _, r in ipairs(T.factionRows(...)) do out[#out + 1] = (r.subHeader and "#" or "") .. r.name end
+  return table.concat(out, ",")
+end
+local sample = { { name = "Argent Dawn", group = "Classic" }, { name = "Steamwheedle Cartel", group = "Classic", subHeader = true },
+  { name = "Ratchet", group = "Classic" }, { name = "Honor Hold", group = "The Burning Crusade" } }
+assert(rowNames(sample, nil, "") == "#Classic,Argent Dawn,#Steamwheedle Cartel,Ratchet,#The Burning Crusade,Honor Hold")
+assert(rowNames(sample, "The Burning Crusade", "") == "Honor Hold", "a picked group needs no heading")
+assert(rowNames(sample, "Classic", "honor") == "#The Burning Crusade,Honor Hold", "search looks in every group")
 local skillList = T.skills()
 assert(#skillList == 2 and skillList[2].modifier == 5)
 local cur = T.currencies()
