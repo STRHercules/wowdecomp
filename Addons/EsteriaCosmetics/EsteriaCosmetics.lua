@@ -627,6 +627,7 @@ local function build()
         if ManastormTransmog_Hide and not ManastormTransmog_Hide() then return end
         hide(self)
     end
+    frame.CombatHide=hide
     frame:SetScript("OnShow",function() learnedSpells=spellbook();EsteriaCollections_RefreshCompanions(); send("sync"); skateSend("state"); selectTab(tab) end)
     frame:SetScript("OnHide",function()
         if EsteriaEmotesFrame then EsteriaEmotesFrame:Hide() end
@@ -697,7 +698,7 @@ if not _G.CosmeticsMicroButton and MainMenuBarArtFrame then
 end
 
 local events=CreateFrame("Frame")
-for _,event in ipairs({"PLAYER_LOGIN","CHAT_MSG_ADDON","SPELLS_CHANGED","UNIT_AURA","PLAYER_REGEN_ENABLED","PLAYER_EQUIPMENT_CHANGED","BAG_UPDATE","COMPANION_LEARNED","COMPANION_UNLEARNED","COMPANION_UPDATE"}) do events:RegisterEvent(event) end
+for _,event in ipairs({"PLAYER_LOGIN","CHAT_MSG_ADDON","SPELLS_CHANGED","UNIT_AURA","PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED","PLAYER_EQUIPMENT_CHANGED","BAG_UPDATE","COMPANION_LEARNED","COMPANION_UNLEARNED","COMPANION_UPDATE"}) do events:RegisterEvent(event) end
 events:SetScript("OnEvent",function(_,event,prefix,message,_,sender)
     if event=="PLAYER_LOGIN" then
         EsteriaCosmeticsDB=EsteriaCosmeticsDB or {}; db=EsteriaCosmeticsDB; db.favorites=db.favorites or {}
@@ -713,7 +714,9 @@ events:SetScript("OnEvent",function(_,event,prefix,message,_,sender)
         refresh();return
     elseif event=="BAG_UPDATE" then if frame and frame:IsShown() and tab=="Hearthstones" then send("sync") end; if frame and frame:IsShown() and tab=="Skate" then skateSend("state") end;return
     elseif event=="UNIT_AURA" then if prefix=="player" then refresh() end; return
-    elseif event=="PLAYER_REGEN_ENABLED" then refresh(); return end
+    elseif event=="PLAYER_REGEN_ENABLED" then refresh(); return
+    -- The secure buttons lock the window open during combat; this event is the last moment it can still be hidden.
+    elseif event=="PLAYER_REGEN_DISABLED" then if frame then frame:CombatHide() end; return end
     if event=="PLAYER_EQUIPMENT_CHANGED" then
         if frame and frame:IsShown() and (tab=="Backpacks" or tab=="Weapons") then
             stage.model.row=nil; refresh(); send("sync")

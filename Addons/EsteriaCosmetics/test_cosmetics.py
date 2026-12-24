@@ -157,8 +157,14 @@ end
 local spellButton
 for _,f in ipairs(regions) do if f.attributes.type=="macro" and f.attributes.macrotext:find("/cast",1,true) then spellButton=f end end
 assert(spellButton and spellButton.attributes.macrotext:find("/stopmacro [combat]",1,true))
+assert(EsteriaCosmeticsFrame:IsShown())
+ManastormTransmog_Hide=function() return false end -- unsaved outfit changes must not keep the window open either
+dispatch("PLAYER_REGEN_DISABLED")
+assert(not EsteriaCosmeticsFrame:IsShown(),"Entering combat closes the window")
+ManastormTransmog_Hide=nil
 combat=true
 EsteriaCosmetics_Toggle("Backpacks")
+assert(not EsteriaCosmeticsFrame:IsShown())
 dispatch("UNIT_AURA","player")
 combat=false
 dispatch("PLAYER_REGEN_ENABLED")
@@ -180,7 +186,7 @@ EsteriaCosmetics_Toggle("Emotes")
 assert(EsteriaSpellEmotesFrame:IsShown() and not EsteriaEmotesFrame:IsShown())
 assert(EsteriaSpellEmotesFrame:GetParent():GetParent()==EsteriaCosmeticsFrame)
 local found
-for _,f in ipairs(regions) do if type(f.text)=="string" and f.text:find("^2 emotes .* 0 on your wheel$") then found=true end end
+for _,f in ipairs(regions) do if type(f.text)=="string" and f.text:find("^2 / %d+ emotes .* 0 on your wheel$") then found=true end end
 assert(found)
 local function under(f,root) while f do if f==root then return true end; f=rawget(f,"parent") end end
 local slots={}
@@ -506,7 +512,7 @@ assert(EsteriaEmotesFrame:IsShown() and not EsteriaSpellEmotesFrame:IsShown())
     lua.execute('''local win; local pending=false
         local function BuildWindow()
             win=CreateFrame("Frame","ManastormTransmogFrame",UIParent);win:SetSize(1400,800);win:Hide()
-            win.cosmeticsClose=CreateFrame("Button",nil,win)
+            win.cosmeticsClose=CreateFrame("Button",nil,win); win.scaleGrip=CreateFrame("Button",nil,win)
             local hide=win.Hide;win.Hide=function(self)if not pending then hide(self) end end
         end
         function testPending(value)pending=value end
