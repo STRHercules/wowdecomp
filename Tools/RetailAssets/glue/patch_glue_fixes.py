@@ -4,6 +4,7 @@
                      descriptions for donor-cloned races); re-running replaces the earlier copy.
   GlueStrings.lua    the login box asks for an email address, but the server wants the account name.
   AccountLogin.lua   drops the unfinished "Starfield" login scene (a saved choice of it falls back to the default).
+  ECS_Roster.lua     the row that fades out on a delete stayed invisible for the character that takes its place.
   CharacterFacialHairStyles.dbc  a merge added a blank second variation-0 row for female Broken (race 14), so the
                      creator offered 8 horn slots for 7 styles: slot 1 could show no horns and slot 8 did not exist.
 
@@ -36,6 +37,12 @@ EMAIL_OLD = 'ENTER_EMAIL = "Enter your email address";'
 EMAIL_NEW = 'ENTER_EMAIL = "Enter your account name";'
 STARFIELD = '\t{ id = "bl", label = "Starfield", model = [[Environments\\Stars\\Stars.m2]] },\n'
 
+FADE_OLD = '''    anim.Fade(button, 0, startAlpha, C.DELETE_DURATION, function()
+        if ( onComplete )'''
+FADE_NEW = '''    anim.Fade(button, 0, startAlpha, C.DELETE_DURATION, function()
+        button:SetAlpha(1);   -- the next character reuses this row
+        if ( onComplete )'''
+
 
 def lines(text):
     return ("\r\n" if "\r\n" in text else "\n"), text.replace("\r\n", "\n")
@@ -62,6 +69,13 @@ def patch_login(text):
     return text.replace(STARFIELD, "").replace("\n", nl)
 
 
+def patch_roster(text):
+    nl, text = lines(text)
+    if FADE_NEW not in text and text.count(FADE_OLD) != 1:
+        raise SystemExit("ECS_Roster.lua: delete fade not found")
+    return text.replace(FADE_OLD, FADE_NEW).replace("\n", nl)
+
+
 def patch_facial_hair(data):
     """Drops female Broken's blank variation-0 row; the real one (geosets set) stays."""
     magic, count, fields, size, strings = struct.unpack("<4s4I", data[:20])
@@ -75,7 +89,7 @@ def patch_facial_hair(data):
 
 
 TEXT = {GLUE + "CharacterInfo.lua": patch_info, GLUE + "GlueStrings.lua": patch_strings,
-        GLUE + "AccountLogin.lua": patch_login}
+        GLUE + "AccountLogin.lua": patch_login, GLUE + "ECS_Roster.lua": patch_roster}
 ENTRIES = dict({name: (lambda fn: lambda data: fn(data.decode("utf-8")).encode("utf-8"))(fn) for name, fn in TEXT.items()},
                **{"DBFilesClient" + chr(92) + "CharacterFacialHairStyles.dbc": patch_facial_hair})
 
