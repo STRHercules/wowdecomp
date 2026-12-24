@@ -25,6 +25,9 @@ SThread ComSatThread::s_comsatThread;
 // STATIC: 0x00D37D84
 SEvent ComSatThread::s_threadShutdownEvent(0, 0);
 
+// Esteria: keep sending this long after the push-to-talk key is released, so the end of the last word gets out.
+static const uint32_t PUSH_TO_TALK_TAIL_MS = 250;
+
 // VERIFY: acb19d40 auto
 // OFFSET: 0x007DBA00
 static void QueryPushToTalkKey() {
@@ -61,7 +64,12 @@ static void QueryPushToTalkKey() {
         s_pushToTalkDown = s_voiceToggleOn;
     }
 
-    ComSatThread::s_comsat->LocalTalkerEnable(0, s_pushToTalkDown != 0);
+    static uint32_t s_lastDownTime = OsGetAsyncTimeMs() - PUSH_TO_TALK_TAIL_MS;
+    if (s_pushToTalkDown) {
+        s_lastDownTime = OsGetAsyncTimeMs();
+    }
+    bool tail = !s_voiceToggle && OsGetAsyncTimeMs() - s_lastDownTime < PUSH_TO_TALK_TAIL_MS;
+    ComSatThread::s_comsat->LocalTalkerEnable(0, s_pushToTalkDown || tail);
 }
 
 // VERIFY: 82445c21 auto

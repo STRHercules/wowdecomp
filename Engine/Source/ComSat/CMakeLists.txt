@@ -22,3 +22,13 @@ add_executable(ComSatOpusTest EXCLUDE_FROM_ALL
 
 target_compile_definitions(ComSatOpusTest PRIVATE _USE_MATH_DEFINES)
 target_link_libraries(ComSatOpusTest PRIVATE ComSat opus $<$<PLATFORM_ID:Windows>:ws2_32>)
+
+# Two voice stacks over localhost, no sound card: cmake --build <tree> --target ComSatVoiceLoopTest, then run it.
+if (WIN32)
+    add_executable(ComSatVoiceLoopTest EXCLUDE_FROM_ALL
+        tests/ComSatVoiceLoopTest.cpp
+    )
+
+    target_include_directories(ComSatVoiceLoopTest PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Source/SoundEngine/fmodex/src)
+    target_link_libraries(ComSatVoiceLoopTest PRIVATE ComSat opus ws2_32)
+endif ()

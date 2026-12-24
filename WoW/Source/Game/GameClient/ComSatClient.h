@@ -123,6 +123,7 @@ bool InboundChatVolumeHandler(CVar* var, const char* oldValue, const char* value
 bool OutboundChatVolumeHandler(CVar* var, const char* oldValue, const char* value, void* arg);
 bool PushToTalkButtonHandler(CVar* var, const char* oldValue, const char* value, void* arg);
 bool SelfMuteHandler(CVar* var, const char* oldValue, const char* value, void* arg);
+float ComSatClient_VoiceThreshold(int32_t mode);
 bool VoiceActivationSensitivityHandler(CVar* var, const char* oldValue, const char* value, void* arg);
 bool VoiceChatModeHandler(CVar* var, const char* oldValue, const char* value, void* arg);
 bool VoiceChatQualityHandler(CVar* var, const char* oldValue, const char* value, void* arg);

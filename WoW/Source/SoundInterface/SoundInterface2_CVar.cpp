@@ -146,8 +146,8 @@ void SI2::RegisterSoundEngineCVars() {
     CVar::Register("StartTalkingTime", "", 0, "1.0", nullptr, 5, false, nullptr, false);
     CVar::Register("StopTalkingDelay", "", 0, "0.0", nullptr, 5, false, nullptr, false);
     CVar::Register("StopTalkingTime", "", 0, "2.0", nullptr, 5, false, nullptr, false);
-    CVar::Register("OutboundChatVolume", "The software amplification factor (0.0 - 2.0)", 0, "1.0", OutboundChatVolumeHandler, 5, false, nullptr, false);
-    CVar::Register("InboundChatVolume", "The volume of all other chat you hear (0.0 - 1.0)", 0, "1.0", InboundChatVolumeHandler, 5, false, nullptr, false);
+    CVar::Register("OutboundChatVolume", "The software amplification factor (0.0 - 5.0)", 0, "1.0", OutboundChatVolumeHandler, 5, false, nullptr, false);
+    CVar::Register("InboundChatVolume", "The volume of all other chat you hear (0.0 - 1.0, 0.5 plays voices as sent)", 0, "0.75", InboundChatVolumeHandler, 5, false, nullptr, false);
     CVar::Register("VoiceChatMode", "Push to talk(0), voice activation(1), toggle(2) or always on(3)", 0, "0", VoiceChatModeHandler, 5, false, nullptr, false);
     CVar::Register("VoiceChatQuality", "Voice quality: low(0), normal(1) or high(2)", 0, "1", VoiceChatQualityHandler, 5, false, nullptr, false);
     CVar::Register("VoiceActivationSensitivity", "Sensitivity of the microphone (0.0 - 1.0)", 0, "0.4", VoiceActivationSensitivityHandler, 5, false, nullptr, false);

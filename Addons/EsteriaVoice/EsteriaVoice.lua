@@ -74,17 +74,20 @@ local function dropdown(text, x, y, width, choices, get, set)
 end
 
 local sliderCount = 0
-local function slider(text, cvar, x, y, lowText, highText)
+-- A volume slider (max given) shows its value as a percentage in its title.
+local function slider(text, cvar, x, y, lowText, highText, max)
     sliderCount = sliderCount + 1
     local s = CreateFrame("Slider", "EsteriaVoiceSlider" .. sliderCount, panel, "OptionsSliderTemplate")
     s:SetPoint("TOPLEFT", x, y)
     s:SetWidth(200)
-    s:SetMinMaxValues(0, 1)
+    s:SetMinMaxValues(0, max or 1)
     s:SetValueStep(0.05)
-    _G[s:GetName() .. "Text"]:SetText(text)
+    local title = _G[s:GetName() .. "Text"]
+    title:SetText(text)
     _G[s:GetName() .. "Low"]:SetText(lowText)
     _G[s:GetName() .. "High"]:SetText(highText)
     s:SetScript("OnValueChanged", function(self, value)
+        if max then title:SetText(string.format("%s: %d%%", text, value * 100 + 0.5)) end
         if not self.refreshing then SetCVar(cvar, string.format("%.2f", value)) end
     end)
     s.Refresh = function()
@@ -96,7 +99,12 @@ local function slider(text, cvar, x, y, lowText, highText)
 end
 
 -- Devices are listed by name. Picking one switches it now and saves its name, which the client reads at startup.
-local function deviceList(enumerate)
+-- Every VoiceEnumerate* call rescans all audio devices and stalls the client, so list them only when a dropdown is
+-- clicked, once per panel opening; the client keeps the current device's name in the CVar.
+local deviceLists = {}
+local function deviceList(cvar, enumerate)
+    if not panel:IsVisible() then return {} end -- UIDropDownMenu_Initialize also runs this at load
+    if deviceLists[cvar] then return deviceLists[cvar] end
     local list, i = {}, 0
     while true do
         local name = enumerate(i)
@@ -104,19 +112,21 @@ local function deviceList(enumerate)
         list[#list + 1] = { name, name }
         i = i + 1
     end
-    if #list == 0 then list[1] = { "", "Default (turn voice on to list devices)" } end
+    if #list == 0 then return { { "", "Default (turn voice on to list devices)" } } end
+    deviceLists[cvar] = list
     return list
 end
 
-local function deviceDropdown(text, x, enumerate, current, select, cvar)
-    return dropdown(text, x, -186, 220, function() return deviceList(enumerate) end, function()
-        local index = current()
-        return index and index >= 0 and enumerate(index) or GetCVar(cvar)
+local function deviceDropdown(text, x, enumerate, select, cvar)
+    local dd = dropdown(text, x, -186, 220, function() return deviceList(cvar, enumerate) end, function()
+        return GetCVar(cvar)
     end, function(name)
         if name == "" then return end
         select(name)
         SetCVar(cvar, name)
     end)
+    dd.Refresh = function() UIDropDownMenu_SetText(dd, GetCVar(cvar)) end
+    return dd
 end
 
 local title = label("Proximity Voice", 16, -16, "GameFontNormalLarge")
@@ -144,9 +154,9 @@ controls[#controls + 1] = dropdown("Audio quality", 300, -128, 180, {
     { "0", "Low (16 kbps, weak connections)" }, { "1", "Normal (32 kbps)" }, { "2", "High (48 kbps)" },
 }, function() return GetCVar("VoiceChatQuality") end, function(value) SetCVar("VoiceChatQuality", value) end)
 
-controls[#controls + 1] = deviceDropdown("Microphone", 0, VoiceEnumerateCaptureDevices, VoiceGetCurrentCaptureDevice,
+controls[#controls + 1] = deviceDropdown("Microphone", 0, VoiceEnumerateCaptureDevices,
     VoiceSelectCaptureDevice, "Sound_VoiceChatInputDriverName")
-controls[#controls + 1] = deviceDropdown("Speakers", 300, VoiceEnumerateOutputDevices, VoiceGetCurrentOutputDevice,
+controls[#controls + 1] = deviceDropdown("Speakers", 300, VoiceEnumerateOutputDevices,
     VoiceSelectOutputDevice, "Sound_VoiceChatOutputDriverName")
 
 -- Push-to-talk / toggle key: click, then press a key (with modifiers) or a mouse button; Escape cancels.
@@ -190,7 +200,7 @@ controls[#controls + 1] = keyButton
 
 local sensitivity = slider("Voice detection sensitivity", "VoiceActivationSensitivity", 316, -266, "Quiet", "Loud")
 controls[#controls + 1] = sensitivity
-controls[#controls + 1] = slider("Voice volume", "InboundChatVolume", 316, -320, "0%", "100%")
+controls[#controls + 1] = slider("Volume of other players", "InboundChatVolume", 316, -320, "0%", "100%", 1)
 
 -- Live microphone level.
 label("Microphone level", 16, -306, "GameFontNormalSmall")
@@ -206,8 +216,11 @@ meter:SetHeight(12)
 meter:SetWidth(1)
 local meterNote = label("", 16, -338, "GameFontDisableSmall")
 
-controls[#controls + 1] = option("Show a speaker icon above players who are talking", "heads", 16, -366)
-controls[#controls + 1] = option("Show my talking bar with microphone level", "bar", 16, -394)
+-- Boosts what your microphone sends; the meter above shows the result.
+controls[#controls + 1] = slider("Microphone volume", "OutboundChatVolume", 16, -374, "0%", "500%", 5)
+
+controls[#controls + 1] = option("Show a speaker icon above players who are talking", "heads", 16, -414)
+controls[#controls + 1] = option("Show my talking bar with microphone level", "bar", 16, -442)
 
 local function describe()
     if GetCVar("EnableVoiceChat") ~= "1" then
@@ -229,6 +242,7 @@ function panel.Refresh()
 end
 
 panel:SetScript("OnShow", function()
+    wipe(deviceLists)
     server.error = nil
     send("get")
     panel.Refresh()

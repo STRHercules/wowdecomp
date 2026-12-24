@@ -16,6 +16,12 @@ static int32_t s_jitterBufferSize = (ComSat::Sound::CODECOpus::s_sampleRate * Co
 // STATIC: 0x00D43998
 static int32_t s_frameTimeWindow = (ComSat::Sound::CODECOpus::s_sampleRate * ComSat::Sound::CODECOpus::s_bitsPerSample / 8 * 2) / ComSat::Sound::CODECOpus::s_bytesPerFrame;
 
+// Esteria: how long a missing frame is covered by the codec before the talker counts as silent (100 ms).
+static const int32_t CONCEAL_FRAMES = 5;
+
+// Esteria: packets further apart than this are a pause in talking, not a sign of the talker's clock speed.
+static const uint32_t TALK_PAUSE_MS = 500;
+
 // VERIFY: 83e2f3a6 auto
 // OFFSET: 0x0087F930
 ComSat::Sound::Manager::Callback::~Callback() {
@@ -342,6 +348,9 @@ void ComSat::Sound::Manager::SubmitIncomingFrameTimeData(uint64_t talker, uint16
     if (!this->m_remoteTalkers.Get(ComSat::MapKey<uint64_t>(talker), remote)) {
         return;
     }
+    if (remote->m_lastPacketTime && static_cast<int16_t>(sequence - remote->m_lastSequence) < 0) {
+        return; // Esteria: a packet that was overtaken says nothing about the talker's clock speed
+    }
     uint32_t lastTime = remote->m_lastPacketTime;
     if (lastTime && lastTime != this->m_currentTime) {
         double elapsed = static_cast<double>(this->m_currentTime) - lastTime;
@@ -350,7 +359,7 @@ void ComSat::Sound::Manager::SubmitIncomingFrameTimeData(uint64_t talker, uint16
         if (frames < 0) {
             frames += 0x10000;
         }
-        if (frames > 0 && lastSequence) {
+        if (frames > 0 && lastSequence && elapsed <= TALK_PAUSE_MS) {
             if (frames > s_frameTimeWindow) {
                 frames = s_frameTimeWindow;
             }
@@ -395,11 +404,16 @@ void ComSat::Sound::Manager::SubmitIncomingVoicePacket(uint64_t session, uint64_
     if (this->m_currentTime != remote->m_recenterTime && !reliable) {
         remote->m_recenterTime = this->m_currentTime;
         int32_t expected = cursor + this->m_sequenceDelay;
-        if (abs(target - expected) > 2) {
+        // Esteria: shift the buffer only when it has grown too long. Stock did it whenever a packet was 60 ms early or
+        // late, which cut speech on any uneven connection; late packets still in time are simply played in order.
+        if (target > expected + this->m_sequenceDelay) {
             int32_t delta = expected - target;
             target = expected;
             this->RecenterJitterBufferForRemoteTalker(talker, delta);
         }
+    }
+    if (target < cursor) {
+        return; // Esteria: too late to play; storing it would replay it a second later
     }
 store:
     int32_t index = (target < 0 ? 0 : target) % s_jitterBufferSize;
@@ -593,7 +607,8 @@ void ComSat::Sound::Manager::AssignTalkersToChannelsForLocalPlayer(uint8_t playe
             if (total) {
                 infos[c].m_talker = current.m_talker;
                 infos[c].m_session = current.m_session;
-                infos[c].m_active = best == session;
+                infos[c].m_heard = best == session;
+                infos[c].m_active = infos[c].m_heard || (current.m_active && current.m_holdFrames >= this->m_holdFrames - CONCEAL_FRAMES);
                 infos[c].m_holdFrames = current.m_holdFrames;
                 priorities[c] = total;
             }
@@ -650,6 +665,7 @@ void ComSat::Sound::Manager::AssignTalkersToChannelsForLocalPlayer(uint8_t playe
                 infos[replace].m_talker = talker;
                 infos[replace].m_session = best;
                 infos[replace].m_active = true;
+                infos[replace].m_heard = true;
             }
         }
     }
@@ -917,7 +933,7 @@ void ComSat::Sound::Manager::PlayVoiceDataForLocalPlayer(uint8_t player, int32_t
         channel.m_talker = infos[c].m_talker;
         channel.m_session = infos[c].m_session;
         channel.m_active = infos[c].m_active;
-        if (infos[c].m_active) {
+        if (infos[c].m_active && infos[c].m_heard) {
             channel.m_holdFrames = this->m_holdFrames;
         }
     }
@@ -968,7 +984,11 @@ void ComSat::Sound::Manager::PlayVoiceDataForLocalPlayer(uint8_t player, int32_t
         for (; slot != end; slot = (slot + 1) % s_jitterBufferSize) {
             VoicePacket* packet = &remote->m_packets[slot];
             if (!packet->m_valid) {
-                this->GenerateAndWriteSilenceToHeadsetDeviceBuffer(player, c, 1.0f, rate);
+                // Esteria: let the codec cover a lost frame instead of playing a hole.
+                VoicePacket lost = {};
+                uint32_t lostSize;
+                this->DecodeVoicePacket(player, c, &lost, &lostSize);
+                this->WriteVoiceDataToHeadsetDeviceBuffer(player, c, lostSize, rate);
                 continue;
             }
             uint32_t sequence = packet->m_sequence;

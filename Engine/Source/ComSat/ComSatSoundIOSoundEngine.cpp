@@ -1,5 +1,6 @@
 #include "Engine/Source/ComSat/ComSatSoundIOSoundEngine.h"
 #include "Engine/Source/ComSat/ComSatAllocator.h"
+#include "Engine/Source/ComSat/ComSatSoundGain.h"
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
 #include "Engine/Source/Storm/H/storm.h"
 #include "WoW/Source/Game/GameClient/ComSatClient.h"
@@ -35,6 +36,10 @@ ComSat::Sound::CaptureChannel::~CaptureChannel() {
 // OFFSET: 0x00887810
 void ComSat::Sound::CaptureChannel::ProcessData(int16_t* data, uint32_t samples) {
     SI2::VoiceChat_AmplifyMicrophoneInput(data, samples);
+    // Esteria: keep the microphone meter live while talking, not only while recording the stock voice test.
+    if (!SI2::VoiceChat_IsPlayingLoopbackSound()) {
+        SI2::VoiceChat_ComputeMicrophoneLevel(data, samples);
+    }
     this->m_buffer.Write(data, samples);
 }
 
@@ -181,8 +186,11 @@ bool ComSat::Sound::IOSoundEngine::PlayDataForPlayer(uint8_t player, int32_t cha
     uint32_t count = size >> 1;
     float* samples = static_cast<float*>(alloca(sizeof(float) * count));
     const int16_t* pcm = reinterpret_cast<const int16_t*>(data);
+    // Esteria: channel volume stops at 100%, so the louder part of the "voices you hear" setting is applied here.
+    static CVar* s_inboundChatVolume = CVar::Lookup("InboundChatVolume");
+    float gain = (s_inboundChatVolume ? ComSat::Sound::PlaybackGain(s_inboundChatVolume->m_floatValue) : 1.0f) * (1.0f / 32768.0f);
     for (uint32_t i = 0; i < count; i++) {
-        samples[i] = pcm[i] * (1.0f / 32768.0f);
+        samples[i] = ComSat::Sound::SoftLimit(pcm[i] * gain);
     }
     this->m_channels[channel]->m_buffer.Write(samples, count);
     return true;

@@ -1771,6 +1771,8 @@ void ComSatThread::Init() {
     s_voiceToggle = mode == 2;
     s_voiceToggleOn = 0;
 
+    // Esteria: LocalTalkerCreate starts with a high threshold (0.6), which only voice detection should have.
+    ComSatThread::s_comsat->LocalTalkerThreshold(0, ComSatClient_VoiceThreshold(mode));
     ComSatThread::s_comsat->LocalTalkerEnable(0, false);
     ComSatThread::s_comsat->DebugSetSequenceDelay(2);
     ComSatThread::s_comsat->DebugSetSoundOutputDelay(0, 150);

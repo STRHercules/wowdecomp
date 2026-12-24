@@ -228,6 +228,7 @@ class SI2 {
     static void VoiceChat_ActivatePrimaryCaptureCallback();
     static void VoiceChat_AmplifyMicrophoneInput(int16_t* data, uint32_t samples);
     static void VoiceChat_CleanUpLoopbackSound();
+    static void VoiceChat_ComputeMicrophoneLevel(int16_t* data, uint32_t samples);
     static int32_t VoiceChat_CreateChatSound(SE2SoundKitObject* object, SEStreamCallbacks* callbacks, int32_t chatSystem);
     static void VoiceChat_DestroyChatSystem();
     static int32_t VoiceChat_GetCurrentMicrophoneSignalLevel();

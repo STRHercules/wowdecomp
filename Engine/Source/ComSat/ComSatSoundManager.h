@@ -31,6 +31,7 @@ class Manager : public IOCallback {
         /* 0008 */ uint64_t m_session;
         /* 0010 */ int32_t m_holdFrames;
         /* 0014 */ bool m_active;
+        bool m_heard; // Esteria: a real frame arrived; active without it means a short gap is being concealed
     };
 
     struct VoicePacket {

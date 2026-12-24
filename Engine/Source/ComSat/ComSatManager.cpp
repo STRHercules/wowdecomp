@@ -9,6 +9,9 @@
 ComSat::Interface::~Interface() {
 }
 
+// Esteria: voice per packet. Stock sent 100 ms at a time, so every lost packet was a hole you could hear.
+static const uint32_t PACKET_TIME_MS = 40;
+
 // INLINED
 ComSat::Manager::LocalTalker::LocalTalker(ComSat::Allocator& allocator) : m_guid(0), m_session(nullptr), m_sessions(allocator) {
 }
@@ -65,7 +68,7 @@ bool ComSat::Manager::LocalTalkerEnable(uint8_t localTalker, bool enable) {
 // VERIFY: 030f3ac2 auto
 // OFFSET: 0x0087FA20
 bool ComSat::Manager::LocalTalkerThreshold(uint8_t localTalker, float threshold) {
-    if (threshold < 0.0f || threshold > 1.0f) {
+    if (threshold > 1.0f) { // Esteria: below 0 means no threshold (push to talk, always on)
         return false;
     }
     return this->m_soundManager->LocalTalkerThreshold(localTalker, threshold);
@@ -320,7 +323,7 @@ bool ComSat::Manager::PackBitpackedVariableBitrateData(uint8_t player, uint8_t* 
     }
     *reinterpret_cast<uint16_t*>(buffer) = localTalker->m_frames[0].m_sequence;
     size += 2;
-    ComSat::BitPacker packer(buffer + size, 2560 - size);
+    ComSat::BitPacker packer(buffer + size, 8 * (2560 - size));
     for (int32_t i = 0; i < static_cast<int32_t>(localTalker->m_frameCount); i++) {
         packer.PackBits(localTalker->m_frames[i].m_data, localTalker->m_frames[i].m_bits);
     }
@@ -342,7 +345,7 @@ bool ComSat::Manager::PackVariableBitrateData(uint8_t player, uint8_t* buffer, i
     *reinterpret_cast<uint16_t*>(buffer + size) = localTalker->m_frames[0].m_sequence;
     size += 2;
     buffer[size] = localTalker->m_frameCount;
-    if (localTalker->m_time < 100) {
+    if (localTalker->m_time < PACKET_TIME_MS) {
         buffer[size] |= 0x80;
     }
     size++;
@@ -355,7 +358,7 @@ bool ComSat::Manager::PackVariableBitrateData(uint8_t player, uint8_t* buffer, i
         buffer[size] = length;
         size++;
     }
-    ComSat::BitPacker packer(buffer + size, 2560 - size);
+    ComSat::BitPacker packer(buffer + size, 8 * (2560 - size));
     for (int32_t i = 0; i < static_cast<int32_t>(localTalker->m_frameCount); i++) {
         packer.PackBits(localTalker->m_frames[i].m_data, localTalker->m_frames[i].m_bits);
     }
@@ -384,7 +387,7 @@ bool ComSat::Manager::PackStableBitrateData(uint8_t player, uint8_t* buffer, int
         memcpy(buffer + size, localTalker->m_frames[i].m_data, bytes);
         size += bytes;
     }
-    if (localTalker->m_time < 100) {
+    if (localTalker->m_time < PACKET_TIME_MS) {
         buffer[size++] = 0;
     }
     return true;
@@ -454,7 +457,7 @@ void ComSat::Manager::LocalChatDataReady(uint8_t player, uint8_t* data, uint32_t
         memcpy(&target->m_frames[target->m_frameCount], data, size);
         target->m_frameCount++;
         target->m_time += time;
-        if (target->m_time >= 100) {
+        if (target->m_time >= PACKET_TIME_MS) {
             this->SendVoiceDataToCurrentSession(player);
         }
     }

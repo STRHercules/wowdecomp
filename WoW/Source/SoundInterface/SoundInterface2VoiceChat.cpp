@@ -6,6 +6,7 @@
 #include <new>
 #include "WoW/Source/SoundInterface/SoundInterface2VoiceChat.h"
 #include "Engine/Source/Base/CmdLine.h"
+#include "Engine/Source/ComSat/ComSatSoundGain.h"
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
 #include "Engine/Source/Event/Event.h"
 #include "Engine/Source/Storm/H/storm.h"
@@ -115,15 +116,8 @@ void SI2::VoiceChat_AmplifyMicrophoneInput(int16_t* data, uint32_t samples) {
     }
 
     for (uint32_t i = 0; i < samples; i++) {
-        int32_t value = static_cast<int32_t>(data[i] * volume);
-
-        if (value < -32768) {
-            value = -32768;
-        } else if (value > 32767) {
-            value = 32767;
-        }
-
-        data[i] = static_cast<int16_t>(value);
+        // Esteria: a boosted microphone is limited softly, stock clipped it.
+        data[i] = static_cast<int16_t>(ComSat::Sound::SoftLimit(data[i] * volume * (1.0f / 32768.0f)) * 32767.0f);
     }
 }
 
@@ -257,7 +251,7 @@ void SI2::VoiceChat_StopCapture() {
 
 // VERIFY: 67c97745 manual
 // OFFSET: 0x009868E0
-static void ComputeMicrophoneLevel(int16_t* data, uint32_t samples) {
+void SI2::VoiceChat_ComputeMicrophoneLevel(int16_t* data, uint32_t samples) {
     if (!SE2::IsChatSoundInitialized()) {
         return;
     }
@@ -310,7 +304,7 @@ void SI2LoopbackCapture::ProcessData(int16_t* data, uint32_t samples) {
     }
 
     SI2::VoiceChat_AmplifyMicrophoneInput(data, samples);
-    ComputeMicrophoneLevel(data, samples);
+    SI2::VoiceChat_ComputeMicrophoneLevel(data, samples);
 
     uint8_t* write = s_loopbackWrite;
     uint32_t remaining = static_cast<uint32_t>(s_loopbackBuffer + s_loopbackSize - write);

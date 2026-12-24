@@ -47,17 +47,21 @@ bool EnableMicrophoneHandler(CVar* var, const char* oldValue, const char* value,
 // VERIFY: 02faa7c5 auto
 // OFFSET: 0x007DCEC0
 bool InboundChatVolumeHandler(CVar* var, const char* oldValue, const char* value, void* arg) {
-    float volume = SStrToFloat(value);
+    // Esteria: IOSoundEngine::PlayDataForPlayer applies it. Stock set it per session, so joining one reset it to 100%.
+    return true;
+}
 
-    if (ComSatThread::s_comsat) {
-        for (COMSATDATA* data = s_comsatData; data < s_comsatData + sizeof(s_comsatData) / sizeof(s_comsatData[0]); data++) {
-            if (data->m_sessionID) {
-                AddComSatEvent(1, volume, data->m_sessionID);
-            }
-        }
+// Esteria: how loud speech must be before it is sent. Only voice detection (mode 1) has a threshold; in the other
+// modes the player already decided to talk, so quiet speech must not be held back.
+float ComSatClient_VoiceThreshold(int32_t mode) {
+    if (mode != 1) {
+        return -10.0f; // far below any real signal: everything but digital silence transmits
     }
 
-    return true;
+    CVar* sensitivity = CVar::Lookup("VoiceActivationSensitivity");
+    float level = sensitivity ? sensitivity->m_floatValue : 0.4f;
+
+    return level < 0.0f ? 0.0f : (level < 0.99f ? level : 0.99f);
 }
 
 // VERIFY: d2b1377b auto
@@ -80,22 +84,12 @@ bool VoiceChatModeHandler(CVar* var, const char* oldValue, const char* value, vo
             AddComSatEvent(2, 1u, 0);
         }
 
-        CVar* sensitivity = CVar::Lookup("VoiceActivationSensitivity");
-
-        if (mode == 3) {
-            AddComSatEvent(3, -10.0f, 0); // far below any real signal: everything but digital silence transmits
-        } else if (sensitivity) {
-            float level = sensitivity->m_floatValue;
-
-            level = level < 0.0f ? 0.0f : (level < 0.99f ? level : 0.99f);
-
-            AddComSatEvent(3, level, 0);
-        }
     } else {
         s_voiceActivation = 0;
         AddComSatEvent(2, 0u, 0);
-        AddComSatEvent(3, 0.0f, 0);
     }
+
+    AddComSatEvent(3, ComSatClient_VoiceThreshold(mode), 0);
 
     return true;
 }
