@@ -5904,7 +5904,8 @@ bool CCharacterComponent::Init(ComponentData* data, const char* debug) {
     this->m_handItemDisplayID[2] = 0;
 
     if (static_cast<int32_t>(data->m_preferences.m_raceID) < 0 || static_cast<int32_t>(data->m_preferences.m_raceID) > g_chrRacesDB.m_maxID ||
-        (this->m_data.m_preferences.m_raceID != 75 &&
+        // Esteria: a baked NPC skin needs no CharSections rows. Fel orcs moved to race 24, which has none.
+        (!(this->m_data.m_flags & 0x1) && this->m_data.m_preferences.m_raceID != 75 &&
          !RetailRaceOwns(this->m_data.m_preferences.m_raceID, this->m_data.m_preferences.m_sexID) &&
          !ComponentValidateBase(CCharacterComponent::s_chrVarArray, this->m_data.m_preferences.m_raceID,
             this->m_data.m_preferences.m_sexID, VARIATION_SKIN, 0, this->m_data.m_preferences.m_skinID))) {
@@ -5927,7 +5928,7 @@ bool CCharacterComponent::Init(ComponentData* data, const char* debug) {
     }
 
     ChrRacesRec* raceRec = g_chrRacesDB.GetRecord(this->m_data.m_preferences.m_raceID);
-    this->m_flags = (this->m_flags & ~0x10) | (Retail::BareFeet(this->m_data.m_preferences.m_raceID, raceRec->m_flags) << 4);
+    this->m_flags = (this->m_flags & ~0x10) | (Retail::BareFeet(this->m_data.m_preferences.m_raceID, raceRec ? raceRec->m_flags : 0) << 4);
 
     if (dataFlags & 0x1) {
         this->SkinNpc(debug);
