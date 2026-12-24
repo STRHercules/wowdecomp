@@ -12,6 +12,7 @@ import glob
 import io
 import os
 import pathlib
+import re
 import sys
 
 from PIL import Image, ImageDraw, ImageFilter
@@ -91,14 +92,37 @@ def patched_dragonui(client):
 
 def patched_unit_popup(client):
     """The portrait menu hides Inspect and Compare Achievements for anyone attackable. UnitCanCooperate is true for
-    every player outside a match (CGUnit_C::CanSocialize), so asking it too keeps them for players of any faction."""
+    every player outside a match (CGUnit_C::CanSocialize), so asking it too keeps them for players of any faction.
+
+    Our menu entries go in here too. An addon that writes to UnitPopupMenus taints every entry shown after it, and the
+    game then blocks Set Focus. Battlemon handles the clicks; Notoriety (EsteriaWanted) replaces the PvP submenu."""
     name = "Interface" + B + "FrameXML" + B + "UnitPopup.lua"
     text = mpq_extract.MPQ(os.path.join(client, "Data", "enUS", "patch-enUS-3.MPQ")).read_file(name)[0].decode("utf-8")
     old = 'if ( not dropdownMenu.unit or UnitCanAttack("player", dropdownMenu.unit) ) then'
     if text.count(old) != 1:
         raise SystemExit(f"UnitPopup.lua: expected 1 match of the inspect rule, found {text.count(old)}")
     new = 'if ( not dropdownMenu.unit or (canCoop == 0 and UnitCanAttack("player", dropdownMenu.unit)) ) then'
-    return {name: text.replace(old, new).encode("utf-8")}
+    text = text.replace(old, new)
+    for menu, entry in (("PLAYER", "BATTLEMON"), ("PARTY", "BATTLEMON"), ("RAID_PLAYER", "BATTLEMON"),
+                        ("FRIEND", "BATTLEMON"), ("TARGET", "BATTLEMON"), ("SELF", "BATTLEMON_SELF")):
+        text, count = re.subn(rf'(UnitPopupMenus\["{menu}"\] = \{{.*)"CANCEL" \}};', rf'\1"{entry}", "CANCEL" }};', text)
+        if count != 1:
+            raise SystemExit(f"UnitPopup.lua: expected 1 {menu} menu, found {count}")
+    for old, new in (('"SET_FOCUS", "PVP_FLAG", ', '"SET_FOCUS", '), ("UnitPopupMenus = { };", BATTLEMON_MENU)):
+        if text.count(old) != 1:
+            raise SystemExit(f"UnitPopup.lua: expected 1 match of {old!r}, found {text.count(old)}")
+        text = text.replace(old, new)
+    return {name: text.encode("utf-8")}
+
+
+BATTLEMON_MENU = """UnitPopupButtons["BATTLEMON"] = { text = "Battlemon", dist = 0, nested = 1 };
+UnitPopupButtons["BATTLEMON_SELF"] = { text = "Battlemon", dist = 0, nested = 1 };
+UnitPopupButtons["BATTLEMON_CARD"] = { text = "Trainer Card", dist = 0 };
+UnitPopupButtons["BATTLEMON_TRADE"] = { text = "Trade", dist = 0 };
+UnitPopupButtons["BATTLEMON_BATTLE"] = { text = "Battle", dist = 0 };
+UnitPopupMenus = { };
+UnitPopupMenus["BATTLEMON"] = { "BATTLEMON_CARD", "BATTLEMON_TRADE", "BATTLEMON_BATTLE" };
+UnitPopupMenus["BATTLEMON_SELF"] = { "BATTLEMON_CARD" };"""
 
 
 def sheet(draw_icon):

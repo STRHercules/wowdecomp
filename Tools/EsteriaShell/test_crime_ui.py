@@ -137,7 +137,7 @@ SlashCmdList = {}
 
 SCENARIO = r"""
 -- Portrait menu and stock frame replacement.
-for _, v in ipairs(UnitPopupMenus.SELF) do assert(v ~= "PVP_FLAG", "portrait PvP menu still present") end
+assert(#UnitPopupMenus.SELF == 4, "writing to the stock portrait menu taints it and blocks Set Focus")
 TogglePVPFrame()
 assert(EsteriaCrimeFrame:IsShown(), "window did not open")
 local function asked(body) for _, s in ipairs(sent) do if s == "EsteriaCrime:" .. body then return true end end end

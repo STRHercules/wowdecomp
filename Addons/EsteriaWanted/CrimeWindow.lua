@@ -1217,10 +1217,8 @@ if PVPParentFrame then
     end)
 end
 
--- PvP is toggled from this window; drop the enable/disable submenu from the player's own portrait menu.
-for _, menu in pairs(UnitPopupMenus) do
-    for i = #menu, 1, -1 do if menu[i] == "PVP_FLAG" then table.remove(menu, i) end end
-end
+-- PvP is toggled from this window; build_shell_mpq.py drops the PvP submenu from the portrait menu (editing it here
+-- would taint the menu and block Set Focus).
 
 SLASH_ESTERIACRIME1 = "/notoriety"
 SLASH_ESTERIACRIME2 = "/crime"
