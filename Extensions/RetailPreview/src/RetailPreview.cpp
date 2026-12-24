@@ -19,6 +19,7 @@
 #include "WoW/Source/Magic/MagicClient/SpellVisuals.h"
 #include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
 #include "WoW/Source/Object/ObjectClient/Player_C.h"
+#include "WoW/Source/Object/ObjectClient/UnitCombatLog_C.h"
 #include "Engine/Source/Model2/M2Shared.h"
 #include "Engine/Source/Retail/RetailModel.h"
 #include "Engine/Source/Retail/CascSource.h"
@@ -485,6 +486,7 @@ public:
     void OnStartup() override {
         sExtensionMgr->RegisterLuaFunction("EsteriaRideSeatInfo", RideSeatInfo, FRAMESCRIPT_CONTEXTS_ALL);
         sExtensionMgr->RegisterLuaFunction("EsteriaRideSetSeat", RideSetSeat, FRAMESCRIPT_CONTEXTS_ALL);
+        sExtensionMgr->RegisterLuaFunction("EsteriaRideSetPlayerSeat", RideSetPlayerSeat, FRAMESCRIPT_CONTEXTS_ALL);
         sExtensionMgr->RegisterLuaFunction("EsteriaPickaxeDefaultFit", PickaxeDefaultFit, FRAMESCRIPT_CONTEXTS_ALL);
         sExtensionMgr->RegisterLuaFunction("EsteriaPickaxeExportFits", PickaxeExportFits, FRAMESCRIPT_CONTEXTS_ALL);
         sExtensionMgr->RegisterLuaFunction("EsteriaPickaxeFitInfo", PickaxeFitInfo, FRAMESCRIPT_CONTEXTS_ALL);

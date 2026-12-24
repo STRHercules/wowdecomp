@@ -25821,19 +25821,30 @@ void CGUnit_C::CleanUpVehicleBoneAnimsBeforeObjectModelChange() {
 // Not in the original: rider seats per mount display (the Battlemon Ride Fitter). A seat is an offset in the mount
 // model's units from its attachment 0 and the bone that carries the rider (-1: the bone of the mesh nearest the seat,
 // so the rider moves with the body under them, not whatever the attachment hangs from). Applied as the rider's
-// attachment frame once the mount model is loaded.
-static std::unordered_map<int32_t, EsteriaRiderSeat> s_riderSeats;
+// attachment frame once the mount model is loaded. Rider 0 holds the default seats; a rider's own seat wins over them.
+static std::unordered_map<uint64_t, std::unordered_map<int32_t, EsteriaRiderSeat>> s_riderSeats;
 
-void EsteriaSetRiderSeat(int32_t display, const EsteriaRiderSeat* seat) {
-    if (seat) s_riderSeats[display] = *seat;
-    else s_riderSeats.erase(display);
+static int32_t ReseatRider(WOWGUID guid, void* param) {
+    auto unit = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(guid, TYPEMASK_UNIT, __FILE__, __LINE__));
+    if (unit && unit->m_mountDisplayId == *static_cast<const int32_t*>(param)) EsteriaApplyRiderSeat(unit);
+    return 1;
 }
 
-bool EsteriaGetRiderSeat(int32_t display, EsteriaRiderSeat& seat) {
-    const auto found = s_riderSeats.find(display);
-    if (found == s_riderSeats.end()) return false;
-    seat = found->second;
-    return true;
+void EsteriaSetRiderSeat(WOWGUID rider, int32_t display, const EsteriaRiderSeat* seat) {
+    if (seat) s_riderSeats[rider.m_guid][display] = *seat;
+    else s_riderSeats[rider.m_guid].erase(display);
+    if (ClntObjMgrGetCurrent()) ClntObjMgrEnumVisibleObjects(&ReseatRider, &display);
+}
+
+bool EsteriaGetRiderSeat(const CGUnit_C* unit, EsteriaRiderSeat& seat) {
+    for (uint64_t rider : { unit->m_obj->m_guid.m_guid, uint64_t(0) }) {
+        const auto& seats = s_riderSeats[rider];
+        const auto found = seats.find(unit->m_mountDisplayId);
+        if (found == seats.end()) continue;
+        seat = found->second;
+        return true;
+    }
+    return false;
 }
 
 static const M2Attachment* MountSeatAttachment(CM2Model* mount) {
@@ -25867,7 +25878,7 @@ bool EsteriaResolveRiderSeat(CGUnit_C* unit, uint32_t& bone, C3Vector& position)
     const M2Attachment* attachment = unit ? MountSeatAttachment(unit->m_mountModel) : nullptr;
     if (!attachment) return false;
     const M2Data* data = unit->m_mountModel->m_shared->m_data;
-    const bool saved = EsteriaGetRiderSeat(unit->m_mountDisplayId, seat);
+    const bool saved = EsteriaGetRiderSeat(unit, seat);
     position = attachment->m_position;
     bone = attachment->m_bone;
     if (!saved) return true;
@@ -25885,7 +25896,7 @@ void EsteriaApplyRiderSeat(CGUnit_C* unit) {
     EsteriaRiderSeat seat;
     uint32_t bone;
     C3Vector position;
-    if (EsteriaGetRiderSeat(unit->m_mountDisplayId, seat) && EsteriaResolveRiderSeat(unit, bone, position)) {
+    if (EsteriaGetRiderSeat(unit, seat) && EsteriaResolveRiderSeat(unit, bone, position)) {
         // A rider attached before the mount loaded has no attachment index yet; attach again now that it has one.
         if (rider->m_attachmentIndex == 0xFFFF) rider->AttachToParent(unit->m_mountModel, 0, nullptr, 0);
         if (rider->m_attachParent == unit->m_mountModel) {
