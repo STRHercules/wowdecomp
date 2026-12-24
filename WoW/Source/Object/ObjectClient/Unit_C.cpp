@@ -1429,7 +1429,8 @@ int32_t CGUnit_C::Animate(float elapsed) {
 
     // The ship's transport matrix is yaw-only. Swimming pitch inherited on a helm
     // transition would lift the bow away from the collision mesh and the passengers.
-    if (ShipIndex(this->m_obj->m_entryID) >= 0) {
+    // The patrol ships are plain creatures, but wear player hulls whose art needs the same turn.
+    if (ShipIndex(this->m_obj->m_entryID) >= 0 || this->m_obj->m_entryID == 9610058 || this->m_obj->m_entryID == 9610059) {
         this->m_groundNormal = C3Vector(0.0f, 0.0f, 1.0f);
         if (CM2Model* hull = this->GetObjectModel())
         {

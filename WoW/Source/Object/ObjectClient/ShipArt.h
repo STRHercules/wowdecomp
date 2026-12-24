@@ -14,7 +14,9 @@ inline C44Matrix ShipArt(uint32_t entry) {
     case 9610065: frame.d2 = 0.60f; break;
     case 9610066: frame.d0 = 15.00f; frame.d2 = 1.65f; break;
     case 9610067: frame.d2 = 0.50f; break;
+    case 9610059: // Horde Patrol Ship, the same art
     case 9610069: frame.RotateAroundZ(1.570796327f); break;
+    case 9610058: // Alliance Patrol Ship, the same art
     case 9610070: frame.RotateAroundZ(3.141592654f); break;
     case 9610071: frame.RotateAroundZ(3.141592654f); break;
     case 9610073: frame.d2 = 1.05f; break;
