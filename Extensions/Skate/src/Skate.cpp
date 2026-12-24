@@ -1053,9 +1053,11 @@ public:
     void OnMoverFallDown(CGUnit_C&, CMovement_C&, MoverFallSite site, uint32_t, uint32_t, C3Vector&) override {
         arcProbe = site == MOVER_FALL_SITE_FLOOR_PROBE;
     }
-    void OnMoverFallDownDone(CGUnit_C& mover, CMovement_C& movement, MoverFallSite site, uint32_t consumed) override {
+    void OnMoverFallDownDone(CGUnit_C& mover, CMovement_C& movement, MoverFallSite site, uint32_t) override {
         if (site == MOVER_FALL_SITE_FLOOR_PROBE) { arcProbe = false; return; }
-        if (arc.Active() && site == MOVER_FALL_SITE_FALL && consumed && !movement.m_fallTimeMs
+        // A contact on the first step consumes nothing. Keeping the arc then pushes up into it again, and the
+        // movement loop, which runs until its time is consumed, never ends.
+        if (arc.Active() && site == MOVER_FALL_SITE_FALL && !movement.m_fallTimeMs
             && mover.m_obj->m_guid == ClntObjMgrGetActivePlayer()) StopArc(); // Stock contact reset the fall clock/datum.
     }
 };
