@@ -183,6 +183,25 @@ local function button(parent, width, text, primary, height)
     return b
 end
 
+-- "Ascendant 24 *": opens that skill in the Ascendant window (Addons/EsteriaAscendant, when it is there). A plain
+-- button made with its parent, so painting it is allowed in combat.
+local function ascendantBadge(parent)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(96, 14)
+    b.label = ES.Text(b, 10, ES.GOLD); b.label:SetPoint("LEFT")
+    b:SetScript("OnClick", function(self) EsteriaAscendant_Open(self.prof) end)
+    b:SetScript("OnEnter", function(self) self.label:SetTextColor(1, 1, 1) end)
+    b:SetScript("OnLeave", function(self) self.label:SetTextColor(unpack(ES.GOLD)) end)
+    b.Paint = function(self, prof)
+        local text, points
+        if prof and EsteriaAscendant_Info then text, points = EsteriaAscendant_Info(prof) end
+        self.prof = prof
+        if text then self.label:SetText(text .. (points > 0 and " |cff8cd97f*|r" or "")); self:Show() else self:Hide() end
+    end
+    b:Hide()
+    return b
+end
+
 local function bar(parent, height)
     local bg = ES.Solid(parent, "ARTWORK", { 0, 0, 0 }, 0.6); bg:SetHeight(height)
     local fill = ES.Solid(parent, "OVERLAY", ES.GOLD, 1); fill:SetPoint("TOPLEFT", bg, "TOPLEFT"); fill:SetHeight(height)
@@ -317,6 +336,7 @@ local function makeCard(parent, i)
     c.name = ES.Text(c, 12, ES.GOLD); c.name:SetPoint("TOPLEFT", 56, -10); c.name:SetPoint("RIGHT", -8, 0); c.name:SetJustifyH("LEFT")
     c.title = ES.Text(c, 10, ES.MUTED); c.title:SetPoint("TOPLEFT", 56, -29)
     c.rank = ES.Text(c, 10, ES.TEXT); c.rank:SetPoint("TOPRIGHT", -10, -29)
+    c.ascendant = ascendantBadge(c); c.ascendant:SetPoint("TOPLEFT", 56, -41)
     c.barBg, c.barFill = bar(c, 5); c.barBg:SetPoint("BOTTOMLEFT", 56, 12); c.barBg:SetPoint("BOTTOMRIGHT", -10, 12)
     c:SetScript("PostClick", onSecureClick)
     c:SetScript("OnEnter", function(self) self.glow:SetAlpha(0.08); if self.prof then profTooltip(self, self.prof) end end)
@@ -329,6 +349,7 @@ local function paintCard(c, prof)
     c.icon:SetDesaturated(prof.unlearned and true or false)
     c:SetAlpha(prof.unlearned and 0.45 or 1)
     c.name:SetText(prof.name)
+    c.ascendant:Paint(not prof.unlearned and prof.name or nil)
     shown(c.barBg, not prof.unlearned); shown(c.barFill, not prof.unlearned)
     if prof.unlearned then
         c.title:SetText("Not learned"); c.rank:SetText("")
@@ -451,6 +472,7 @@ local function buildView(parent)
     view.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     ES.Border(view.iconBox, ES.GOLD)
     view.name = ES.Text(view, 15, ES.GOLD); view.name:SetPoint("TOPLEFT", 56, -10)
+    view.ascendant = ascendantBadge(view); view.ascendant:SetPoint("LEFT", view.name, "RIGHT", 12, 0)
     view.rankText = ES.Text(view, 10, ES.MUTED); view.rankText:SetPoint("TOPLEFT", view.name, "BOTTOMLEFT", 0, -3)
     view.barBg, view.barFill = bar(view, 4); view.barBg:SetPoint("TOPLEFT", 56, -42); view.barBg:SetWidth(200)
     view.linked = ES.Text(view, 10, ES.BAD); view.linked:SetPoint("LEFT", view.barBg, "RIGHT", 10, 0)
@@ -592,6 +614,7 @@ local function paintView()
     setBar(view.barFill, 200, (maxRank or 0) > 0 and (rank or 0) / maxRank or 0, (rank or 0) >= (maxRank or 1) and ES.GOOD or ES.GOLD)
     local linked, player = false, nil
     if IsTradeSkillLinked then linked, player = IsTradeSkillLinked() end
+    view.ascendant:Paint(not linked and prof and prof.name or nil)
     view.linked:SetText(linked and ("Viewing " .. (player or "a linked") .. "'s recipes") or "")
     view.haveMats:Paint(); view.skillUps:Paint()
     view.list.data = recipeRows(view.search:GetText():lower())
@@ -649,6 +672,7 @@ local function refresh()
         if prof then
             gathering.icon:SetTexture(prof.icon)
             gathering.name:SetText(prof.name)
+            gathering.ascendant:Paint(prof.name)
             gathering.rank:SetText(("%s  ·  %d / %d"):format(rankTitle(prof.maxRank), prof.rank, prof.maxRank))
             setBar(gathering.barFill, 300, prof.maxRank > 0 and prof.rank / prof.maxRank or 0,
                 prof.rank >= prof.maxRank and ES.GOOD or ES.GOLD)
@@ -727,6 +751,7 @@ local function build()
     gathering.icon:SetPoint("BOTTOMRIGHT", -1, 1); gathering.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     ES.Border(gIconBox, ES.GOLD)
     gathering.name = ES.Text(gathering, 18, ES.GOLD); gathering.name:SetPoint("TOPLEFT", 90, -22)
+    gathering.ascendant = ascendantBadge(gathering); gathering.ascendant:SetPoint("LEFT", gathering.name, "RIGHT", 14, 0)
     gathering.rank = ES.Text(gathering, 11, ES.MUTED); gathering.rank:SetPoint("TOPLEFT", gathering.name, "BOTTOMLEFT", 0, -4)
     gathering.barBg, gathering.barFill = bar(gathering, 6); gathering.barBg:SetPoint("TOPLEFT", 90, -66); gathering.barBg:SetWidth(300)
     gathering.text = ES.Text(gathering, 12, ES.TEXT); gathering.text:SetPoint("TOPLEFT", 20, -100); gathering.text:SetWidth(MAIN_W - 40)

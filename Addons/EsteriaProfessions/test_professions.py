@@ -150,6 +150,23 @@ assert(frame:IsShown(), "window opens")
 frame.scripts.OnUpdate(frame)
 assert(EsteriaProfessionsCard1:GetAttribute("spell") == "Alchemy", "overview cards armed")
 
+-- The Ascendant badge: only with that addon, only on a skill with an open track, and painted in combat too.
+local miningCard, alchemyCard
+for i = 1, 14 do
+  local c = _G["EsteriaProfessionsCard" .. i]
+  if c.prof.name == "Mining" then miningCard = c elseif c.prof.name == "Alchemy" then alchemyCard = c end
+end
+assert(not miningCard.ascendant:IsShown(), "no badge without the addon")
+function EsteriaAscendant_Info(name) if name == "Mining" then return "Ascendant 8", 2 end end
+function EsteriaAscendant_Open(name) openedAscendant = name end
+combat = true
+fire("SKILL_LINES_CHANGED"); frame.scripts.OnUpdate(frame)
+combat = false
+assert(miningCard.ascendant:IsShown() and miningCard.ascendant.label.text:find("Ascendant 8", 1, true))
+assert(not alchemyCard.ascendant:IsShown())
+miningCard.ascendant.scripts.OnClick(miningCard.ascendant)
+assert(openedAscendant == "Mining", "the badge opens that skill")
+
 -- Herbalism click shows the gathering card.
 herbRow.scripts.PostClick(herbRow)
 frame.scripts.OnUpdate(frame)

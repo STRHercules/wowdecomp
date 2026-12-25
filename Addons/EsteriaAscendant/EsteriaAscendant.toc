@@ -1,0 +1,6 @@
+## Interface: 30300
+## Title: Esteria Ascendant
+## Notes: Ascendant Skills: endless levels and specialization trees for skills at their final cap. Opens with /ascendant.
+## SavedVariables: EsteriaWindowScales
+esteria_style.lua
+EsteriaAscendant.lua

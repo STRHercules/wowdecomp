@@ -1021,7 +1021,10 @@ local function paintSkills(p)
         if e.modifier ~= 0 then d:Line("Bonus", ("%+d from gear and effects"):format(e.modifier), ES.GOOD) end
     end
     d:Line("About", e.description)
-    d:Actions({}, e.abandonable and { "Unlearn", function() AbandonSkill(e.index); selected.skill = nil; dirty = true end } or nil)
+    local ascendant, points, rank                                       -- Addons/EsteriaAscendant, when it is there
+    if EsteriaAscendant_Info then ascendant, points, rank = EsteriaAscendant_Info(e.name) end
+    if ascendant then d:Line("Ascendant", ascendant .. (rank and (", " .. rank) or "") .. (points > 0 and (", %d to spend"):format(points) or ""), ES.GOLD) end
+    d:Actions(ascendant and { { "Ascendant", function() EsteriaAscendant_Open(e.name) end } } or {}, e.abandonable and { "Unlearn", function() AbandonSkill(e.index); selected.skill = nil; dirty = true end } or nil)
 end
 
 -- Currency ----------------------------------------------------------------------------------------------------------

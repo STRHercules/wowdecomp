@@ -217,7 +217,21 @@ assert(#cur == 1 and cur[1].icon == "badge-icon" and cur[1].count == 34, "curren
 -- Paint every tab and side panel.
 for _, side in ipairs({ "Stats", "Titles", "Gear sets" }) do T.selected.side = side; T.refresh() end
 T.selected.faction = "Kirin Tor"; EsteriaCharacter_Toggle("Reputation")
-T.selected.skill = "Mining"; EsteriaCharacter_Toggle("Skills")
+-- A capped skill links to the Ascendant window, when that addon is there; other skills never do.
+local function ascendantButton()
+  for _, f in ipairs(frames) do
+    local l = rawget(f, "label")
+    if l and rawget(l, "text") == "Ascendant" and f:IsShown() then return f end
+  end
+end
+T.selected.skill = "Mining"; EsteriaCharacter_Toggle("Skills"); T.refresh()
+assert(not ascendantButton(), "no link without the addon")
+function EsteriaAscendant_Info(name) if name == "Mining" then return "Ascendant 8", 2 end end
+function EsteriaAscendant_Open(name) openedAscendant = name end
+T.refresh()
+ascendantButton().scripts.OnClick(); assert(openedAscendant == "Mining", "opens that skill")
+T.selected.skill = "Herbalism"; T.refresh()
+assert(not ascendantButton(), "no link below the cap")
 T.selected.currency = "Emblem of Frost"; EsteriaCharacter_Toggle("Currency")
 
 -- Pet tab stays stock; the stock window is redirected; toggle closes.
