@@ -178,6 +178,11 @@ local function pending()
         and GetTime() < carried.gateUntil and EsteriaInventoryDB and EsteriaInventoryDB.replaceBags ~= false
 end
 
+-- Startup problems go to Logs\Extensions.log: the status line is hidden while the stock bags are up.
+local function logLine(text)
+    if EsteriaInventory_Log then EsteriaInventory_Log(text) end
+end
+
 local function hideStockBags()
     for i = 1, 13 do
         local f = _G["ContainerFrame" .. i]
@@ -2270,7 +2275,12 @@ function Inv:Deliver(snapshot, scope)
     self.snaps[scope] = snapshot
     local asked = self.pending and snapshot.request == self.pending.id and self.pending.action == ACTION.browse
     if self.pending and snapshot.request == self.pending.id then self.pending = nil end
-    if scope == 0 then self.active = snapshot.active end
+    if scope == 0 then
+        self.active = snapshot.active
+        if self.scope == 0 and self.active and self.retries then
+            logLine("active after " .. self.retries .. " retries"); self.retries = nil
+        end
+    end
     if self.view == scope then
         self.snapshot = snapshot
         self.targetOffset = nil
@@ -2359,12 +2369,13 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4)
         end
         State.unlocked, State.atBanker, State.atGuildBank = false, false, false
         I.serverReady, I.nextDiscovery, I.discoveryDeadline, I.activateAt = false, nil, nil, nil
+        I.gateUntil, I.retryAt, I.retries, I.category = nil, nil, nil, 0
         if I.frame then I.frame:Hide(); Windows[1].frame:Hide(); Windows[2].frame:Hide() end
     elseif event == "PLAYER_ENTERING_WORLD" then
         if I.frame and EsteriaInventory_Request then I.activateAt = GetTime() + 2; I.gateUntil = GetTime() + 10 end
     elseif event == "CHAT_MSG_ADDON" then
         local prefix, message, channel, sender = arg1, arg2, arg3, arg4
-        if I.frame and EsteriaInventory_Request and I.discoveryDeadline and GetTime() <= I.discoveryDeadline
+        if I.frame and EsteriaInventory_Request and I.gateUntil and not I.serverReady
             and prefix == "ESTERIADI" and message == "READY:1" and channel == "WHISPER"
             and sender == UnitName("player") then
             I.serverReady, I.discoveryDeadline, I.activateAt = true, nil, nil
@@ -2451,6 +2462,15 @@ events:SetScript("OnUpdate", function()
     if I.discoveryDeadline and now >= I.discoveryDeadline then
         I.discoveryDeadline = nil
         I.frame.status:SetText("This realm has not advertised digital inventory support. Normal bags remain available.")
+    end
+    -- A lost or late reply must not leave the stock bags up until the next loading screen.
+    if not I.active and not I.pending and not I.activateAt and I.gateUntil and now >= I.gateUntil
+        and now >= (I.retryAt or 0) then
+        I.retryAt, I.activateAt, I.retries = now + 10, now, (I.retries or 0) + 1
+        if I.retries <= 5 then
+            logLine("not active, retry " .. I.retries .. (I.serverReady and ": no usable inventory reply"
+                or ": realm has not answered HELLO"))
+        end
     end
     if I.activateAt and now >= I.activateAt then
         I.activateAt = nil; I:Request(ACTION.activate)

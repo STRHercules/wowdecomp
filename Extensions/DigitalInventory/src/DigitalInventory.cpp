@@ -64,7 +64,7 @@ private:
     size_t m_offset = 0;
 };
 
-int32_t Receive(void*, NETMESSAGE, uint32_t, CDataStore* message) {
+int32_t Apply(CDataStore* message) {
     if (!message || message->m_read > message->m_size) return 0;
     uint32_t size = message->m_size - message->m_read;
     if (size < 45 || size > (1u << 20) || !message->FetchRead(message->m_read, size)) return 0;
@@ -91,7 +91,8 @@ int32_t Receive(void*, NETMESSAGE, uint32_t, CDataStore* message) {
             || !reader.Get(row.durability) || !reader.Get(row.maxDurability)
             || !reader.String(row.link, 256) || !reader.String(row.name, 512) || !reader.String(row.icon, 256)
             || !reader.Get(row.split) || !reader.String(row.tag, 64) || row.digital > 1 || row.quality > 7 || row.category > 4 || row.inventoryType > 28) return 0;
-        if (!row.digital && !((row.bag == 255 && row.slot >= 23 && row.slot < 39)
+        // Physical rows: backpack 23..38, keyring 86..117, or an equipped bag.
+        if (!row.digital && !((row.bag == 255 && ((row.slot >= 23 && row.slot < 39) || (row.slot >= 86 && row.slot < 118)))
             || (row.bag >= 19 && row.bag < 23 && row.slot < 254))) return 0;
         next.rows.push_back(std::move(row));
     }
@@ -126,6 +127,14 @@ int32_t Receive(void*, NETMESSAGE, uint32_t, CDataStore* message) {
     uint32_t event = sExtensionMgr->GetFrameScriptEventIndex("ESTERIA_INVENTORY_UPDATE");
     if (event != UINT32_MAX) FrameScript_SignalEvent(event, "%d%d", scope, current.revision);
     return 1;
+}
+
+int32_t Receive(void*, NETMESSAGE, uint32_t, CDataStore* message) {
+    uint32_t size = message && message->m_read <= message->m_size ? message->m_size - message->m_read : 0;
+    if (Apply(message)) return 1;
+    static uint32_t s_rejected = 0;
+    if (++s_rejected <= 20) sExtensionMgr->Log("DigitalInventory: rejected a %u byte snapshot", size);
+    return 0;
 }
 
 bool Number(lua_State* L, int index, uint32_t maximum, uint32_t& out) {
@@ -176,6 +185,11 @@ void BoolField(lua_State* L, char const* key, bool value) {
 }
 void StringField(lua_State* L, char const* key, std::string const& value) {
     lua_pushlstring(L, value.data(), value.size()); lua_setfield(L, -2, key);
+}
+
+int32_t Log(lua_State* L) {
+    sExtensionMgr->Log("DigitalInventory: %s", luaL_checkstring(L, 1));
+    return 0;
 }
 
 int32_t GetSnapshot(lua_State* L) {
@@ -235,6 +249,7 @@ public:
 void AddDigitalInventoryExtension() {
     sExtensionMgr->RegisterMessageHandler(SMSG_ESTERIA_INVENTORY, Receive, nullptr);
     sExtensionMgr->RegisterLuaFunction("EsteriaInventory_Request", Request, FRAMESCRIPT_CONTEXTS_GAME);
+    sExtensionMgr->RegisterLuaFunction("EsteriaInventory_Log", Log, FRAMESCRIPT_CONTEXTS_GAME);
     sExtensionMgr->RegisterLuaFunction("EsteriaInventory_GetSnapshot", GetSnapshot, FRAMESCRIPT_CONTEXTS_GAME);
     sExtensionMgr->RegisterFrameScriptEvent("ESTERIA_INVENTORY_UPDATE", FRAMESCRIPT_CONTEXTS_GAME);
     new Lifecycle();

@@ -49,7 +49,9 @@ Snapshot fields, in order:
 Each row: GUID/item ID/count (uint32), digital/bag/slot/quality/favorite/category/inventory type/soulbound
 (uint8), current/max durability (uint32), item hyperlink/name/icon (strings).
 Bag and slot fields use server coordinates. The Lua bridge converts physical bag 255 slots 23..38 to
-bag 0 slots 1..16, and bags 19..22 slots 0..253 to bags 1..4 slots 1..254.
+bag 0 slots 1..16, keyring slots 86..117 to bag -3 slots 1..32, and bags 19..22 slots 0..253 to bags 1..4 slots 1..254.
+
+Rejected snapshots and failed startup attempts are written to `Logs/Extensions.log`.
 
 The reader validates lengths, row counts, categories, physical coordinates and string bounds before
 replacing cached state. Count cache is cleared on leaving the character or receiving an inactive response.

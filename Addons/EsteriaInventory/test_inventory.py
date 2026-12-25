@@ -304,3 +304,58 @@ lua.execute((HERE / "EsteriaInventory.lua").read_text(encoding="utf-8"))
 clicked = lua.execute(DRIVE)
 assert clicked > 40, clicked
 print(f"ok: {clicked} clicks across options, 7 styles, list view, footer, local scrolling, dragging and backpack tooltip")
+
+# Startup after a loading screen: whichever reply goes missing or comes late, the inventory must come back by itself.
+RESTART = r'''
+return function(lose)
+  local events
+  for _, f in ipairs(frames) do local s = rawget(f, "events"); if s and s.PLAYER_LOGIN then events = f end end
+  local inbox, hellos, activates, stock, id, zoned, current, logged = {}, 0, 0, 0, 0, false, nil, 0
+  ToggleBackpack = function() stock = stock + 1 end
+  EsteriaInventory_Log = function() logged = logged + 1 end
+  SendAddonMessage = function()
+    hellos = hellos + 1
+    if zoned and hellos == 1 and lose == "hello" then return end
+    inbox[#inbox + 1] = { at = clock + (zoned and hellos == 1 and lose == "late" and 9 or 0.1),
+      "CHAT_MSG_ADDON", "ESTERIADI", "READY:1", "WHISPER", "Zach" }
+  end
+  EsteriaInventory_Request = function(action, _, _, _, _, category)
+    id = id + 1
+    if action == 8 then activates = activates + 1 end
+    if zoned and lose == "activate" and activates == 1 then return id end
+    if zoned then assert(category == 0, "a loading screen should return to the All tab") end
+    inbox[#inbox + 1] = { at = clock + 0.1, "ESTERIA_INVENTORY_UPDATE", 0, 1, snapshot = { rows = {}, revision = 1,
+      offset = 0, total = 0, used = 0, capacity = 256, active = true, message = "", request = id,
+      specialTabs = true, hasKeys = true } }
+    return id
+  end
+  EsteriaInventory_GetSnapshot = function() return current end
+  local function fire(...) events.scripts.OnEvent(events, ...) end
+  local function run(seconds)
+    for _ = 1, seconds * 20 do
+      clock = clock + 0.05
+      local due = inbox; inbox = {}
+      for _, m in ipairs(due) do
+        if m.at <= clock then current = m.snapshot or current; fire(unpack(m)) else inbox[#inbox + 1] = m end
+      end
+      events.scripts.OnUpdate(events, 0.05)
+    end
+  end
+  clock = 100; fire("PLAYER_LOGIN"); fire("PLAYER_ENTERING_WORLD"); run(5)
+  assert(EsteriaInventory.active, "login")
+  EsteriaInventory.category = 7
+  fire("PLAYER_LEAVING_WORLD"); zoned, hellos, activates = true, 0, 0
+  run(30); assert(hellos == 0, "nothing may be sent during the loading screen")
+  fire("PLAYER_ENTERING_WORLD"); run(30)
+  assert(EsteriaInventory.active, lose .. ": inventory did not come back")
+  EsteriaInventory.frame:Hide(); ToggleBackpack()
+  assert(stock == 0 and EsteriaInventory.frame:IsShown(), lose .. ": the bag key opened the stock bags")
+  assert((logged > 0) == (lose ~= "nothing"), lose .. ": log lines " .. logged)
+end
+'''
+for lose in ("nothing", "hello", "late", "activate"):
+    fresh = LuaRuntime()
+    fresh.execute(MOCKS)
+    fresh.execute((HERE / "EsteriaInventory.lua").read_text(encoding="utf-8"))
+    fresh.execute(RESTART)(lose)
+print("ok: inventory restarts after a loading screen with a lost or late reply")
