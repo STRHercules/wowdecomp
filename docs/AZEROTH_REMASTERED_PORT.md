@@ -149,6 +149,20 @@ translated for that exact bytecode exists. Our backend works the same way (manif
   frustum, which the client culls; while long shadows are on, every caster of a band is drawn and the shadow scissor is
   off (the donor's `FullCasters`). Costs shadow-pass time.
 
+## Fireflies (not from the donor; Azeroth Remastered and Lumenveil)
+
+- `HD/HdFireflies.cpp`, `HD/FireflySwarm.h`, shaders `Fireflies.vert/.frag`. Vulkan only, off in Stock.
+- Where: over ground whose detail plants are grass, bushes, flowers, shrubs, clover or mushrooms; not on snow, steep slopes, open water
+  or under a roof. When: from dusk to dawn, fewer in bad weather, none with the camera under water.
+- Each one is a function of its 4 yd cell and the time, so nothing is stored per firefly and they stay put when the camera turns.
+- Light: one additive draw with a quad over each one's reach. The shader draws the body and halo, and lights the surface
+  behind the pixel from depth, so walls and hills hide them. Up to 1024 on screen, nearest first; they do not use the engine's lights.
+- Order: Remastered draws them after its fog and before bloom; Lumenveil draws them after its own passes.
+- Settings: Video options, "Esteria Fireflies" (`fireflies`, `firefliesDensity` 0.25-3, `firefliesBrightness` 0.1-3). Status:
+  `/run print(GetCVar("firefliesInfo"))`.
+- Tests: `firefly_swarm` and `firefly_device` in `Tools/VulkanTests`. On the development PC at 2560x1440 the draw took about 0.14 ms for 194
+  and 0.45 ms for 595, without the copies of colour and depth.
+
 ## forever_data
 
 (Water: see the Forever PBR water entry above, `export_forever_water.py`.)
@@ -178,7 +192,7 @@ build may need newer ones. Without `forever_data` beside `Wow.exe`, Grade and Fo
 - Client: `cmake --build build/retail-satchel --config Release --target WowClient`, then copy
   `bin\Win\WowClientRetailInventory.exe` over `G:\3.3.5a - Dev\Wow.exe` (back it up first, game closed).
 - Shaders: GLSL in `HD/Shaders/` (`Grade`, `Copy`, `Bloom`, `Fog`, `AO` + `XeGTAO.glsl`, `ContactShadow`, `GI`), compiled
-  into the committed `Spirv.inc` (28 modules) by `python Compile.py <glslang.exe>`; an entry's extra fields are `-D`
+  into the committed `Spirv.inc` (32 modules) by `python Compile.py <glslang.exe>`; an entry's extra fields are `-D`
   defines (one source, several passes). glslang is not installed; 16.6.0 from the KhronosGroup GitHub release works.
 - `RetailAssetProbe` (for the exporter): `cmake --build build/retail-satchel --config Release --target RetailAssetProbe`.
 

@@ -99,6 +99,7 @@
 #include "WoW/Source/WorldClient/HD/HdBloom.h"
 #include "WoW/Source/WorldClient/HD/HdCamera.h"
 #include "WoW/Source/WorldClient/HD/HdContactShadow.h"
+#include "WoW/Source/WorldClient/HD/HdFireflies.h"
 #include "WoW/Source/WorldClient/HD/HdFog.h"
 #include "WoW/Source/WorldClient/HD/HdFrame.h"
 #include "WoW/Source/WorldClient/HD/HdGI.h"
@@ -1875,6 +1876,7 @@ void CGWorldFrame::OnWorldRender() {
     {
         SwapProfile::Scope profile(SwapProfile::HDFX);
         HD::Fog::World();
+        HD::Fireflies::World(Visuals::AzerothRemastered);
     }
     std::optional<SwapProfile::Scope> spells(std::in_place, SwapProfile::SPELLS);
     stage.Set(FrameBudget::Spells);
@@ -1924,6 +1926,7 @@ void CGWorldFrame::OnWorldRender() {
     // where the stock-client mod hooked the call to FFX::Finish.
     stage.Set(FrameBudget::Fog);
     Lumenveil::WorldDone();
+    HD::Fireflies::World(Visuals::Lumenveil);
     stage.Set(FrameBudget::Ffx);
     FFX::Finish();
     stage.Set(FrameBudget::Composite);

@@ -17,6 +17,10 @@ It opens a hidden window, creates 20,000 simultaneous one-pixel images, releases
 replaces alternating images, then checks that all 30,000 allocations were destroyed.
 It requires a Vulkan-capable GPU and driver but no client data or server connection.
 
+`firefly_swarm` checks where and how the night fireflies fly and needs no GPU. `firefly_device`, built with the same
+option, draws them over a made-up meadow, checks what they light and what hides them, and writes `firefly_device.ppm`.
+Run it with `2560 1440 1024` to time a dense scene at that size.
+
 ## Rigid M2 hardware instancing
 
 Set `VULKAN_RIGID_SHADERS` to a directory containing the Retail manifest and its

@@ -47,6 +47,8 @@ OUTPUTS = [
         ("GI.comp", "kGIApply", "GI_PASS=2"),
         ("WaterDepth.frag", "kWaterDepthFrag"),
         ("WaterRipples.frag", "kWaterRipplesFrag"),
+        ("Fireflies.vert", "kFirefliesVert"),
+        ("Fireflies.frag", "kFirefliesFrag"),
     ]),
 ]
 

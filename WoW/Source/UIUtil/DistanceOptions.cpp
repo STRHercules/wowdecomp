@@ -503,6 +503,20 @@ p:Slider("grassThinMinShare", "Thinnest share", "Share of plants drawn at that d
 p:Done()
 )lua";
 
+    // The night's fireflies, shared by both visual packs (WorldClient/HD/HdFireflies.cpp).
+    static const char firefliesScript[] = R"lua(
+if not VideoOptionsFrame or not WowDecompBuildPage or WowDecompFirefliesPanel then return end
+
+local function Times(v) return string.format("%.2fx", v) end
+
+local p = WowDecompBuildPage("WowDecompFirefliesPanel", "Esteria Fireflies", "Fireflies drift over grass and undergrowth at night, and light the ground around them. Drawn with Lumenveil or Azeroth Remastered (Effects page, Visuals); they rest in bad weather.")
+p:Header("Fireflies")
+p:Check("fireflies", "Fireflies at night", "Up to 1024 on screen at once, each its own small light. Costs nothing by day.")
+p:Slider("firefliesDensity", "How many", "Multiplier on how many fireflies a meadow has.", 0.25, 3, 0.05, Times, 0.05)
+p:Slider("firefliesBrightness", "Brightness", "Of their glow and of the light they cast on the ground.", 0.1, 3, 0.05, Times, 0.05)
+p:Done()
+)lua";
+
     static const char overlayScript[] = R"lua(
 -- The overlay itself. Created hidden and shown by the showPerformance CVar; a hidden frame runs no OnUpdate, so it
 -- costs nothing while it is off. The position is saved in perfOverlayPos when it is dropped.
@@ -671,6 +685,7 @@ BlizzardOptionsPanel_RegisterControl(clouds, panel)
     FrameScript_Execute(treeWindScript, "NativeTreeWindPage", nullptr);
     FrameScript_Execute(worldWindScript, "NativeWorldWindPage", nullptr);
     FrameScript_Execute(surfaceCoverScript, "NativeSurfaceCoverPage", nullptr);
+    FrameScript_Execute(firefliesScript, "NativeFirefliesPage", nullptr);
     FrameScript_Execute(overlayScript, "NativeEsteriaOverlay", nullptr);
     // Lumenveil's pages, built from its settings window (Engine/Source/Lumenveil/OptionsPages.cpp).
     const std::string lumenveilScript = LumenveilOptions::BuildScript();

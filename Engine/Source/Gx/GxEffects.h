@@ -24,7 +24,8 @@ class CGxTex;
 // gl_FragCoord is in target pixels, its centre at +0.5 (D3D9's VPOS is at the integer; subtract 0.5).
 //
 // A pass may instead draw points: a vertex program run `points` times (its index in gl_VertexIndex, no vertex
-// buffer) that writes gl_Position and gl_PointSize, with the same textures and constants as the fragment program.
+// buffer) that writes gl_Position and gl_PointSize, with the same textures and constants as the fragment program. With
+// `triangles` every three runs are a triangle instead.
 //
 // A Compute is a SPIR-V compute module run over `groups` work groups, with the same textures and constants plus:
 //
@@ -85,6 +86,7 @@ struct Pass {
     const Program* program = nullptr;
     const Program* vertexProgram = nullptr;   // with points: a point list; without: the full-screen triangle
     uint32_t points = 0;
+    bool triangles = false;         // the vertex program's `points` runs are a triangle list, not points
     Binding textures[kMaxTextures];
     const float (*constants)[4] = nullptr;
     uint32_t constantRows = 0;

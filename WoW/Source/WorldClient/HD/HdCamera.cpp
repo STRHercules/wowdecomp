@@ -17,7 +17,7 @@ namespace {
 // The viewport in target pixels as the Vulkan backend places it (as Lumenveil's engine::CaptureOpaqueState): the
 // engine's viewport is y up, and rows are flipped unless a texture is the target.
 void HD::CaptureCamera() {
-    GxEffects::Device* device = Visuals::Current() == Visuals::AzerothRemastered ? GxEffects::Get() : nullptr;
+    GxEffects::Device* device = Visuals::Current() != Visuals::Stock ? GxEffects::Get() : nullptr;
     uint32_t width = 0;
     uint32_t height = 0;
     const CGxDevice* gx = g_theGxDevicePtr;

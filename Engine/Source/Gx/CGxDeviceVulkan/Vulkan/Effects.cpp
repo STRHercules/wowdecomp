@@ -96,6 +96,7 @@ namespace
         VkFormat           format    = VK_FORMAT_UNDEFINED;
         GxEffects::Blend   blend     = GxEffects::Blend::Opaque;
         uint32_t           writeMask = 0;
+        bool               triangles = false;          ///< of the vertex program: a triangle list, not points
         VkPipeline         pipeline  = VK_NULL_HANDLE;
     };
 
@@ -405,10 +406,10 @@ namespace
         a.dstAlphaBlendFactor = a.dstColorBlendFactor;
     }
 
-    VkPipeline PipelineFor(const GxEffects::Program* program, const GxEffects::Program* vertexProgram, VkFormat format, GxEffects::Blend blend, uint32_t mask)
+    VkPipeline PipelineFor(const GxEffects::Program* program, const GxEffects::Program* vertexProgram, VkFormat format, GxEffects::Blend blend, uint32_t mask, bool triangles)
     {
         for (const PipelineEntry& e : s.pipelines)
-            if (e.program == program && e.vertex == vertexProgram && e.format == format && e.blend == blend && e.writeMask == mask) return e.pipeline;
+            if (e.program == program && e.vertex == vertexProgram && e.format == format && e.blend == blend && e.writeMask == mask && e.triangles == triangles) return e.pipeline;
         const PassPair* passes = PassesFor(format);
         if (!passes) return VK_NULL_HANDLE;
 
@@ -426,7 +427,7 @@ namespace
         vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
         VkPipelineInputAssemblyStateCreateInfo assembly = {};
         assembly.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-        assembly.topology = vertexProgram ? VK_PRIMITIVE_TOPOLOGY_POINT_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        assembly.topology = vertexProgram && !triangles ? VK_PRIMITIVE_TOPOLOGY_POINT_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         VkPipelineViewportStateCreateInfo viewport = {};
         viewport.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
         viewport.viewportCount = 1;
@@ -470,6 +471,7 @@ namespace
         e.format    = format;
         e.blend     = blend;
         e.writeMask = mask;
+        e.triangles = triangles;
         if (!Check(s.dapi->CreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1, &info, nullptr, &e.pipeline), program->name)) return VK_NULL_HANDLE;
         s.pipelines.push_back(e);
         return e.pipeline;
@@ -919,7 +921,7 @@ namespace
                 if (b.texture && b.texture == pass.target) return false;
 
             const PassPair* passes = PassesFor(format);
-            const VkPipeline pipeline = passes ? PipelineFor(pass.program, pass.points ? pass.vertexProgram : nullptr, format, pass.blend, pass.writeMask) : VK_NULL_HANDLE;
+            const VkPipeline pipeline = passes ? PipelineFor(pass.program, pass.points ? pass.vertexProgram : nullptr, format, pass.blend, pass.writeMask, pass.triangles) : VK_NULL_HANDLE;
             if (pipeline == VK_NULL_HANDLE) return false;
             const VkDescriptorSet set = MakeSet(pass.textures, pass.constants, pass.constantRows);
             if (set == VK_NULL_HANDLE) return false;

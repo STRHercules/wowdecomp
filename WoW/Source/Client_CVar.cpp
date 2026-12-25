@@ -34,6 +34,7 @@
 #include "Engine/Source/Lumenveil/Lumenveil.h"
 #include "WoW/Source/WorldClient/HD/HdAO.h"
 #include "WoW/Source/WorldClient/HD/HdBloom.h"
+#include "WoW/Source/WorldClient/HD/HdFireflies.h"
 #include "WoW/Source/WorldClient/HD/HdFog.h"
 #include "WoW/Source/WorldClient/HD/HdGrade.h"
 #include "WoW/Source/WorldClient/HD/HdTime.h"
@@ -708,6 +709,7 @@ void ClientRegisterConsoleCommands() {
     Lumenveil::Startup();
     HD::AO::RegisterCVars();
     HD::Bloom::RegisterCVars();
+    HD::Fireflies::RegisterCVars();
     HD::Fog::RegisterCVars();
     HD::Grade::RegisterCVars();
     HD::RegisterTimeCVars();

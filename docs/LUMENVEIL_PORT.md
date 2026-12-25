@@ -380,3 +380,7 @@ Changed: `CMakeLists.txt`, `Tools/WowClient/CMakeLists.txt`, `WoW/Source/CMakeLi
 - The master switch `lumenveil` is the first control. The generated Lua is also written to `Logs\LumenveilOptions.lua` (a debugging aid).
 - Not in the pages: the hotkeys (Ctrl+F12 toggle and the others), lists (zone density, dry and green zones, shader constant ranges) and the
   region panel (per zone, hour and weather looks); edit those in `CoAVolFog.ini` and `CoAVolFog-regions.ini`.
+
+## Fireflies
+
+- Night fireflies are drawn after Lumenveil's passes; `lumenveil 0` turns them off too. See "Fireflies" in `AZEROTH_REMASTERED_PORT.md`.
