@@ -188,6 +188,7 @@ std::vector<uint8_t> s_romData;
 std::string s_systemDir;
 retro_pixel_format s_format = RETRO_PIXEL_FORMAT_0RGB1555;
 double s_fps = 60.0, s_clock;
+double s_newRate;  // the core changed its sample rate (N64 games pick their own after boot); applied in the frame loop
 float s_aspect = 4.0f / 3.0f;
 bool s_paused;
 uint32_t s_keys;  // keyboard: RETRO_DEVICE_ID_JOYPAD_* bits 0-15, then KEY_LSTICK_* / KEY_RSTICK_* (16-23)
@@ -301,6 +302,7 @@ bool Environment(unsigned command, void* data) {
         case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: {
             const auto* info = static_cast<const retro_system_av_info*>(data);
             if (info->timing.fps > 1) s_fps = info->timing.fps;
+            if (info->timing.sample_rate > 0) s_newRate = info->timing.sample_rate;
             if (info->geometry.aspect_ratio > 0) s_aspect = info->geometry.aspect_ratio;
             return true;
         }
@@ -926,6 +928,17 @@ bool CacheFile(const std::string& archived, std::string& out) {
     return true;
 }
 
+// Audio at the core's rate; about a quarter second of ring buffer. The frame loop paces the game by how full it is,
+// so a wrong rate makes the game run fast or slow.
+void SetAudioRate(int rate) {
+    {
+        std::lock_guard<std::mutex> lock(s_audioLock);
+        s_ring.assign(size_t(std::max(rate, 8000) / 4) * 2, 0);
+        s_ringRead = s_ringWrite = s_ringFill = 0;
+    }
+    if (s_channel) s_channel->setFrequency(float(rate));
+}
+
 bool Boot() {
     const std::string base = ExeDir() + "Arcade\\";
     s_systemDir = base + "System";
@@ -987,6 +1000,7 @@ bool Boot() {
 
     retro_system_av_info av = {};
     s_core.getAvInfo(&av);
+    s_newRate = 0;  // av is current; a resume state may announce another rate below
     s_fps = av.timing.fps > 1 ? av.timing.fps : 60.0;
     s_aspect = av.geometry.aspect_ratio > 0 ? av.geometry.aspect_ratio
                                             : float(av.geometry.base_width) / float(std::max(1u, av.geometry.base_height));
@@ -999,20 +1013,21 @@ bool Boot() {
         const size_t sramSize = s_core.memorySize(RETRO_MEMORY_SAVE_RAM);
         if (sram && sramSize) std::memcpy(sram, raw.data(), std::min(sramSize, raw.size()));
     }
-    if (Unpack(s_session.blob[KIND_STATE], raw) && !s_core.unserialize(raw.data(), raw.size()))
-        sExtensionMgr->Log("Arcade: resume state for %s did not load; starting fresh", s_session.title.c_str());
+    if (Unpack(s_session.blob[KIND_STATE], raw)) {
+        bool loaded = s_core.unserialize(raw.data(), raw.size());
+        if (!loaded) {  // the N64 core refuses a state until it has run a frame
+            s_core.run();
+            loaded = s_core.unserialize(raw.data(), raw.size());
+        }
+        if (!loaded) sExtensionMgr->Log("Arcade: resume state for %s did not load; starting fresh", s_session.title.c_str());
+    }
     if (void* sram = s_core.memoryData(RETRO_MEMORY_SAVE_RAM))
         s_sramHash = Hash(sram, s_core.memorySize(RETRO_MEMORY_SAVE_RAM));
     s_session.blob[0].clear();
     s_session.blob[1].clear();
 
-    // Audio stream at the core's own rate; about a quarter second of ring buffer.
     const int rate = int(av.timing.sample_rate + 0.5);
-    {
-        std::lock_guard<std::mutex> lock(s_audioLock);
-        s_ring.assign(size_t(std::max(rate, 8000) / 4) * 2, 0);
-        s_ringRead = s_ringWrite = s_ringFill = 0;
-    }
+    SetAudioRate(rate);
     if (FMOD::System* fmod = SE2::GetSystem(); fmod && rate > 0) {
         FMOD_CREATESOUNDEXINFO info = {};
         info.cbsize = sizeof(info);
@@ -1321,6 +1336,10 @@ public:
             SendView();
         }
         if (s_session.phase != Phase::Running || s_paused) return;
+        if (s_newRate > 0) {
+            SetAudioRate(int(s_newRate + 0.5));
+            s_newRate = 0;
+        }
         s_clock += std::min(elapsed, 0.25f);
         const double frame = 1.0 / s_fps;
         // Audio decides the fine pace: a full ring skips a frame, a starving one runs an extra frame.

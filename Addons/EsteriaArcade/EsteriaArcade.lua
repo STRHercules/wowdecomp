@@ -66,7 +66,23 @@ local function LoadSettings()
     if db.size and db.size > 1 then db.size = nil end  -- pixels before 2026-11-23; now a share of the screen height
     for k, v in pairs(DEFAULTS) do if db[k] == nil then db[k] = v end end
     db.keys = db.keys or {}
-    for action, key in pairs(DEFAULT_KEYS) do if db.keys[action] == nil then db.keys[action] = key end end
+    -- An action without its own key gets its default, or a free default when the player put another action there.
+    local taken = {}
+    for action, key in pairs(db.keys) do if key ~= DEFAULT_KEYS[action] then taken[key] = true end end
+    local homeless = {}
+    for _, action in ipairs(BIND_ORDER) do
+        local default = DEFAULT_KEYS[action]
+        if default and (db.keys[action] == nil or db.keys[action] == default) then
+            if taken[default] then homeless[#homeless + 1] = action
+            else db.keys[action] = default; taken[default] = true end
+        end
+    end
+    for _, action in ipairs(homeless) do
+        for _, other in ipairs(BIND_ORDER) do
+            local key = DEFAULT_KEYS[other]
+            if key and not taken[key] then db.keys[action] = key; taken[key] = true; break end
+        end
+    end
     Rebind()
 end
 
@@ -657,7 +673,8 @@ defaults:SetScript("OnClick", function()
 end)
 
 local function Bind(action, key)
-    for other, bound in pairs(db.keys) do if bound == key then db.keys[other] = nil end end  -- one action per key
+    -- One action per key: the action that had this key gets the old one.
+    for other, bound in pairs(db.keys) do if bound == key then db.keys[other] = db.keys[action] end end
     db.keys[action] = key
     Rebind()
     help:SetText(HelpText())

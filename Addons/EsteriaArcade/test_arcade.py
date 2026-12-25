@@ -90,10 +90,18 @@ assert not options.shown
 calls = list(g.calls.values())
 assert "paused false" in calls and "button A true" in calls and "quit" not in calls, calls
 
-# A binding steals the key from the action that had it.
+# A binding swaps keys with the action that had it.
 options.waiting = "B"
 key("K")
-assert db["keys"]["B"] == "K" and db["keys"]["A"] is None
+assert db["keys"]["B"] == "K" and db["keys"]["A"] == "Z"
+
+# Saved before 2026-12-24, when a binding left the other action without a key: B gets a free key, A keeps Z.
+db["keys"] = lua.table(A="Z")
+fire("VARIABLES_LOADED")
+assert db["keys"]["A"] == "Z" and db["keys"]["B"] == "X"
+db["keys"]["B"] = "Z"  # and the next login gave both the same key
+fire("VARIABLES_LOADED")
+assert db["keys"]["A"] == "Z" and db["keys"]["B"] == "X" and db["keys"]["START"] == "ENTER"
 
 # An N64 picture (640 wide) at the largest size still fits the screen with its header and footer.
 db.size = 0.92
