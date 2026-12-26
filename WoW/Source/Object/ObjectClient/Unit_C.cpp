@@ -1767,19 +1767,18 @@ void CGUnit_C::PreAnimate(CGWorldFrame* frame) {
 
             // Hand the mount back to its ground animation, once, on the landing frame.
             //
-            // While flying the per-frame applier owns the mount bone. On landing PlayBaseAnimation is the only
-            // writer and it is gated on `updateMount` (state & 0x10), which is set only by ModelLoaded and
-            // OnBaseAnimEnd -- and a looping air clip never ends, so that write never comes and the mount kept
-            // its last air clip (a climb, or a takeoff) for as long as it stood there. Clearing the applied
-            // state as well means the next flight re-applies cleanly instead of believing its clip is up.
+            // While flying the per-frame applier owns the mount bone, so the mount would keep its last air clip
+            // (a climb, or a takeoff) until the rider's next change of movement. The ground clip has to follow
+            // the movement: writing Stand here made a mount that landed on the move slide along the ground.
+            // Clearing the applied state as well means the next flight re-applies cleanly instead of believing
+            // its clip is up.
             if (wasAirborne)
             {
                 this->m_flgtAppliedState = 0xFFFFFFFF;
                 this->m_flgtAppliedId = 0;
                 this->m_flgtPendingState = 0xFFFFFFFF;
 
-                const uint32_t groundAnim = this->ResolveAnimForModel(ANIM_STAND, this->m_mountModel);
-                this->SetKeyBoneSequence(this->m_mountModel, 0xFFFFFFFF, groundAnim, 0, 0, 1.0f, 1, 1, 0);
+                this->UpdateBaseAnimation(0, -1);
             }
         }
     }
@@ -1807,11 +1806,13 @@ void CGUnit_C::PreAnimate(CGWorldFrame* frame) {
 
             if (anim != 0xFFFFFFFF && (forceApply || anim != this->m_mountModel->GetBoneSequenceId(0xFFFFFFFF)))
             {
-                // Variation 0, never 0xFFFFFFFF. That sentinel makes CM2Model::SetBoneSequence pick a
+                // Variation 0, never 0xFFFFFFFF, for the modern clips. That sentinel makes CM2Model::SetBoneSequence pick a
                 // variation *at random*, and a mount can carry several variations of one id with completely
                 // different content -- the netherwing's 556 has a 1667 ms flight run and a 4366 ms ground
                 // stride. Random selection put the ground stride on a flying mount half the time.
-                this->SetKeyBoneSequence(this->m_mountModel, 0xFFFFFFFF, anim, 0, 0, 1.0f, 1, 1, 0);
+                // The stock clips do want it: a drake's Swim is a long glide and a flap, mixed on every loop.
+                const bool stockClip = anim == ANIM_FLY || anim == ANIM_SWIM_IDLE || anim == ANIM_SWIM;
+                this->SetKeyBoneSequence(this->m_mountModel, 0xFFFFFFFF, anim, stockClip ? 0xFFFFFFFF : 0, 0, 1.0f, 1, 1, 0);
             }
         }
     }
@@ -5109,8 +5110,9 @@ namespace
     // /M2/AnimationList (see docs/M2-ANIMATIONS.md). A state takes the first id the model actually carries,
     // so a mount without the ideal clip still gets the most movement-appropriate one it has.
     //
-    // SWIM IDS ARE ABSENT BY DESIGN. Every Swim* / MountSwim* name is excluded: a downported mount often has
-    // only the swim set, and playing one in the air is exactly the paddling this whole change exists to stop.
+    // Swim ids come after every real flight clip, so a downported mount that has one never paddles. They cannot be
+    // left out: a stock 3.3.5 flying mount keeps its flight animations under Fly (135) and Swim (41-45) and has
+    // nothing else for the air, so without them it ran and shuffled through the sky.
     //
     // The one-shot flap family (1638/1680/1702/1706/1726) is also absent -- those are wingbeat events, not
     // sustained clips. Using one as a state clip is what made a mount give a single beat and then freeze.
@@ -5132,6 +5134,7 @@ namespace
         { "FlyStop",                  232 },
         { "Hover",                    193 },
         { "FlyHover",                 422 },
+        { "SwimIdle",                  41 },
     };
 
     // Level flight is a glide on a retail mount and a wing cycle on an older one.
@@ -5147,6 +5150,8 @@ namespace
         { "MountFlightSprint",        558 },
         { "FlyWalk",                  233 },
         { "MountFlightWalk",          560 },
+        { "Fly",                      135 },
+        { "Swim",                      42 },
         { "Run",                        5 },
     };
 
@@ -5186,6 +5191,7 @@ namespace
         { "FlyRunLeft",              322 },
         { "MountSelfRunLeft",        626 },
         { "FlyShuffleLeft",          240 },
+        { "SwimLeft",                 43 },
         { "ShuffleLeft",              11 },
         { "DracHoverLeft",          1606 },
         { "RunLeft",                  93 },
@@ -5199,6 +5205,7 @@ namespace
         { "FlyRunRight",             321 },
         { "MountSelfRunRight",       628 },
         { "FlyShuffleRight",         241 },
+        { "SwimRight",                44 },
         { "ShuffleRight",             12 },
         { "DracHoverRight",         1608 },
         { "RunRight",                 92 },
@@ -5211,6 +5218,7 @@ namespace
         { "FlyMountFlightWalkBackwards",   563 },
         { "FlyRunBackwards",              1147 },
         { "FlyWalkbackwards",              242 },
+        { "SwimBackwards",                  45 },
         { "RunBackwards",                 1146 },
         { "Walkbackwards",                  13 },
     };
@@ -5531,8 +5539,7 @@ uint32_t CGUnit_C::ChooseMountFlightAnim(const M2Data* data, uint32_t riderAnim)
 
     // Absolutely nothing matched: the model carries none of the air vocabulary.
     //
-    // This is a real case -- a downported mount can carry only its swim set, which is excluded everywhere on
-    // purpose. Falling back to the rider's translated animation is NOT an option here: the rider of a mounted
+    // Falling back to the rider's translated animation is NOT an option here: the rider of a mounted
     // player is ANIM_SWIM, and translating it is the paddling bug this whole feature exists to remove. Holding
     // the clip already on the model is the honest answer: it stays still rather than swimming or freezing on
     // an id the model does not have.
