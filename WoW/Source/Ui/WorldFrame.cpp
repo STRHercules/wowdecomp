@@ -100,6 +100,9 @@
 #include "WoW/Source/WorldClient/HD/HdCamera.h"
 #include "WoW/Source/WorldClient/HD/HdContactShadow.h"
 #include "WoW/Source/WorldClient/HD/HdFireflies.h"
+#include "WoW/Source/WorldClient/HD/HdMist.h"
+#include "WoW/Source/WorldClient/HD/HdNature.h"
+#include "WoW/Source/WorldClient/HD/HdStorm.h"
 #include "WoW/Source/WorldClient/HD/HdFog.h"
 #include "WoW/Source/WorldClient/HD/HdFrame.h"
 #include "WoW/Source/WorldClient/HD/HdGI.h"
@@ -112,6 +115,7 @@
 #include "WoW/Source/Ui/SpellBookFrame.h"
 #include "WoW/Source/WorldClient/LivingWind.h"
 #include "WoW/Source/WorldClient/SurfaceCover.h"
+#include "WoW/Source/WorldClient/StormFronts.h"
 
 // STATIC: 0x009F9864
 static const uint32_t s_skinCursorModes[2] = { 21, 20 };
@@ -1876,6 +1880,9 @@ void CGWorldFrame::OnWorldRender() {
     {
         SwapProfile::Scope profile(SwapProfile::HDFX);
         HD::Fog::World();
+        HD::StormLayer::World(Visuals::AzerothRemastered);
+        HD::Mist::World(Visuals::AzerothRemastered);
+        HD::Nature::World(Visuals::AzerothRemastered);
         HD::Fireflies::World(Visuals::AzerothRemastered);
     }
     std::optional<SwapProfile::Scope> spells(std::in_place, SwapProfile::SPELLS);
@@ -1926,6 +1933,9 @@ void CGWorldFrame::OnWorldRender() {
     // where the stock-client mod hooked the call to FFX::Finish.
     stage.Set(FrameBudget::Fog);
     Lumenveil::WorldDone();
+    HD::StormLayer::World(Visuals::Lumenveil);
+    HD::Mist::World(Visuals::Lumenveil);
+    HD::Nature::World(Visuals::Lumenveil);
     HD::Fireflies::World(Visuals::Lumenveil);
     stage.Set(FrameBudget::Ffx);
     FFX::Finish();
@@ -2100,6 +2110,7 @@ void CGWorldFrame::OnLayerUpdate(float elapsedSec) {
 void CGWorldFrame::OnWorldUpdate() {
     float elapsedSec = this->m_elapsedSec;
     LivingWind::Update(elapsedSec);
+    StormFronts::Update(elapsedSec);  // not in the original binary: the rolling storms' weather, by this frame's wind and air
     SurfaceCover::Update(elapsedSec);  // not in the original binary: the snow patch around the player and its trenches  // not in the original binary: the world wind, before the world is animated
     CGPlayer_C* player = static_cast<CGPlayer_C*>(ClntObjMgrObjectPtr(ClntObjMgrGetActivePlayer(), TYPEMASK_PLAYER, __FILE__, __LINE__));
 

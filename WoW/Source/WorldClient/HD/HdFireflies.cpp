@@ -10,16 +10,13 @@
 
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
 #include "Engine/Source/Gx/GxEffects.h"
-#include "WoW/Source/DB/DBClient/DBClient.h"
-#include "WoW/Source/DB/Rec/GroundEffectDoodadRec.h"
-#include "WoW/Source/DB/Rec/GroundEffectTextureRec.h"
 #include "WoW/Source/Ui/OptionCVars.h"
 #include "WoW/Source/WorldClient/DayNight.h"
 #include "WoW/Source/WorldClient/DayNight__DNInfo.h"
 #include "WoW/Source/WorldClient/HD/FireflySwarm.h"
 #include "WoW/Source/WorldClient/HD/HdCamera.h"
+#include "WoW/Source/WorldClient/HD/HdMeadow.h"
 #include "WoW/Source/WorldClient/Map.h"
-#include "WoW/Source/WorldClient/MapChunk.h"
 #include "WoW/Source/WorldClient/MapWeather.h"
 #include "WoW/Source/WorldClient/Types.h"
 #include "WoW/Source/WorldClient/World.h"
@@ -28,28 +25,10 @@ namespace {
 #include "WoW/Source/WorldClient/HD/Shaders/Spirv.inc"
 
     using namespace FireflySwarm;
+    static_assert(FireflySwarm::kCell == HD::Meadow::kCell && FireflySwarm::kReach + 2 * kCell < HD::Meadow::kReach);
 
     constexpr uint32_t kMaxDrawn = 1024;            // on screen at once; past it the farthest are left out
-    constexpr int32_t kGrid = 64;                   // cells a side, a ring the camera moves through; wider than the reach
-    static_assert(kGrid * kCell > 2.0f * (kReach + kCell));
-    constexpr uint32_t kProbesPerFrame = 48;
-    constexpr double kRecheckSeconds = 10.0;        // buildings stream in after the terrain
     constexpr double kFadeInSeconds = 2.0;
-    constexpr float kRoofSearch = 40.0f;
-    constexpr uint32_t kRoofFlags = 0x01000124;     // LivingWind's roof rays
-    constexpr float kSteepest = 1.0f;
-    constexpr float kDeepestWater = 1.5f;           // they fly over reeds and shallows, not open water
-    constexpr int32_t kSnowTerrain = 3;             // TerrainType.dbc
-
-    struct Cell {
-        int32_t i = 0, j = 0;
-        bool known = false;
-        bool home = false;
-        double checked = 0.0;
-        double since = 0.0;                         // when it became a home
-        float z = 0.0f, slopeX = 0.0f, slopeY = 0.0f;
-        float water = -1.0e6f;
-    };
 
     // One firefly as the shaders read it: a column of the table.
     struct Drawn {
@@ -71,8 +50,6 @@ namespace {
     };
 
     State s_state;
-    Cell s_cells[kGrid * kGrid];
-    int32_t s_cellsMap = -1;
     std::vector<Drawn> s_drawn;
     CVar* s_enabled = nullptr;
     CVar* s_density = nullptr;
@@ -85,82 +62,6 @@ namespace {
             std::snprintf(s_lastInfo, sizeof s_lastInfo, "%s", value);
             s_info->Set(s_lastInfo, true, false, false, false);
         }
-    }
-
-    // The ground plants fireflies live among, by model name (ElwGra01, WetFlo05...); stones, shells and bones are not,
-    // nor what grows in the snow (Dun Morogh, Dragonblight, the Storm Peaks).
-    bool Plant(const char* model) {
-        if (!model) return false;
-        char name[64];
-        size_t n = 0;
-        for (; model[n] && n + 1 < sizeof name; ++n) name[n] = static_cast<char>(model[n] >= 'A' && model[n] <= 'Z' ? model[n] + 32 : model[n]);
-        name[n] = 0;
-        for (const char* cold : { "dun", "db", "stm" }) {
-            if (!std::strncmp(name, cold, std::strlen(cold))) return false;
-        }
-        for (const char* plant : { "gra", "bus", "flo", "shrub", "clov", "mush" }) {
-            if (std::strstr(name, plant)) return true;
-        }
-        return false;
-    }
-
-    // Whether plants grow on this square of the chunk (CMapChunk::CreateDetailDoodads' own tests).
-    bool Overgrown(const CMapChunk* chunk, int32_t row, int32_t col) {
-        if (!chunk->m_header || !chunk->m_header->m_nLayers || !chunk->m_layers || !chunk->m_predTexture || !chunk->m_lowQualityTexMap) return false;
-        if (((chunk->m_predTexture[row] >> col) & 1) || chunk->m_header->HoleAt(row, col)) return false;
-        const uint32_t layer = (reinterpret_cast<const uint16_t*>(chunk->m_lowQualityTexMap)[row] >> (2 * col)) & 3;
-        if (layer >= chunk->m_header->m_nLayers) return false;
-        const GroundEffectTextureRec* effect = g_groundEffectTextureDB.GetRecord(chunk->m_layers[layer].m_offectId);
-        if (!effect || effect->m_sound == kSnowTerrain) return false;
-        for (int32_t id : effect->m_doodadID) {
-            const GroundEffectDoodadRec* doodad = id > 0 ? g_groundEffectDoodadDB.GetRecord(id) : nullptr;
-            if (doodad && Plant(doodad->m_doodadpath)) return true;
-        }
-        return false;
-    }
-
-    // Looks at the ground of a cell: is it a home, and how does it lie. False when its terrain is not loaded.
-    bool Probe(Cell& cell, double now) {
-        const float x = (cell.i + 0.5f) * kCell, y = (cell.j + 0.5f) * kCell;
-        C3Vector at(x, y, 0.0f);
-        CMapChunk* chunk = nullptr;
-        float z = 0.0f;
-        const bool ground = CMap::LinkStaticEntityGetChunk(at, &z, &chunk);
-        if (!chunk) return false;
-        const int32_t col = static_cast<int32_t>(std::floor((17066.666f - y) * 0.24f)) & 7;
-        const int32_t row = static_cast<int32_t>(std::floor((17066.666f - x) * 0.24f)) & 7;
-        bool home = ground && Overgrown(chunk, row, col);
-        if (home) {
-            CMapChunk* beside = nullptr;
-            float zx = z, zy = z;
-            C3Vector north(x + 1.0f, y, 0.0f), west(x, y + 1.0f, 0.0f);
-            if (!CMap::LinkStaticEntityGetChunk(north, &zx, &beside)) zx = z;
-            if (!CMap::LinkStaticEntityGetChunk(west, &zy, &beside)) zy = z;
-            cell.z = z;
-            cell.slopeX = zx - z;
-            cell.slopeY = zy - z;
-            cell.water = -1.0e6f;
-            home = std::fabs(cell.slopeX) < kSteepest && std::fabs(cell.slopeY) < kSteepest;
-        }
-        if (home) {
-            const C3Vector feet(x, y, z);
-            int32_t type = 0;
-            float level = 0.0f;
-            if (CMap::QueryLiquidTerrain(&feet, &type, &level, 0)) {
-                cell.water = level;
-                home = level - z < kDeepestWater;
-            }
-        }
-        if (home) {
-            C3Vector hit;
-            float fraction = 1.0f;
-            home = !World::Intersect(C3Vector(x, y, z + 0.5f), C3Vector(x, y, z + kRoofSearch), &hit, &fraction, kRoofFlags, nullptr);
-        }
-        if (home && !(cell.known && cell.home)) cell.since = now;
-        cell.home = home;
-        cell.known = true;
-        cell.checked = now;
-        return true;
     }
 
     bool Ready(GxEffects::Device* device, uint32_t width, uint32_t height) {
@@ -200,34 +101,22 @@ namespace {
     // Every firefly in reach that the camera sees, into s_drawn.
     void Gather(const HD::Camera& camera, double now, float density, float strength) {
         s_drawn.clear();
-        if (s_cellsMap != s_mapId) {
-            s_cellsMap = s_mapId;
-            for (Cell& cell : s_cells) cell = Cell();
-        }
+        HD::Meadow::Begin();
         const C3Vector eye = CWorldScene::s_activeWorldView;
         const float* view = camera.view;
         const float* p = camera.projection;
         const int32_t ei = static_cast<int32_t>(std::floor(eye.x / kCell)), ej = static_cast<int32_t>(std::floor(eye.y / kCell));
         const int32_t reach = static_cast<int32_t>(kReach / kCell) + 1;
-        uint32_t probes = 0;
         for (int32_t i = ei - reach; i <= ei + reach; ++i) {
             for (int32_t j = ej - reach; j <= ej + reach; ++j) {
-                Cell& cell = s_cells[(i & (kGrid - 1)) * kGrid + (j & (kGrid - 1))];
-                if (cell.i != i || cell.j != j) {
-                    cell = Cell();
-                    cell.i = i;
-                    cell.j = j;
-                }
-                if ((!cell.known || now - cell.checked > kRecheckSeconds) && probes < kProbesPerFrame) {
-                    ++probes;
-                    if (!Probe(cell, now)) cell.known = false;
-                }
-                if (!cell.known || !cell.home) continue;
+                const HD::Meadow::Cell* home = HD::Meadow::At(i, j, now);
+                if (!home || !home->home) continue;
+                const HD::Meadow::Cell& cell = *home;
                 const float fadeIn = Smooth(0.0f, 1.0f, static_cast<float>((now - cell.since) / kFadeInSeconds));
                 for (int32_t slot = 0; slot < kSlots; ++slot) {
                     if (!Exists(i, j, slot, density)) continue;
                     const Fly fly = At(i, j, slot, now);
-                    const float ground = cell.z + cell.slopeX * (fly.x - (i + 0.5f) * kCell) + cell.slopeY * (fly.y - (j + 0.5f) * kCell);
+                    const float ground = cell.GroundAt(fly.x, fly.y);
                     const float dx = fly.x - eye.x, dy = fly.y - eye.y, dz = std::max(ground, cell.water) + fly.height - eye.z;
                     const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
                     // Haze: they are drawn over either pack's fog.

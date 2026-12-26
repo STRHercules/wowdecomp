@@ -33,6 +33,8 @@ void DetailDoodadVertexConstants(const C44Matrix& world);
 void DetailDoodadBatchConstants(uint16_t windClass);
 // In CDetailDoodad::Destroy before the shaders are released: Blizzard's code back.
 void DetailDoodadShadersForget();
+// Whether the grass is drawn with our shaders this frame, and so sways (HdGrassWind.h).
+bool DetailDoodadOurs();
 
 }  // namespace HD
 

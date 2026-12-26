@@ -27,6 +27,11 @@ const Camera& CurrentCamera();
 // and the projection's depth terms with the sky threshold. False for a projection that is not a forward-Z perspective.
 bool ScreenRows(const Camera& camera, uint32_t width, uint32_t height, float rows[4][4]);
 
+// The first six rows of the passes that look along each pixel's ray in world axes (Shaders/Storm.frag, Mist.frag): the
+// viewport, the projection's inverse, the depth's terms with the seconds, and the view's rotation. The device maps the
+// projection's -1..1 depth onto the viewport's range: depth = atInfinity + perInverseZ / z. False as ScreenRows.
+bool RayRows(const Camera& camera, float seconds, float (*rows)[4]);
+
 }  // namespace HD
 
 #endif

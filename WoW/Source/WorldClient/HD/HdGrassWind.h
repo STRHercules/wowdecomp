@@ -48,6 +48,10 @@ namespace HD {
     // keeps the default (foot at V 1, tip at V 0).
     uint16_t GrassWindClassOf(uint32_t doodadId, bool modelMapped = false, float modelRootV = 0.0f, float modelTipV = 0.0f);
     void GrassWindBatchConstants(uint16_t windClass, float* out);
+
+    // How far the wind and the units near move the tip of a plant this frame, yards along world x and y: the vertex
+    // shader's GrassOffset (HdDetailDoodad.cpp) for a point close under it. place: in the chunk; depth: in view space.
+    void GrassWindSway(const float chunkOffset[3], const float place[3], float depth, uint16_t windClass, float out[2]);
 }
 
 #endif

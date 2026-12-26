@@ -163,6 +163,78 @@ translated for that exact bytecode exists. Our backend works the same way (manif
 - Tests: `firefly_swarm` and `firefly_device` in `Tools/VulkanTests`. On the development PC at 2560x1440 the draw took about 0.14 ms for 194
   and 0.45 ms for 595, without the copies of colour and depth.
 
+## Nature (not from the donor; Azeroth Remastered and Lumenveil)
+
+- `HD/HdNature.cpp`, `HD/NatureLife.h` (how they move and look, and the colours of the leaves), shaders `Nature.vert/.frag`, compiled into
+  `Shaders/NatureSpirv.inc`. Vulkan only, off in Stock. One draw just before the fireflies, up to 2048 quads: blossoms, butterflies,
+  dragonflies, pollen, dandelion seeds and falling leaves. Nothing is simulated or stored: each is a function of its place and the time.
+- Blossoms sit on the plants the client drew this frame (`CMap::s_detailDoodadUpdateList`, age 0), at the top of the plant's model, moved
+  by `HD::GrassWindSway`: the grass vertex shader's `GrassOffset` on the CPU. Change one and change the other. They glow at night.
+- Butterflies live over plants in the open, dragonflies over fresh water with plants within two cells, pollen over plants; by day (6:00 to
+  19:40) and not in bad weather. `HD/HdMeadow.cpp` looks at the ground for them and for the fireflies, in 4-yard cells.
+- Leaves fall from placed trees within 70 yards; more in gusts. `NatureLife::Sheds` says by the model's name which trees are leafy, and
+  `LeafTint` takes the colours from the installed leaf texture, one new model a second, so a patch that replaces a tree brings its own.
+  Not from needles, palms, snowy and dead trees, nor from trees inside a building's own model.
+- Birds (`HD/BirdLife.h`) follow the server's clock, so all players see the same: songbirds, eagles and wedges of geese by day (5:10 to
+  20:25), gulls over water, crows in the dark lands, vultures over deserts; none in bad weather. They keep to the land's height from
+  `HD/HdLand.cpp`, a map of the terrain 1536 yards wide in 12-yard texels. They only fly: none lands, none can be targeted.
+- Settings: Video options, "Esteria Nature" (`natureFlowers`, `natureButterflies`, `natureDragonflies`, `naturePollen`, `natureLeaves`,
+  `natureBirds`, `natureDensity`, `natureGlow`). Status: `/run print(GetCVar("natureInfo"))`.
+- Tests: `nature_life` and `nature_device` in `Tools/VulkanTests`; the second writes pictures. On the development PC at 2560x1440 some 1100
+  quads took about 0.1 ms, without gathering them or the copy of the depth. Not yet seen in game.
+
+## Storms (not from the donor; Azeroth Remastered and Lumenveil)
+
+- `WorldClient/Storms.h` is where they are: a 2600-yard grid that drifts 5 yards a second with the map's prevailing wind. Each cell may
+  hold one storm (drizzle, rain or thunderstorm) that lives up to 45 minutes. It is a pure function of the map and the server's clock,
+  so every player with the same `stormAmount` sees the same storms and the server knows nothing of them.
+- `WorldClient/StormFronts.cpp` makes the client's own weather of the one overhead, each frame, through `Weather::Drive`: rain, snow or
+  dust by the zone's climate (`AreaClimate.cdbc`, `Storms::ZoneHumidity`), the grey sky, wind, wet ground, the rain loops, flashes and
+  thunder that arrives late by its distance. Weather the server sends wins; only its "clear" leaves the sky to the storms. Set
+  `ActivateWeather = 0` in the worldserver's configuration, or its random weather covers whole zones over them. Not in instances.
+- `HD/HdStorm.cpp`, `HD/StormView.h`, `Shaders/Storm.frag` (compiled into `StormSpirv.inc`): the four nearest storms within 7000 yards
+  as cloud with rain under it, their inner lightning, and bolts to the ground. Vulkan only. They fade out as you come under them.
+- Some thunderstorms carry hail in bursts, where it is over 3 degrees; `HdNature.cpp` draws the stones, which land where the rain does.
+- Hard snow is a blizzard and hard dust a sandstorm: a gale, flakes that fly (`Snow.cpp`) and air one cannot see far in (`HdMist.cpp`).
+- Hurricanes are on a 16000-yard grid of their own, up to 3400 yards in radius: rain in arms, wind around a calm eye with a wall of cloud
+  about it. `LivingWind::StormWind` gives the world's wind the storm's. In cold lands they are blizzards.
+- With `LivingWind` on, rain and snow go with the wind and not always to the south (`Rain.cpp`, `Snow.cpp`).
+- Settings: Video options, "Esteria Storms" (`rollingStorms`, `stormDistant`, `stormHail`, `stormHurricanes`, `stormAmount`, `stormFlash`, `stormThunder`). To try them:
+  `/console stormTest 3` brings a thunderstorm over you (1 drizzle, 2 rain, 4 hail, 5 blizzard, 6 a small hurricane, 0 ends it). Status: `/run print(GetCVar("stormInfo"))`.
+- Tests: `storms` and `storm_device` in `Tools/VulkanTests`; the second writes pictures. On the development PC at 2560x1440 three storms
+  and a bolt took about 1 ms, without the copy of the depth. Not yet seen in game.
+
+## Mist (not from the donor; Azeroth Remastered and Lumenveil)
+
+- `WorldClient/GroundMist.h` is when and where: morning mist (4:00 to 10:00) in the hollows and over water, on some 60% of the mornings;
+  banks of fog that roll with the prevailing wind, mostly at night and in the morning. By the zone's humidity; wind and rain break it up.
+  A function of the map and the server's clock. (`WorldClient/Mists.h` is the original client's own class and has nothing to do with it.)
+- `HD/HdMist.cpp`, `HD/MistView.h`, `Shaders/Mist.frag` (compiled into `MistSpirv.inc`): a march of 18 steps over the land's map
+  (`HD/HdLand.cpp`), after the far storms, before the blossoms. Vulkan only. It is on top of the fog either pack has of its own. Nothing
+  well under the terrain, and none close to the camera in a house.
+- Settings: Video options, "Esteria Mist" (`morningMist`, `rollingFog`, `mistAmount`). To try them: `/console mistTest 1` is morning mist
+  now, 2 a bank that rolls over you, 0 ends it. Status: `/run print(GetCVar("mistInfo"))`.
+- Tests: `mist_device` in `Tools/VulkanTests` writes pictures. On the development PC at 2560x1440 mist with two banks took about 1.8 ms;
+  a frame without any draws nothing. Not yet seen in game.
+
+## Night sky (not from the donor; Azeroth Remastered and Lumenveil)
+
+- `HD/HdNightSky.cpp`, `HD/NightSky.h` (what is in the sky and where), shaders `Nebula.frag`, `NightSky.frag`, `NightSprite.vert/.frag`,
+  compiled into `Shaders/NightSkySpirv.inc`. Vulkan only, off in Stock.
+- Order: `DayNight::RenderSky` draws it in place of the stock star model; the moon, the sky's colours and the clouds then go over it. It
+  gives way to the stock stars when it cannot draw.
+- Stars: some 7400, denser along the Milky Way, plus nine constellations (Runeblade, Dragon, White Stag, Silver Hammer, Moon Mother,
+  Frost Wolf, Voyager, Frozen Crown, Murloc). They turn once a day about a pole in the north and shift with the date. First ones at
+  19:45, all by 21:45, gone by 5:45 (the stock ones: 22:30 to 4:30). Fewer in bad weather.
+- Milky Way and nebulae: one 2048 x 1024 map made on the first frame in the world. Its shader's loops have a bound the driver cannot
+  know; unrolled they took it 2.7 s to compile instead of 0.2 s.
+- Shooting stars and the comet follow the computer's UTC clock, so players see the same ones. A comet every 45 days, for 9 nights.
+- Settings: Video options, "Esteria Night Sky" (`nightSky`, `nightSkyStars`, `nightSkyNebula`, `nightSkyMeteors`, `nightSkyLines`). To see a
+  comet now: `/console nightSkyComet 2`; to see night now: `/console hdTime 23`. Status: `/run print(GetCVar("nightSkyInfo"))`.
+- Limits: zones with a skybox of their own do not draw the stars, so they do not get this sky either.
+- Tests: `night_sky` and `night_sky_device` in `Tools/VulkanTests`; the second writes pictures. On the development PC at 2560x1440 the draw
+  took about 0.07 ms, without the copy of the depth. Not yet seen in game.
+
 ## forever_data
 
 (Water: see the Forever PBR water entry above, `export_forever_water.py`.)

@@ -106,6 +106,8 @@ float s_steadyGround = 0.0f;
 float s_steadyAloft = 0.0f;
 float s_bearing = 0.0f;
 float s_multiplier = 1.0f;
+float s_gale = 0.0f;            // StormWind
+float s_galeHeading = 0.0f;
 
 // The wind frame (WindFrame): world positions turned so +u is downwind, measured from the player, plus an offset kept
 // so the frame is continuous at the player. Waves laid out in it do not jump when the wind turns: the shift is the
@@ -508,13 +510,18 @@ void LivingWind::Update(float elapsedSec) {
     // Where in [min, max] the steady wind sits: a slow wander in the lower middle, pushed toward max by the weather.
     float rangePos = 0.2f + 0.5f * Noise1(s_time / 40.0f + 17.3f);
     rangePos += (1.0f - rangePos) * Clamp01(s_frame.weather * s_profile[WeatherInfluence]);
-    s_steadyGround = Lerp(s_profile[GroundMin], s_profile[GroundMax], rangePos);
-    s_steadyAloft = Lerp(s_profile[AloftMin], s_profile[AloftMax], rangePos);
+    s_steadyGround = Lerp(Lerp(s_profile[GroundMin], s_profile[GroundMax], rangePos), 1.0f, s_gale);
+    s_steadyAloft = Lerp(Lerp(s_profile[AloftMin], s_profile[AloftMax], rangePos), 1.0f, s_gale);
 
     // A per-map base direction that wanders +-60 degrees over minutes, pulled toward LockedDirection by LockStrength.
     float bearing = Hash(s_frame.mapId, 91) * 360.0f + 60.0f * (Noise1(s_time / 90.0f + 3.1f) * 2.0f - 1.0f);
     bearing += AngleDelta(bearing, s_profile[LockedDirection]) * Clamp01(s_profile[LockStrength]);
-    s_bearing = std::fmod(bearing + 360.0f, 360.0f);
+    if (s_gale > 0.0f) {
+        // Mixed as directions: halfway between two angles jumps when they come to be opposite.
+        const float much = Clamp01(1.6f * s_gale), base = -bearing * kPi / 180.0f;
+        bearing = -std::atan2(Lerp(std::sin(base), std::sin(s_galeHeading), much), Lerp(std::cos(base), std::cos(s_galeHeading), much)) * 180.0f / kPi;
+    }
+    s_bearing = std::fmod(bearing + 720.0f, 360.0f);
 
     // Carry the frame to the player's new position with last frame's heading, then turn it about the player.
     const float px = s_frame.player.x, py = s_frame.player.y;
@@ -565,6 +572,22 @@ bool LivingWind::ZoneAir(uint32_t zone, float& air, float& humidity) {
     return true;
 }
 
+bool LivingWind::Climate(float& air, float& humidity, uint32_t& zone) {
+    if (!s_frame.inWorld) return false;
+    const ClimateRow row = ResolveClimate();
+    air = AirTemperature(row, false);
+    humidity = row.humidity;
+    zone = s_frame.areaCount ? s_frame.areaChain[s_frame.areaCount - 1] : 0;
+    return true;
+}
+
+void LivingWind::StormWind(float gale, float heading) {
+    s_gale = Clamp01(gale);
+    s_galeHeading = heading;
+}
+
+float LivingWind::PrevailingHeading(int32_t map) { return -Hash(map, 91) * 2.0f * kPi; }
+
 float LivingWind::RoofOpenness(const float pos[3]) { return Openness(pos, -1.0f); }
 
 bool LivingWind::GroundConditions(GroundState& out) {
@@ -578,7 +601,7 @@ bool LivingWind::GroundConditions(GroundState& out) {
     out.weather = s_frame.weather;
     return true;
 }
-float LivingWind::GustStrength() { return s_active ? s_profile[GustStrengthField] : 0.0f; }
+float LivingWind::GustStrength() { return s_active ? std::fmax(s_profile[GustStrengthField], s_gale) : 0.0f; }
 
 float LivingWind::GustAt(float x, float y) {
     if (!s_active) return 0.0f;

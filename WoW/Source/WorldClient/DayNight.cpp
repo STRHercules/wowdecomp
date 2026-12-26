@@ -2,6 +2,7 @@
 #include <cmath>
 #include "WoW/Source/WorldClient/HD/HdTime.h"
 #include "WoW/Source/WorldClient/Clouds/VolumetricClouds.h"
+#include "WoW/Source/WorldClient/HD/HdNightSky.h"
 #include <new>
 #include <typeinfo>
 #include <cstdio>
@@ -1838,7 +1839,7 @@ void DayNight::RenderSky(CPortalView* view) {
     }
 
     if (drawObjects) {
-        DayNight::g_stars.Render();
+        if (!HD::NightSkyLayer::Render(rect)) DayNight::g_stars.Render();  // not in the original binary: nightSky
         DayNight::g_planets.m_sun.Render();
         DayNight::g_planets.m_moon.Render();
         DayNight::g_planets.m_moon2.Render();

@@ -175,6 +175,7 @@
 #include "Engine/Source/Tempest/C33Matrix.h"
 #include "WoW/Source/DB/Rec/CreatureFamilyRec.h"
 #include "WoW/Source/DB/Rec/CreatureTypeRec.h"
+#include "WoW/Source/WorldClient/StormFronts.h"
 
 namespace {
 // User inactivity thresholds in milliseconds; signed to match idleTime arithmetic.
@@ -6659,6 +6660,11 @@ int32_t CGGameUI::MessageHandler(void* param, NETMESSAGE msgId, uint32_t time, C
                 type = rec->m_effectType;
                 transition = rec->m_transitionSkyBox;
                 soundKitId = rec->m_ambienceID;
+            }
+
+            // Not in the original binary: clear weather from the server leaves the sky to the rolling storms.
+            if (!StormFronts::ServerWeather(type, intensity)) {
+                return 1;
             }
 
             World::s_weather->SetType(type, intensity, rec, abrupt == 0, transition);

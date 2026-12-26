@@ -384,3 +384,22 @@ Changed: `CMakeLists.txt`, `Tools/WowClient/CMakeLists.txt`, `WoW/Source/CMakeLi
 ## Fireflies
 
 - Night fireflies are drawn after Lumenveil's passes; `lumenveil 0` turns them off too. See "Fireflies" in `AZEROTH_REMASTERED_PORT.md`.
+
+## Nature
+
+- Blossoms, butterflies, dragonflies, pollen and leaves are drawn after Lumenveil's passes, before the fireflies; `lumenveil 0` turns them
+  off too. See "Nature" in `AZEROTH_REMASTERED_PORT.md`.
+
+## Storms
+
+- The rolling storms run with Lumenveil too; the far ones are drawn after its last pass, before the blossoms. With `lumenveil 0` only
+  their drawing is off. See "Storms" in `AZEROTH_REMASTERED_PORT.md`.
+
+## Mist
+
+- Morning mist and rolling fog are drawn after the far storms, on top of Lumenveil's own fog banks (`CoAVolFog.ini`). If both are too much,
+  turn `mistAmount` down. See "Mist" in `AZEROTH_REMASTERED_PORT.md`.
+
+## Night sky
+
+- Drawn with the sky, before Lumenveil's passes; `nightSky 0` turns it off. See "Night sky" in `AZEROTH_REMASTERED_PORT.md`.

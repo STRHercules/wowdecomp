@@ -163,6 +163,8 @@ class Weather {
     void Clear();
     void Reset();
     void SetType(uint32_t type, float intensity, const WeatherRec* rec, bool immediate, float transitionTime);
+    // Not in the original binary: the weather a rolling storm has here now, every frame (StormFronts.cpp).
+    void Drive(uint32_t type, float intensity, float elapsedSec);
     void UpdatePosDeltas();
     uint32_t GetType() const;
     C3Vector* GetPosition(C3Vector* position);

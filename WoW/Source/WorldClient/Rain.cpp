@@ -19,6 +19,8 @@
 #include "WoW/Source/WorldClient/MapWeather.h"
 #include "WoW/Source/WorldClient/World.h"
 #include "Engine/Source/Gx/CGxVertexPT.h"
+#include "WoW/Source/WorldClient/LivingWind.h"
+#include "WoW/Source/WorldClient/StormFronts.h"
 
 // STATIC: 0x00ADF220
 static float s_maxWindTilt = 45.0f;
@@ -175,11 +177,18 @@ void Rain::InitDrop(RainDropParticle* drop, float time) {
     C3Vector offset((CRandom::ufloat_(g_rndSeed) - 0.5f) * size.x, (randomY - 0.5f) * size.y, size.z * 0.0f);
     float randomAngle = CRandom::ufloat_(g_rndSeed);
     float angle = (randomAngle - 0.5f) * (this->m_intensity * 0.20943952f + 0.052359879f) - 1.5700001f;
+
+    // Not in the original binary, where it always slants south: it goes with the world's wind.
+    if (LivingWind::Active()) {
+        angle += 3.1415927f - LivingWind::HeadingDegrees() * 0.017453292f;
+    }
+
     float c = cos(angle);
     float s = sin(angle);
     float baseSpeed = this->m_intensity * 9.4899998f + 0.0099999998f;
     float spread = (CRandom::ufloat_(g_rndSeed) - 0.5f) * this->m_intensity;
     float speed = spread + spread + baseSpeed;
+    speed *= 1.0f + 2.2f * StormFronts::Here().gale;  // not in the original binary
     float fall = -28.0f - this->m_intensity * 4.0f;
     float randomFall = CRandom::ufloat_(g_rndSeed) * this->m_intensity;
     drop->m_velocity.x = s * speed;

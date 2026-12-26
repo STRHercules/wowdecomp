@@ -629,6 +629,8 @@ void HD::DetailDoodadShaders() {
     g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 16, pixel, 1);
 }
 
+bool HD::DetailDoodadOurs() { return s_ours; }
+
 void HD::DetailDoodadVertexConstants(const C44Matrix& world) {
     if (!s_ours) return;
     // c53..c59 grass wind for this chunk (world = translation chunk corner - s_activeWorldView)

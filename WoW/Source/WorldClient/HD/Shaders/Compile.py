@@ -50,6 +50,22 @@ OUTPUTS = [
         ("Fireflies.vert", "kFirefliesVert"),
         ("Fireflies.frag", "kFirefliesFrag"),
     ]),
+    ("NightSkySpirv.inc", [
+        ("NightSprite.vert", "kNightSpriteVert"),
+        ("NightSprite.frag", "kNightSpriteFrag"),
+        ("Nebula.frag", "kNebulaFrag"),
+        ("NightSky.frag", "kNightSkyFrag"),
+    ]),
+    ("NatureSpirv.inc", [
+        ("Nature.vert", "kNatureVert"),
+        ("Nature.frag", "kNatureFrag"),
+    ]),
+    ("StormSpirv.inc", [
+        ("Storm.frag", "kStormFrag"),
+    ]),
+    ("MistSpirv.inc", [
+        ("Mist.frag", "kMistFrag"),
+    ]),
 ]
 
 

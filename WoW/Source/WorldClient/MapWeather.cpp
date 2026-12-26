@@ -6,6 +6,7 @@
 #include "Engine/Source/Storm/H/storm.h"
 #include "Engine/Source/Tempest/CMath.h"
 #include "WoW/Source/WorldClient/Sand.h"
+#include "WoW/Source/WorldClient/StormFronts.h"
 #include "WoW/Source/WorldClient/Rain.h"
 #include <cmath>
 #include "WoW/Source/Object/ObjectClient/Unit_C.h"
@@ -525,6 +526,7 @@ void Weather::Reset() {
         return;
     }
 
+    StormFronts::WorldLeft();  // not in the original binary
     this->Clear();
     this->m_startIntensity = 0.0f;
     this->m_pendingType = -1;
@@ -782,6 +784,30 @@ void Weather::SetType(uint32_t type, float intensity, const WeatherRec* rec, boo
     uint32_t now = OsGetAsyncTimeMs();
     this->m_intensityStartTime = now;
     this->m_fogStartTime = now;
+}
+
+// Not in the original binary. SetType is for a change now and then: it starts its fades over at each call.
+void Weather::Drive(uint32_t type, float intensity, float elapsedSec) {
+    if (s_weatherTypeForced) {
+        return;
+    }
+
+    if (this->GetType() != type && this->m_pendingType != static_cast<int32_t>(type)) {
+        this->m_color.Set(1.0f, 1.0f, 1.0f, 1.0f);
+        this->SetType(type, intensity, nullptr, true, 1.0f);
+        return;
+    }
+
+    if (this->m_pendingType != -1) {
+        this->m_pendingType = type;
+    }
+
+    // As fast as SetType's own fades: 10 seconds from nothing to the worst, the sky's quarter of it too.
+    const auto toward = [](float from, float to, float step) { return from < to ? fminf(from + step, to) : fmaxf(from - step, to); };
+    this->m_startIntensity = this->m_targetIntensity = toward(this->m_intensity, intensity, 0.1f * elapsedSec);
+    this->m_startFogIntensity = this->m_targetFogIntensity = toward(this->m_fogIntensity, intensity < 0.25f ? intensity : 0.25f, 0.025f * elapsedSec);
+    this->m_startDensityBlend = this->m_targetDensityBlend = 1.0f;
+    this->m_densityChanged = 1;
 }
 
 // VERIFY: 54aaddcb manual

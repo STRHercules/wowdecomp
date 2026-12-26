@@ -22,6 +22,8 @@
 #include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
 #include "WoW/Source/WorldClient/CPortalView.h"
 #include "WoW/Source/WorldClient/FrameTime.h"
+#include "WoW/Source/WorldClient/LivingWind.h"
+#include "WoW/Source/WorldClient/StormFronts.h"
 #include "WoW/Source/WorldClient/World.h"
 
 const char* const SnowFlakeParticleBuffer::s_packetName = ".?AU?$Packet@UFlake@Snow@@$0BIAA@$00@@";
@@ -50,11 +52,18 @@ void Snow::InitFlake(SnowFlakeParticle* flake, float time, const C3Vector* origi
     C3Vector offset((randomX - 0.5f) * size.x, (randomY - 0.5f) * size.y, size.z * 0.0f);
     float randomAngle = CRandom::ufloat_(g_rndSeed);
     float angle = (6.2831855f - this->m_intensity * 5.9341197f) * (randomAngle - 0.5f) - 1.5700001f;
+
+    // Not in the original binary, where it always drifts south: it goes with the world's wind, and flies in a blizzard.
+    if (LivingWind::Active()) {
+        angle += 3.1415927f - LivingWind::HeadingDegrees() * 0.017453292f;
+    }
+
+    const float gale = StormFronts::Here().gale;
     float c = cos(angle);
     float s = sin(angle);
     float baseSpeed = this->m_intensity * 5.9850001f + 0.015f;
-    float speed = (CRandom::ufloat_(g_rndSeed) - 0.5f) * this->m_intensity + baseSpeed;
-    float fall = -2.0f - this->m_intensity * 3.5f;
+    float speed = ((CRandom::ufloat_(g_rndSeed) - 0.5f) * this->m_intensity + baseSpeed) * (1.0f + 1.4f * gale);
+    float fall = (-2.0f - this->m_intensity * 3.5f) * (1.0f + 0.6f * gale);
     float randomFall = CRandom::ufloat_(g_rndSeed) * this->m_intensity;
     flake->m_velocity.x = s * speed;
     flake->m_velocity.y = speed * c;

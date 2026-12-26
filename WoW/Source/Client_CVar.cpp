@@ -35,8 +35,12 @@
 #include "WoW/Source/WorldClient/HD/HdAO.h"
 #include "WoW/Source/WorldClient/HD/HdBloom.h"
 #include "WoW/Source/WorldClient/HD/HdFireflies.h"
+#include "WoW/Source/WorldClient/HD/HdMist.h"
+#include "WoW/Source/WorldClient/HD/HdNature.h"
+#include "WoW/Source/WorldClient/StormFronts.h"
 #include "WoW/Source/WorldClient/HD/HdFog.h"
 #include "WoW/Source/WorldClient/HD/HdGrade.h"
+#include "WoW/Source/WorldClient/HD/HdNightSky.h"
 #include "WoW/Source/WorldClient/HD/HdTime.h"
 #include "WoW/Source/WorldClient/HD/HdContactShadow.h"
 #include "WoW/Source/WorldClient/HD/HdGI.h"
@@ -710,6 +714,10 @@ void ClientRegisterConsoleCommands() {
     HD::AO::RegisterCVars();
     HD::Bloom::RegisterCVars();
     HD::Fireflies::RegisterCVars();
+    HD::Nature::RegisterCVars();
+    HD::Mist::RegisterCVars();
+    HD::NightSkyLayer::RegisterCVars();
+    StormFronts::RegisterCVars();
     HD::Fog::RegisterCVars();
     HD::Grade::RegisterCVars();
     HD::RegisterTimeCVars();

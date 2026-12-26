@@ -370,3 +370,35 @@ void HD::GrassWindBatchConstants(uint16_t windClass, float* out) {
     out[2] = root;
     out[3] = 1.0f / (tip - root);
 }
+
+void HD::GrassWindSway(const float chunkOffset[3], const float place[3], float depth, uint16_t windClass, float out[2]) {
+    float c[60], batch[4];
+    GrassWindConstants(chunkOffset[0], chunkOffset[1], chunkOffset[2], c);
+    GrassWindBatchConstants(windClass, batch);
+    out[0] = out[1] = 0.0f;
+    if (s_on < 0.5f) return;
+    const float blade = 0.9f, w = blade * blade / (1.0f + std::fabs(depth) * c[23]);
+    const float seed = (place[0] + c[0]) * 0.737f + (place[1] + c[1]) * 1.311f, h = seed - std::floor(seed);
+    const float amp = 1.0f - c[22] * 0.5f + h * c[22], jitter = h * c[25];
+    const float s1 = std::sin(place[0] * c[14] + place[1] * c[15] + jitter + c[3]) + c[26];
+    const float s2 = std::sin(place[0] * c[18] + place[1] * c[19] + jitter + c[24]);
+    float there = 1.0f;
+    if (s_gridOn) {
+        float grid[4];
+        GrassWindGridInfo(chunkOffset[0], chunkOffset[1], grid);
+        const float gx = Clamp((place[0] + grid[0]) * grid[2], 0.0f, 6.999f), gy = Clamp((place[1] + grid[1]) * grid[2], 0.0f, 6.999f);
+        const int ix = static_cast<int>(gx), iy = static_cast<int>(gy);
+        const float* at = s_grid + 4 * (ix + kGrid * iy);
+        const float row0 = at[0] + (at[4] - at[0]) * (gx - ix), row1 = at[4 * kGrid] + (at[4 * kGrid + 4] - at[4 * kGrid]) * (gx - ix);
+        there = row0 + (row1 - row0) * (gy - iy);
+    }
+    for (int k = 0; k < 2; k++) out[k] = (c[12 + k] * s1 + c[16 + k] * s2) * (w * amp * batch[0] * there);
+    for (int a = 0; a < s_actorCount; a++) {
+        const float* unit = c + 28 + 4 * a;
+        const float dx = place[0] - unit[0], dy = place[1] - unit[1], dist = std::sqrt(dx * dx + dy * dy + 0.001f);
+        const float high = Clamp((place[2] - unit[2] - c[11]) * c[10], 0.0f, 1.0f);
+        const float push = c[7] * batch[1] * (1.0f - Clamp(dist * unit[3], 0.0f, 1.0f)) * high * blade / dist;
+        out[0] += dx * push;
+        out[1] += dy * push;
+    }
+}

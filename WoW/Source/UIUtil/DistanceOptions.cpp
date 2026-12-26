@@ -517,6 +517,74 @@ p:Slider("firefliesBrightness", "Brightness", "Of their glow and of the light th
 p:Done()
 )lua";
 
+    // Blossoms, butterflies, pollen, leaves and dragonflies, shared by both visual packs (WorldClient/HD/HdNature.cpp).
+    static const char natureScript[] = R"lua(
+if not VideoOptionsFrame or not WowDecompBuildPage or WowDecompNaturePanel then return end
+
+local function Times(v) return string.format("%.2fx", v) end
+
+local p = WowDecompBuildPage("WowDecompNaturePanel", "Esteria Nature", "Small life in the open: blossoms, butterflies, dragonflies, pollen and falling leaves. Drawn with Lumenveil or Azeroth Remastered (Effects page, Visuals).")
+p:Header("Nature")
+p:Check("natureFlowers", "Blossoms on the grass", "They sit on the tips of the grass, sway with it, and glow a little at night.")
+p:Check("natureButterflies", "Butterflies", "Over meadows by day, in dry weather.")
+p:Check("natureDragonflies", "Dragonflies", "Over ponds and rivers with green banks, by day, in dry weather.")
+p:Check("naturePollen", "Pollen and dandelion seeds", "Drift over meadows with the wind by day, and shine against the sun.")
+p:Check("natureLeaves", "Falling leaves", "From leafy trees, in the colours of the zone's own; more fall in gusts.")
+p:Check("natureBirds", "Birds", "Flocks, wedges of geese and eagles by day; gulls over water, crows in dark lands, vultures over deserts. Everyone sees the same ones.")
+p:Slider("natureDensity", "How many", "Of all of them.", 0.25, 3, 0.05, Times, 0.05)
+p:Slider("natureGlow", "Night glow", "How bright the blossoms glow at night. 0 is not at all.", 0, 3, 0.05, Times, 0.05)
+p:Done()
+)lua";
+
+    // Rolling storms, shared by both visual packs (WorldClient/StormFronts.cpp).
+    static const char stormScript[] = R"lua(
+if not VideoOptionsFrame or not WowDecompBuildPage or WowDecompStormPanel then return end
+
+local function Times(v) return string.format("%.2fx", v) end
+local function Percent(v) return string.format("%d%%", v * 100 + 0.5) end
+
+local p = WowDecompBuildPage("WowDecompStormPanel", "Esteria Storms", "Drizzle, rain, thunderstorms, hail and hurricanes that drift over the land with the wind. Everyone sees the same ones. Cold lands get snow and blizzards, deserts get dust. Needs Lumenveil or Azeroth Remastered (Effects page, Visuals).")
+p:Header("Storms")
+p:Check("rollingStorms", "Rolling storms", "Off leaves only the weather the server sends.")
+p:Check("stormDistant", "Show distant storms and lightning bolts", "Off, you only see the weather that is over you.")
+p:Check("stormHail", "Hail", "Some thunderstorms bring it, in bursts.")
+p:Check("stormHurricanes", "Hurricanes", "Rare, and very large: rain in arms around a calm eye. In cold lands they are blizzards.")
+p:Slider("stormAmount", "How many", "More of them also means more rain where you are.", 0.25, 1.6, 0.05, Times, 0.05)
+p:Slider("stormFlash", "Lightning brightness", "Turn this down if flashing light bothers you. 0 is no flashes or bolts at all.", 0, 1, 0.05, Percent, 0.05)
+p:Slider("stormThunder", "Thunder volume", "0 is silent.", 0, 1, 0.05, Percent, 0.05)
+p:Done()
+)lua";
+
+    // Mist and fog, shared by both visual packs (WorldClient/HD/HdMist.cpp).
+    static const char mistScript[] = R"lua(
+if not VideoOptionsFrame or not WowDecompBuildPage or WowDecompMistPanel then return end
+
+local function Times(v) return string.format("%.2fx", v) end
+
+local p = WowDecompBuildPage("WowDecompMistPanel", "Esteria Mist", "Mist that lies in valleys and over water in the morning, and banks of fog that roll in with the wind. Dry lands have little of either; wind and rain break it up. Needs Lumenveil or Azeroth Remastered (Effects page, Visuals).")
+p:Header("Mist")
+p:Check("morningMist", "Morning mist", "From before dawn to the middle of the morning, on some mornings more than on others.")
+p:Check("rollingFog", "Rolling fog", "Banks of it, mostly at night and in the morning. Everyone sees the same ones.")
+p:Slider("mistAmount", "How thick", "Of both.", 0.25, 2, 0.05, Times, 0.05)
+p:Done()
+)lua";
+
+    // The night sky, shared by both visual packs (WorldClient/HD/HdNightSky.cpp).
+    static const char nightSkyScript[] = R"lua(
+if not VideoOptionsFrame or not WowDecompBuildPage or WowDecompNightSkyPanel then return end
+
+local function Times(v) return string.format("%.2fx", v) end
+
+local p = WowDecompBuildPage("WowDecompNightSkyPanel", "Esteria Night Sky", "Thousands of stars that turn with the hours and the seasons, the Milky Way, nebulae, shooting stars and now and then a comet. Drawn with Lumenveil or Azeroth Remastered (Effects page, Visuals). Zones with a painted sky of their own keep it.")
+p:Header("Night sky")
+p:Check("nightSky", "Esteria night sky", "Off brings back the original stars.")
+p:Slider("nightSkyStars", "Star brightness", "Of the stars, shooting stars and comets.", 0.25, 3, 0.05, Times, 0.05)
+p:Slider("nightSkyNebula", "Milky Way and nebulae", "How bright they glow. 0 leaves only the stars.", 0, 3, 0.05, Times, 0.05)
+p:Slider("nightSkyMeteors", "Shooting stars", "How often they fall. Everyone sees the same ones.", 0, 3, 0.05, Times, 0.05)
+p:Check("nightSkyLines", "Constellation lines", "Joins the stars of each constellation with a faint line.")
+p:Done()
+)lua";
+
     static const char overlayScript[] = R"lua(
 -- The overlay itself. Created hidden and shown by the showPerformance CVar; a hidden frame runs no OnUpdate, so it
 -- costs nothing while it is off. The position is saved in perfOverlayPos when it is dropped.
@@ -686,6 +754,10 @@ BlizzardOptionsPanel_RegisterControl(clouds, panel)
     FrameScript_Execute(worldWindScript, "NativeWorldWindPage", nullptr);
     FrameScript_Execute(surfaceCoverScript, "NativeSurfaceCoverPage", nullptr);
     FrameScript_Execute(firefliesScript, "NativeFirefliesPage", nullptr);
+    FrameScript_Execute(natureScript, "NativeNaturePage", nullptr);
+    FrameScript_Execute(stormScript, "NativeStormPage", nullptr);
+    FrameScript_Execute(mistScript, "NativeMistPage", nullptr);
+    FrameScript_Execute(nightSkyScript, "NativeNightSkyPage", nullptr);
     FrameScript_Execute(overlayScript, "NativeEsteriaOverlay", nullptr);
     // Lumenveil's pages, built from its settings window (Engine/Source/Lumenveil/OptionsPages.cpp).
     const std::string lumenveilScript = LumenveilOptions::BuildScript();

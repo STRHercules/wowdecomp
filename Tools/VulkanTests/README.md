@@ -21,6 +21,18 @@ It requires a Vulkan-capable GPU and driver but no client data or server connect
 option, draws them over a made-up meadow, checks what they light and what hides them, and writes `firefly_device.ppm`.
 Run it with `2560 1440 1024` to time a dense scene at that size.
 
+`night_sky` checks how the sky turns, its stars, constellations, shooting stars and comets, and needs no GPU.
+`night_sky_device`, built with the same option, draws them behind made-up hills, checks where they land and what hides
+them, and writes `night_sky_*.ppm`.
+
+`nature_life` checks how blossoms, butterflies, dragonflies, pollen, leaves, birds and hail move and how many there are, and needs no
+GPU. `nature_device`, built with the same option, draws them over a painted meadow, checks what hides them, and writes
+`nature_*.ppm`.
+
+`storms` checks how often it rains and storms, that nothing jumps, where lightning strikes, and when there is mist, and needs no GPU.
+`storm_device`, built with the same option, draws far storms and bolts over a painted plain, checks that hills hide them, and
+writes `storm_*.ppm`. `mist_device` does the same for mist, fog and blizzards over a valley (`mist_*.ppm`).
+
 ## Rigid M2 hardware instancing
 
 Set `VULKAN_RIGID_SHADERS` to a directory containing the Retail manifest and its

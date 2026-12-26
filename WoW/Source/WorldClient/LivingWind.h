@@ -59,6 +59,15 @@ bool GroundConditions(GroundState& out);
 // A zone's air temperature (degC, no weather) and humidity from its own climate rows, wherever the player is.
 bool ZoneAir(uint32_t zone, float& air, float& humidity);
 
+// The air where the player stands (degC, no weather), its humidity 0..1, and the zone. Costs as GroundConditions does.
+bool Climate(float& air, float& humidity, uint32_t& zone);
+
+// A storm's own wind (StormFronts.cpp), each frame: how much of it there is, 0..1, and its heading, radians.
+void StormWind(float gale, float heading);
+
+// Where a map's wind blows on the whole, an angle from +X toward +Y, radians: BearingDegrees wanders about it.
+float PrevailingHeading(int32_t map);
+
 // An area and its parents from AreaTable, most specific first; returns how many were written.
 int AreaChain(uint32_t area, uint32_t* out, int max);
 

@@ -10,6 +10,7 @@
 #include "WoW/Source/WowSvcs/WowSvcsClient/ClientServices.h"
 #include <zlib.h>
 #include "WoW/Source/Client.h"
+#include "WoW/Source/WorldClient/StormFronts.h"
 #include "Engine/Source/Event/Event.h"
 
 // STATIC: 0x00AD94E0
@@ -371,6 +372,7 @@ static int32_t Packet_SMSG_ACCOUNT_DATA_TIMES(void* param, NETMESSAGE msgId, uin
     uint32_t serverTime = 0;
     msg->Get(serverTime);
     s_accountDataTime = serverTime;
+    StormFronts::ServerTime(serverTime);  // not in the original binary
 
     uint8_t unk;
     msg->Get(unk);
