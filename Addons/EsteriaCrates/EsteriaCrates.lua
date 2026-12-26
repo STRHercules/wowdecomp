@@ -5,7 +5,7 @@ local ES = EsteriaStyle;
 local PFX_OUT, PFX_IN = "ECRC", "ECRS";
 local ART = "Interface\\AddOns\\EsteriaCrates\\Art\\";
 -- Large art shipped in Art/item-<entry>.blp (see make_art.py); other items fall back to their icon.
-local ITEM_ART = { [3450101] = true, [3450001] = true, [3450102] = true, [3450002] = true };
+local ITEM_ART = { [3450101] = true, [3450001] = true, [3450102] = true, [3450002] = true, [3450103] = true, [3450003] = true };
 
 -- The default UI is 768 units tall: the window plus its shadow (H + 2 * PAD) must stay inside it.
 local W, H, PAD = 820, 720, 20;
@@ -60,8 +60,8 @@ local function affordable(c, amount, isKey)
 end
 local function shown(region, value) if value then region:Show(); else region:Hide(); end end
 
--- Item info the client has not cached yet: the server pushes it, but ask through a hidden tooltip as a fallback and
--- redraw until it arrives.
+-- Item info the client has not cached yet: the server pushes it for short reward lists only, so ask through a hidden
+-- tooltip and redraw until it arrives.
 local scan = CreateFrame("GameTooltip", "EsteriaCratesScan", nil, "GameTooltipTemplate");
 local waiting, waitTimer = false, 0;
 local function itemInfo(id)
@@ -70,7 +70,7 @@ local function itemInfo(id)
         scan:SetOwner(UIParent, "ANCHOR_NONE");
         scan:SetHyperlink("item:" .. id .. ":0:0:0:0:0:0:0");
         waiting = true;
-        return "Loading...", "Interface\\Icons\\INV_Misc_QuestionMark", quality;
+        return "Loading...", GetItemIcon(id) or "Interface\\Icons\\INV_Misc_QuestionMark", quality;
     end
     return name, icon, quality;
 end
@@ -274,8 +274,10 @@ local function makeCard(parent, w, h, iconSize)
         GameTooltip:SetHyperlink("item:" .. self.reward.item .. ":0:0:0:0:0:0:0");
         if self.total then
             GameTooltip:AddLine(" ");
-            if self.reward.known then
+            if self.reward.blocked == 1 then
                 GameTooltip:AddLine("You own this, so the crate will not give it to you.", 0.55, 0.88, 0.5, true);
+            elseif self.reward.blocked then
+                GameTooltip:AddLine("You can't learn this yet, so the crate will not give it to you.", 1, 0.55, 0.35, true);
             else
                 GameTooltip:AddDoubleLine("Chance", percentOf(self.reward.weight, self.total), 1, 1, 1, 1, 1, 1);
                 GameTooltip:AddDoubleLine("Exact odds", self.reward.weight .. " / " .. self.total, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6);
@@ -296,13 +298,24 @@ local function makeCard(parent, w, h, iconSize)
     return card;
 end
 
+local function labelCard(card)
+    local reward = card.reward;
+    local name, icon = itemInfo(reward.item);
+    card.loading = not GetItemInfo(reward.item);
+    card.icon:SetTexture(icon);
+    card.name:SetText(reward.count > 1 and (name .. " x" .. reward.count) or name);
+end
+
+-- Names the client did not know when these cards were filled.
+local function relabelCards(cards)
+    for _, card in ipairs(cards) do if card.reward and card.loading then labelCard(card); end end
+end
+
 -- total: show odds against this total weight; nil hides them (reel cards).
 local function fillCard(card, reward, total)
     card.reward, card.total, card.won = reward, total, nil;
-    local name, icon = itemInfo(reward.item);
+    labelCard(card);
     local c = rarityColor(reward.rarity);
-    card.icon:SetTexture(icon);
-    card.name:SetText(reward.count > 1 and (name .. " x" .. reward.count) or name);
     card.name:SetTextColor(c[1], c[2], c[3]);
     card.bar:SetVertexColor(c[1], c[2], c[3], 1);
     card.bg:SetGradientAlpha("VERTICAL", c[1] * 0.08, c[2] * 0.08, c[3] * 0.10, 0.97, c[1] * 0.32, c[2] * 0.32, c[3] * 0.32, 0.97);
@@ -311,10 +324,10 @@ local function fillCard(card, reward, total)
     card.glow:SetAlpha(0);
     ES.Tint(card.edge, c, reward.rarity >= 5 and 0.9 or 0.4);
     ES.Tint(card.iconEdge, c, 0.9);
-    card.foot:SetText(total and not reward.known and percentOf(reward.weight, total) or "");
+    card.foot:SetText(total and not reward.blocked and percentOf(reward.weight, total) or "");
     if reward.rarity >= 5 then card.foot:SetTextColor(1, 0.55, 0.35); else card.foot:SetTextColor(0.55, 0.88, 0.5); end
     card.grade:SetText(total and rarityName(reward.rarity) or "");
-    card.owned:SetText(total and reward.known and "Owned" or "");
+    card.owned:SetText(total and reward.blocked and (reward.blocked == 1 and "Owned" or "Can't learn yet") or "");
     card:SetAlpha(1);
     card:Show();
 end
@@ -515,10 +528,36 @@ ES.Solid(gridBar, "BACKGROUND", { 1, 1, 1 }, 0.06):SetAllPoints();
 local gridThumb = ES.Solid(gridBar, "ARTWORK", ES.GOLD, 0.8);
 gridThumb:SetSize(8, 60);
 gridBar:SetThumbTexture(gridThumb);
-gridBar:SetScript("OnValueChanged", function(self, value) gridView:SetVerticalScroll(value); end);
+local gridCards = {};
+local GRID_CARDS = 3 * PER_ROW; -- two whole rows, or one and two partial ones
+
+-- A crate can hold thousands of rewards, so only the rows in view have cards; they are reused while scrolling.
+local function fillGrid()
+    local c = data[current];
+    if not c or not c.total then return; end
+    local n, first = #c.rewards, math.floor(gridBar:GetValue() / GRID_ROW) * PER_ROW;
+    for slot = 1, GRID_CARDS do
+        local card, i = gridCards[slot], first + slot;
+        if i <= n then
+            if not card then card = makeCard(grid, GRID_W, GRID_H, 44); gridCards[slot] = card; end
+            local row, col = math.floor((i - 1) / PER_ROW), (i - 1) % PER_ROW;
+            local inRow = math.min(PER_ROW, n - row * PER_ROW);
+            card:ClearAllPoints();
+            card:SetPoint("TOPLEFT", grid, "TOP", (col - inRow / 2) * GRID_STEP + 4, -row * GRID_ROW);
+            fillCard(card, c.rewards[i], c.total);
+        elseif card then
+            card:Hide();
+        end
+    end
+    grid.first = first;
+end
+
+gridBar:SetScript("OnValueChanged", function(self, value)
+    gridView:SetVerticalScroll(value);
+    if math.floor(value / GRID_ROW) * PER_ROW ~= grid.first then fillGrid(); end
+end);
 gridView:EnableMouseWheel(true);
 gridView:SetScript("OnMouseWheel", function(self, delta) gridBar:SetValue(gridBar:GetValue() - delta * GRID_ROW); end);
-local gridCards = {};
 
 -- footer: its own strip, so the grid can never cover it
 local footer = CreateFrame("Frame", nil, panel);
@@ -636,21 +675,13 @@ render = function()
     gold:SetText(coins(GetMoney()));
 
     local n = #c.rewards;
-    for i = 1, n do
-        local card = gridCards[i] or makeCard(grid, GRID_W, GRID_H, 44);
-        gridCards[i] = card;
-        local row, col = math.floor((i - 1) / PER_ROW), (i - 1) % PER_ROW;
-        local inRow = math.min(PER_ROW, n - row * PER_ROW);
-        card:ClearAllPoints();
-        card:SetPoint("TOPLEFT", grid, "TOP", (col - inRow / 2) * GRID_STEP + 4, -row * GRID_ROW);
-        fillCard(card, c.rewards[i], c.total);
-    end
     local overflow = math.max(0, math.ceil(n / PER_ROW) * GRID_ROW - 12 - GRID_VIEW);
     grid:SetHeight(GRID_VIEW + overflow);
     gridBar:SetMinMaxValues(0, overflow);
     if grid.crate ~= current then grid.crate = current; gridBar:SetValue(0); end
     if overflow > 0 then gridBar:Show(); else gridBar:Hide(); end
-    for i = n + 1, #gridCards do gridCards[i]:Hide(); end
+    fillGrid();
+    relabelCards(reelCards);
     if phase == "idle" and not c.reelFilled then
         fillReel(c);
         reel:SetHorizontalScroll(offsetFor(WIN_AT - 3));
@@ -1056,7 +1087,7 @@ end
 
 renderStore = function()
     if not store:IsShown() then return; end
-    waiting = false;
+    relabelCards(featuredCards);
     storeGold:SetText(coins(GetMoney()));
     for i, crate in ipairs(order) do
         local c = data[crate];
@@ -1132,7 +1163,12 @@ renderStore = function()
         local unit = isKey and c.keyPrice or c.cratePrice;
         local total = unit * row.qty.value;
         row.qty.text:SetText(row.qty.value);
-        row.buy:Style(AMBER, "Buy  " .. price(c, total, isKey), unit > 0 and affordable(c, total, isKey) and not next(pending));
+        if unit > 0 then
+            row.buy:Style(AMBER, "Buy  " .. price(c, total, isKey), affordable(c, total, isKey) and not next(pending));
+        else
+            row.buy:Style(GREY, "Not for sale", false);
+        end
+        row.name:SetWidth(unit > 0 and 180 or 288); -- the quantity control's room is free when it is hidden
         shown(row.qty, unit > 0);
     end
     if canOpen(c) then
@@ -1249,19 +1285,33 @@ function handlers.H(crate, key, keyPrice, crates, keys, pool, total, n, maxBuy, 
     c.crates, c.keys = tonumber(crates), tonumber(keys);
     c.pool, c.n, c.maxBuy, c.cratePrice = tonumber(pool), tonumber(n), tonumber(maxBuy), tonumber(cratePrice) or 0;
     c.incomingTotal = tonumber(total);
-    c.incoming = {};
+    c.incomingBlocked = {};
 end
-function handlers.R(crate, idx, item, count, weight, rarity, known)
+-- The whole reward list, in order over several messages; the server sends it once after this addon loads.
+function handlers.S(crate, list)
     local c = entry(crate);
-    if not c.incoming then return; end
-    c.incoming[tonumber(idx) + 1] = { item = tonumber(item), count = tonumber(count), weight = tonumber(weight),
-        rarity = tonumber(rarity), known = known == "1" };
+    c.incoming = c.incoming or {};
+    for item, count, weight, rarity in list:gmatch("(%d+),(%d+),(%d+),(%d+)") do
+        c.incoming[#c.incoming + 1] = { item = tonumber(item), count = tonumber(count), base = tonumber(weight),
+            rarity = tonumber(rarity) };
+    end
+end
+-- Rewards this player cannot win now: why 1 already owned, 2 cannot be learned yet.
+function handlers.N(crate, why, list)
+    local c = entry(crate);
+    if not c.incomingBlocked then return; end
+    for idx in list:gmatch("%d+") do c.incomingBlocked[tonumber(idx) + 1] = tonumber(why); end
 end
 function handlers.RE(crate)
     local c, id = entry(crate);
-    if not c.incoming then return; end
+    if not c.incomingBlocked then return; end
     local first = not c.total;
-    c.rewards, c.total, c.incoming = c.incoming, c.incomingTotal, nil;
+    c.rewards, c.incoming = c.incoming or c.rewards, nil;
+    for i, reward in ipairs(c.rewards) do
+        reward.blocked = c.incomingBlocked[i];
+        reward.weight = reward.blocked and 0 or reward.base;
+    end
+    c.total, c.incomingBlocked = c.incomingTotal, nil;
     if first and id == storeSelected then fillFeatured(c); end
     renderAll();
 end
@@ -1334,7 +1384,7 @@ driver:SetScript("OnUpdate", function(_, elapsed)
     end
     if waiting and (frame:IsShown() or store:IsShown()) then
         waitTimer = waitTimer + elapsed;
-        if waitTimer > 0.4 then waitTimer = 0; renderAll(); end
+        if waitTimer > 0.4 then waitTimer, waiting = 0, false; renderAll(); end
     end
 end);
 

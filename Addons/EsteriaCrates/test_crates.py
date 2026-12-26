@@ -14,6 +14,7 @@ money = 20000000; now = 100; cached = {}
 function UnitName() return "Tester" end
 function SendAddonMessage(prefix, body) table.insert(sent, { prefix, body }) end
 function GetItemInfo(id) if cached[id] then return "Item" .. id, nil, 4, nil, nil, nil, nil, nil, nil, "icon" .. id end end
+function GetItemIcon(id) return "icon" .. id end
 function GetCoinTextureString(c) return tostring(c) .. "c" end
 function GetMoney() return money end
 function GetTime() return now end
@@ -83,7 +84,11 @@ function lastSent() return sent[#sent][2] end
 function details(crates, keys)
     msg("H:3450101:3450001:1000000:" .. crates .. ":" .. keys .. ":1:10000:11:10:250000")
     local w = { 1200, 1200, 1200, 1200, 1200, 1200, 1200, 1000, 200, 200, 200 }
-    for i = 1, 11 do msg("R:3450101:" .. (i - 1) .. ":" .. (900 + i) .. ":1:" .. w[i] .. ":" .. (i > 8 and 5 or i > 4 and 4 or 3) .. ":0") end
+    -- The list comes once, after the addon announced itself, in as many messages as it needs.
+    if not listed then
+        listed = true;
+        for i = 1, 11 do msg("S:3450101:" .. (900 + i) .. ",1," .. w[i] .. "," .. (i > 8 and 5 or i > 4 and 4 or 3)) end
+    end
     msg("RE:3450101")
 end
 function click(b) b.scripts.OnClick(b) end
@@ -169,6 +174,14 @@ action = EsteriaCratesAction
     assert not timed_out, "an answered purchase never times out"
     assert lua.eval('EsteriaCratesStoreBuyCrate.enabled') is True
 
+    # A crate that is only found in the world, with a key sold for Dreamshards, cannot be bought.
+    lua.execute('function GetItemCount() return 100 end')
+    lua.execute('msg("LC:3450101:3450001:100:0:0:0:3:900200"); msg("H:3450101:3450001:100:0:0:3:10000:0:10:0:900200"); msg("RE:3450101")')
+    assert lua.eval('EsteriaCratesStoreBuyCrate.enabled') is False, "an unsold crate has no working buy button"
+    assert lua.eval('EsteriaCratesStoreBuyCrate.text.text') == "Not for sale"
+    assert lua.eval('EsteriaCratesStoreBuyKey.enabled') is True and "100 |T" in lua.eval('EsteriaCratesStoreBuyKey.text.text')
+    lua.execute('details(1, 2)')
+
     lua.execute('click(EsteriaCratesStoreOpen)')
     assert g.frame.shown and lua.eval('lastSent()') == "D:3450101", "Open launches the unlock window"
 
@@ -179,17 +192,51 @@ action = EsteriaCratesAction
 
     # Owned rewards weigh nothing; with everything owned the crate cannot be opened.
     lua.execute('msg("H:3450101:3450001:1000000:1:1:1:0:11:10:250000")')
-    lua.execute('for i = 1, 11 do msg("R:3450101:" .. (i - 1) .. ":" .. (900 + i) .. ":1:0:4:1") end; msg("RE:3450101"); tick(0.5)')
+    lua.execute('msg("N:3450101:1:0;1;2;3;4;5"); msg("N:3450101:1:6;7;8;9"); msg("N:3450101:2:10"); msg("RE:3450101"); tick(0.5)')
     assert lua.eval('action.enabled') is False and lua.eval('action.text.text') == "A L L   C O L L E C T E D", \
         lua.eval('action.text.text')
 
+    labels = lua.eval('(function() local s = {}; for _, t in ipairs(texts) do local v = rawget(t, "text"); if v then s[v] = true end end; return s end)()')
+    assert labels["Owned"] and labels["Can't learn yet"], "blocked rewards say why"
+
     # A long reward list scrolls inside its two visible rows instead of running out of the window.
     lua.execute('msg("H:3450101:3450001:1000000:1:1:1:0:28:28:250000")')
-    lua.execute('for i = 1, 28 do msg("R:3450101:" .. (i - 1) .. ":" .. (900 + i) .. ":1:1:4:0") end; msg("RE:3450101"); tick(0.5)')
+    lua.execute('for i = 1, 28 do msg("S:3450101:" .. (900 + i) .. ",1,1,4") end; msg("RE:3450101"); tick(0.5)')
     lua.execute('for _, f in ipairs(frames) do if f.scripts.OnMouseWheel then view = f elseif f.low and f.scripts.OnValueChanged then bar = f end end')
     assert lua.eval('view.h') == 268 and lua.eval('bar.high') == 3 * 140 and lua.eval('bar.shown'), lua.eval('bar.high')
     lua.execute('for _ = 1, 9 do view.scripts.OnMouseWheel(view, -1) end')
     assert lua.eval('view.vscroll') == 420, "the wheel stops at the last row"
+
+    # Every mount in one crate: a few cards serve the whole list, and scrolling to the end shows the last reward.
+    lua.execute('for i = 3001, 6352 do cached[i] = i % 2 == 0 or nil end; before = #frames')
+    lua.execute('msg("H:3450101:3450001:1000000:1:1:4:3352:3352:10:0")')
+    lua.execute("""for i = 1, 3352, 16 do local part = {}
+        for k = i, math.min(i + 15, 3352) do part[#part + 1] = (3000 + k) .. ",1,1,4" end
+        msg("S:3450101:" .. table.concat(part, ";")) end; msg("RE:3450101"); tick(0.5)""")
+    assert lua.eval('#frames - before') < 60, "cards are reused, not made per reward"
+    assert lua.eval('bar.high') == 559 * 140 - 12 - 268
+    lua.execute("""function onGrid(item) for _, f in ipairs(frames) do
+        if f.reward and f.reward.item == item and f.total and f.shown then return f.name.text end end end""")
+    lua.execute('bar:SetValue(0)')
+    assert lua.eval('onGrid(3001)') == "Loading..." and lua.eval('onGrid(3002)') == "Item3002"
+    lua.execute('cached[3001] = true; tick(0.5)')
+    assert lua.eval('onGrid(3001)') == "Item3001", "a name fills in once the client has it"
+    lua.execute('bar:SetValue(bar.high)')
+    assert lua.eval('onGrid(6352)') == "Item6352" and not lua.eval('onGrid(3001)')
+    lua.execute('for i = 3001, 6352 do cached[i] = true end; tick(0.5); names = 0; local real = GetItemInfo; '
+                'GetItemInfo = function(id) names = names + 1; return real(id) end; tick(0.5)')
+    assert lua.eval('names') == 0, "nothing is redrawn once every name is known"
+
+    # The featured cards of the Collections tab fill in their names too.
+    lua.execute("""frame:Hide(); for i = 3001, 6352 do cached[i] = nil end
+        msg("LC:3450103:3450003:100:0:0:0:4:900200"); msg("H:3450103:3450003:100:0:0:4:40:40:10:0:900200")
+        for i = 1, 40 do msg("S:3450103:" .. (3000 + i) .. ",1,1,4") end; msg("RE:3450103")
+        for _, f in ipairs(frames) do if f.crate == 3450103 and f.scripts.OnClick then click(f) end end
+        function featuredNames(text) local n = 0; for _, f in ipairs(frames) do
+            if f.w == 150 and f.reward and f.shown and f.name.text:find(text) == 1 then n = n + 1 end end; return n end""")
+    assert lua.eval('featuredNames("Loading")') == 5, lua.eval('featuredNames("Loading")')
+    lua.execute('for i = 3001, 3040 do cached[i] = true end; tick(0.5)')
+    assert lua.eval('featuredNames("Item30")') == 5, "featured names fill in once the client has them"
     print("EsteriaCrates: all checks passed")
 
 

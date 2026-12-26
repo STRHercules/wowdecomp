@@ -24,6 +24,9 @@ ITEM_ART = {
     # Dream Path season crate and key (mod-seasonpass tools/dream_path.py CRATE_ART)
     3450102: Path(r"R:\Users\Zach\Downloads\SeasonalChest.png"),
     3450002: Path(r"R:\Users\Zach\Downloads\DreamChestKey.png"),
+    # Enchanted Steed Chest and Key (mod-esteria-crates tools/stage_steed_chest.py)
+    3450103: Path("G:/Downloads/HDWoWModels/Esteria\u2019s Enchanted Steed Chest.png"),
+    3450003: Path("G:/Downloads/HDWoWModels/Enchanted Steed Key Icon.png"),
 }
 
 
