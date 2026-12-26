@@ -247,12 +247,14 @@ void CoreLog(retro_log_level level, const char* format, ...) {
 
 // Core options the frontend sets; every other option keeps the core's default.
 const char* CoreOption(const char* key) {
-    static const struct { const char* core; const char* key; const char* value; } options[] = {
-        {"parallel_n64", "parallel-n64-gfxplugin", "angrylion"},  // the software renderer: no GL context here
-        {"dosbox_pure", "dosbox_pure_mouse_input", "direct"},       // the game's cursor sits where the player's is
+    static const struct { const char* core; const char* key; const char* value; const char* game; } options[] = {
+        {"parallel_n64", "parallel-n64-gfxplugin", "angrylion", nullptr},  // the software renderer: no GL context here
+        {"parallel_n64", "parallel-n64-rspplugin", "cxd4", "Excitebike 64"},  // hangs on the default (faster) one
+        {"dosbox_pure", "dosbox_pure_mouse_input", "direct", nullptr},  // the game's cursor sits where the player's is
     };
     for (const auto& o : options)
-        if (s_session.core == o.core && key && !std::strcmp(key, o.key)) return o.value;
+        if (s_session.core == o.core && key && !std::strcmp(key, o.key) && (!o.game || s_session.title == o.game))
+            return o.value;
     return nullptr;
 }
 
