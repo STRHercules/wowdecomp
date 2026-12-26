@@ -32,6 +32,12 @@ bool ScreenRows(const Camera& camera, uint32_t width, uint32_t height, float row
 // projection's -1..1 depth onto the viewport's range: depth = atInfinity + perInverseZ / z. False as ScreenRows.
 bool RayRows(const Camera& camera, float seconds, float (*rows)[4]);
 
+// A zone's own haze can be teal or blood red where the sky the packs draw is not: storms and mist are grey with a breath of it.
+inline void Greyed(float (&colour)[3]) {
+    const float grey = 0.30f * colour[0] + 0.59f * colour[1] + 0.11f * colour[2];
+    for (float& part : colour) part = grey + 0.22f * (part - grey);
+}
+
 }  // namespace HD
 
 #endif

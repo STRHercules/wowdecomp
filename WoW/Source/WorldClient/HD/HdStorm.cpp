@@ -87,6 +87,7 @@ void HD::StormLayer::World(Visuals::Mode pack) {
     look.seconds = view->seconds;
     Colour(look.fog, info.m_fog.m_color);
     Colour(look.light, info.m_light1.m_diffuse);
+    HD::Greyed(look.fog);
     static CVar* const s_flash = CVar::Lookup("stormFlash");
     const float flash = OptionCVars::Float(s_flash, 0.0f, 1.0f, 1.0f);
     std::vector<StormView::Lit> bolts;

@@ -160,6 +160,7 @@ int main(int argc, char** argv) {
     look.dust = true;
     draw({ thunder }, {});
     shoot("dust");
+    Check(![&] { float none[StormView::kRows][4] = {}; return StormView::Fill(look, { { 3400, -200, 5, 0, 900, 0.3f, 1, 0, 7004 } }, {}, none); }(), "no drizzle over desert");
     look.dust = false;
     // Under one, the drawn storm gives way to the client's own weather; its bolts stay.
     float rows[StormView::kRows][4] = {};

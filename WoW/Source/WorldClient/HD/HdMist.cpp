@@ -169,6 +169,7 @@ void HD::Mist::World(Visuals::Mode pack) {
     const DayNight::DNInfo& info = DayNight::g_dnInfo;
     Colour(look.fog, info.m_fog.m_color);
     Colour(look.light, info.m_light1.m_diffuse);
+    HD::Greyed(look.fog);
     const C3Vector& sun = DayNight::g_planets.m_sun.m_position;
     const float dx = sun.x - info.m_cameraPos.x, dy = sun.y - info.m_cameraPos.y, dz = sun.z - info.m_cameraPos.z, length = std::sqrt(dx * dx + dy * dy + dz * dz);
     if (length > 1.0f) StormView::Row(look.sun, dx / length, dy / length, dz / length, 0.0f);

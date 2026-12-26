@@ -57,6 +57,8 @@ inline bool Fill(const Look& look, std::vector<Storms::Storm> storms, const std:
         const float within = storm.eye > 0.0f ? 1.0f - Storms::Smooth(0.75f, 1.05f, distance / storm.eye) : 0.0f;
         float shown = storm.life * std::min(0.45f + 0.9f * storm.peak, 1.0f) * (0.25f + 0.75f * look.yield)
             * std::max(Storms::Smooth(0.55f, 1.15f, distance / storm.radius), within) * (1.0f - Storms::Smooth(kFar - 1500.0f, kFar, distance - (storm.eye > 0.0f ? storm.radius : 0.0f)));
+        // Over desert only the big ones come to anything (Storms::Falls): the rest are not there to see either.
+        if (look.dust) shown *= Storms::Smooth(0.35f, 0.75f, storm.peak * storm.life);
         // Under a closed sky the next storm is part of the same grey, not a cloud of its own; an eye has open sky.
         shown *= 1.0f - 0.92f * look.overcast * (1.0f - within);
         if (shown < 0.01f) continue;
