@@ -17880,7 +17880,7 @@ bool CGUnit_C::CheckAndReportSpellInhibitFlags(PendingSpellCast* cast, const Spe
         return false;
     }
 
-    int32_t excludeCasterAura = QuestTextParser::Spell_C_SpellGetSpellIDForDifficulty(spell->m_excludeCasterAuraSpell);
+    int32_t excludeCasterAura = Spell_C_GetExcludeCasterAura(spell);
 
     if (excludeCasterAura && this->HasAuraBySpellId(excludeCasterAura) && !this->IgnoresAuraState(spell)) {
         Spell_C_SpellFailed(cast, spell, 22, -1, -1, false);

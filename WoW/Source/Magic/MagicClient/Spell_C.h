@@ -222,6 +222,7 @@ void Spell_C_CancelMeleeSpells();
 bool Spell_C_IsRestrictedAbility(const SpellRec* spell);
 bool Spell_C_HasEffect(const SpellRec* spell, int32_t effect);
 int32_t Spell_C_IsOverride(int32_t spellId, const OverrideSpellDataRec* rec);
+int32_t Spell_C_GetExcludeCasterAura(const SpellRec* spell);
 int32_t Spell_C_GetPowerCost(const SpellRec* spell, const CGUnit_C* unit);
 bool Spell_C_HaveSpellPower(CGUnit_C* unit, const SpellRec* spell);
 int32_t Spell_C_IsActionOnHold(const int32_t* spellId, int32_t index);

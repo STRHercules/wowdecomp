@@ -755,6 +755,13 @@ int32_t Spell_C_IsOverride(int32_t spellId, const OverrideSpellDataRec* rec) {
     return 0;
 }
 
+// Esteria: Blood Mage abilities name CoA's marker for any Cursed Form (524861). The server only refuses them in
+// the forms that lock Mortal abilities, which carry 802877 instead (AscensionPooledVitality.h).
+int32_t Spell_C_GetExcludeCasterAura(const SpellRec* spell) {
+    int32_t aura = QuestTextParser::Spell_C_SpellGetSpellIDForDifficulty(spell->m_excludeCasterAuraSpell);
+    return spell->m_spellClassSet == 26 && aura == 524861 ? 802877 : aura;
+}
+
 // VERIFY: da3d51b4 manual
 // OFFSET: 0x008012F0
 int32_t Spell_C_GetPowerCost(const SpellRec* spell, const CGUnit_C* unit) {
@@ -1042,7 +1049,7 @@ bool Spell_C_IsUsableAction(CGUnit_C* unit, const SpellRec* spell, const WOWGUID
         return false;
     }
 
-    int32_t excludeCasterAura = QuestTextParser::Spell_C_SpellGetSpellIDForDifficulty(spell->m_excludeCasterAuraSpell);
+    int32_t excludeCasterAura = Spell_C_GetExcludeCasterAura(spell);
 
     if (excludeCasterAura && unit->HasAuraBySpellId(excludeCasterAura) && !unit->IgnoresAuraState(spell)) {
         return false;
