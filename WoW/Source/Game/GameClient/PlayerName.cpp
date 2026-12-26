@@ -367,7 +367,9 @@ void PLAYERNAMEDESC::Render() {
 
             if (s_playerNameFont && text[0]) {
                 C3Vector origin(0.0f, 0.0f, 1.0f);
-                GxuFontCreateString(s_playerNameFont, LanguageProcess(text), lineHeight, origin, 100000.0f, 100000.0f, 0.0f, this->m_string, GxVJ_Bottom, GxHJ_Center, 200, this->m_color, 0.0f, 1.0f);
+                // Esteria: 0x8 draws the whole string in one colour; a player's title may bring its own ("the Bloody")
+                uint32_t fontFlags = (object->m_obj->m_type & TYPEMASK_PLAYER) && strstr(text, "|c") ? 0xC0 : 0xC8;
+                GxuFontCreateString(s_playerNameFont, LanguageProcess(text), lineHeight, origin, 100000.0f, 100000.0f, 0.0f, this->m_string, GxVJ_Bottom, GxHJ_Center, fontFlags, this->m_color, 0.0f, 1.0f);
             }
 
             this->m_flags &= ~0x1;

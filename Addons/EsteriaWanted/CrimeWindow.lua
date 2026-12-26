@@ -849,6 +849,40 @@ end
 
 -- Leaderboard -------------------------------------------------------------------------------------------------------
 local MEDALS = { { 1, 0.82, 0.25 }, { 0.82, 0.84, 0.88 }, { 0.8, 0.5, 0.25 } }
+-- A ranked top ten; fillBoard(c, entries, text) paints it, text(value) formats the right-hand number.
+local function boardColumn(parent, title, texture, color)
+    local width = 293
+    local c = panel(parent, width, 276)
+    band(c, 52, color[1], color[2], color[3])
+    local crest = icon(c, 28, texture); crest:SetPoint("TOPLEFT", 14, -10); ES.Tint(crest.lines, color, 1)
+    local head = ES.Text(c, 15, color); head:SetPoint("LEFT", crest, "RIGHT", 12, 0); head:SetText(title)
+    c.rows = {}
+    for r = 1, 10 do
+        local row = CreateFrame("Frame", nil, c); row:SetSize(width - 20, 20); row:SetPoint("TOPLEFT", 10, -48 - (r - 1) * 22)
+        row.bg = ES.Solid(row, "BACKGROUND", r <= 3 and MEDALS[r] or ES.GOLD, r <= 3 and 0.08 or 0.03); row.bg:SetAllPoints()
+        row.rank = ES.Text(row, r <= 3 and 14 or 12, r <= 3 and MEDALS[r] or ES.MUTED); row.rank:SetPoint("LEFT", 12, 0)
+        row.rank:SetText(r)
+        row.name = ES.Text(row, 13, ES.TEXT); row.name:SetPoint("LEFT", 36, 0)
+        row.value = ES.Text(row, 12, ES.GOLD); row.value:SetPoint("RIGHT", -12, 0)
+        c.rows[r] = row
+    end
+    c.empty = ES.Text(c, 12, ES.MUTED); c.empty:SetPoint("TOP", 0, -140); c.empty:SetText("No entries yet.")
+    return c
+end
+
+local function fillBoard(c, entries, text)
+    local me = UnitName("player")
+    for r, row in ipairs(c.rows) do
+        local e = entries[r]
+        shown(row, e ~= nil)
+        if e then
+            row.name:SetText(e.name == me and ("|cff8ad87f" .. e.name .. "|r") or e.name)
+            row.value:SetText(text(e.value))
+        end
+    end
+    shown(c.empty, #entries == 0)
+end
+
 local function buildLeaders(p)
     p.columns = {}
     local heads = {
@@ -860,47 +894,21 @@ local function buildLeaders(p)
         { "Fines Paid", "Interface\\Icons\\INV_Misc_Coin_01", { 0.98, 0.59, 0.28 } },
     }
     for i, h in ipairs(heads) do
-        local width = 293
-        local c = panel(p, width, 276)
+        local c = boardColumn(p, h[1], h[2], h[3])
         c:SetPoint("TOPLEFT", 20 + ((i - 1) % 3) * 310, i <= 3 and -16 or -306)
-        band(c, 52, h[3][1], h[3][2], h[3][3])
-        local crest = icon(c, 28, h[2]); crest:SetPoint("TOPLEFT", 14, -10); ES.Tint(crest.lines, h[3], 1)
-        local title = ES.Text(c, 15, h[3]); title:SetPoint("LEFT", crest, "RIGHT", 12, 0); title:SetText(h[1])
-        c.rows = {}
-        for r = 1, 10 do
-            local row = CreateFrame("Frame", nil, c); row:SetSize(width - 20, 20); row:SetPoint("TOPLEFT", 10, -48 - (r - 1) * 22)
-            row.bg = ES.Solid(row, "BACKGROUND", r <= 3 and MEDALS[r] or ES.GOLD, r <= 3 and 0.08 or 0.03); row.bg:SetAllPoints()
-            row.rank = ES.Text(row, r <= 3 and 14 or 12, r <= 3 and MEDALS[r] or ES.MUTED); row.rank:SetPoint("LEFT", 12, 0)
-            row.rank:SetText(r)
-            row.name = ES.Text(row, 13, ES.TEXT); row.name:SetPoint("LEFT", 36, 0)
-            row.value = ES.Text(row, 12, ES.GOLD); row.value:SetPoint("RIGHT", -12, 0)
-            c.rows[r] = row
-        end
-        c.empty = ES.Text(c, 12, ES.MUTED); c.empty:SetPoint("TOP", 0, -140); c.empty:SetText("No entries yet.")
         p.columns[i] = c
     end
 end
 
 local function paintLeaders(p)
-    local me = UnitName("player")
     for i, c in ipairs(p.columns) do
-        local entries = leaders[i]
-        for r, row in ipairs(c.rows) do
-            local e = entries[r]
-            shown(row, e ~= nil)
-            if e then
-                row.name:SetText(e.name == me and ("|cff8ad87f" .. e.name .. "|r") or e.name)
-                if i == 5 then
-                    local minutes = math.floor(e.value / 60)
-                    row.value:SetText(string.format("%dh %02dm %02ds", math.floor(minutes / 60), minutes % 60, e.value % 60))
-                elseif i == 2 or i == 3 or i == 6 then
-                    row.value:SetText(money(e.value))
-                else
-                    row.value:SetText(e.value)
-                end
+        fillBoard(c, leaders[i], function(value)
+            if i == 5 then
+                local minutes = math.floor(value / 60)
+                return string.format("%dh %02dm %02ds", math.floor(minutes / 60), minutes % 60, value % 60)
             end
-        end
-        shown(c.empty, #entries == 0)
+            return (i == 2 or i == 3 or i == 6) and money(value) or value
+        end)
     end
 end
 
@@ -1112,7 +1120,7 @@ local function build()
     divider:SetPoint("TOPLEFT", 1, -41); divider:SetPoint("TOPRIGHT", -1, -41); divider:SetHeight(1)
     local title = ES.Text(frame, 18, ES.GOLD); title:SetPoint("TOPLEFT", 20, -12); title:SetText("Player vs. Player")
     for i, spec in ipairs(PANES) do
-        local b = tabButton(frame, 94, spec[1]); b:SetPoint("TOPLEFT", 186 + (i - 1) * 96, -6)
+        local b = tabButton(frame, 84, spec[1]); b:SetPoint("TOPLEFT", 180 + (i - 1) * 85, -6)
         b:SetScript("OnClick", function() PlaySound("igMainMenuOptionCheckBoxOn"); selectTab(spec[1]) end)
         tabs[spec[1]] = b
         local pane = CreateFrame("Frame", nil, frame); pane:SetPoint("TOPLEFT", 0, -42); pane:SetPoint("BOTTOMRIGHT")
@@ -1206,6 +1214,10 @@ function EsteriaCrime_Toggle(tab)
     if tab then current = tab end
     if frame:IsShown() and not tab then frame:Hide() else frame:Show(); if tab then selectTab(tab) end end
 end
+
+-- For Duels.lua, which adds its tab before the window is first built.
+EsteriaCrimeKit = { panel = panel, heading = heading, band = band, button = button, editBox = editBox, stat = stat,
+                    list = list, money = money, boardColumn = boardColumn, fillBoard = fillBoard, panes = PANES }
 
 -- Replace the stock PvP frame everywhere it opens: key binding, micro button, and NPC queue-anywhere.
 TogglePVPFrame = function() EsteriaCrime_Toggle() end

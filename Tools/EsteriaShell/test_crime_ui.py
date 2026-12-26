@@ -4,7 +4,8 @@ from pathlib import Path
 from lupa.lua51 import LuaRuntime
 
 ADDON = Path(__file__).resolve().parents[2] / "Addons" / "EsteriaWanted"
-FILES = ["esteria_style.lua", "CrimeBanner.lua", "WildernessBanner.lua", "BountyDebuff.lua", "CrimeWindow.lua"]
+FILES = ["esteria_style.lua", "CrimeBanner.lua", "WildernessBanner.lua", "BountyDebuff.lua", "CrimeWindow.lua",
+         "Duels.lua"]
 
 STUBS = r"""
 sent, popups, pvp, frames, now = {}, {}, {}, {}, 0
@@ -61,6 +62,7 @@ function tick(seconds)
     end
 end
 UIParent, GameTooltip, WorldMapButton, UIErrorsFrame = widget(), widget(), widget(), widget()
+DEFAULT_CHAT_FRAME = widget()
 PVPParentFrame = widget(); PVPParentFrame.shown = false
 UISpecialFrames, StaticPopupDialogs, ChatFontNormal = {}, {}, {}
 UnitPopupMenus = { SELF = { "SET_FOCUS", "PVP_FLAG", "LEAVE", "CANCEL" }, PVP_FLAG = { "PVP_ENABLE", "PVP_DISABLE" } }
@@ -75,7 +77,12 @@ function IsMouseButtonDown() return true end
 function EsteriaHousing_GetCommerce() return commerce end
 function EsteriaHousing_Commerce(s) pickSent = s; return true end
 function PlaySound() end
-function hooksecurefunc() end
+function hooksecurefunc(name, hook) hooks = hooks or {}; hooks[name] = hook end
+function UnitPopup_OnClick() end
+duelCalls = {}
+function StartDuel(name) duelCalls[#duelCalls + 1] = "start " .. name end
+function AcceptDuel() duelCalls[#duelCalls + 1] = "accept" end
+function CancelDuel() duelCalls[#duelCalls + 1] = "cancel" end
 function HideUIPanel(f) f:Hide() end
 function SendAddonMessage(prefix, msg) sent[#sent + 1] = prefix .. ":" .. msg end
 function UnitName() return "Tester" end
@@ -258,6 +265,85 @@ assert(bannerShown("W I L D E R N E S S"), "wilderness banner missing")
 fire("CHAT_MSG_ADDON", "EsteriaWild", "0", "WHISPER", "Tester"); tick(2)
 """
 
+DUELS = r"""
+local function server(body) fire("CHAT_MSG_ADDON", "EsteriaDuel", body, "WHISPER", "Tester") end
+local function last() return sent[#sent] end
+local function duelCall() return duelCalls[#duelCalls] end
+local terms
+
+-- The menu opens the terms; nothing is sent before the player has seen them and agreed.
+local before = #sent
+UIDROPDOWNMENU_INIT_MENU = { name = "Rival" }
+hooks.UnitPopup_OnClick({ value = "DUEL_FRIENDLY" })
+assert(EsteriaDuelTerms == nil, "the stock file starts Friendly Duels")
+hooks.UnitPopup_OnClick({ value = "DUEL_GOLD" })
+terms = EsteriaDuelTerms
+assert(terms:IsShown() and #sent == before and terms.rules.text:find("winner takes it all"))
+terms.stake:SetText("25"); terms.stake.scripts.OnTextChanged(terms.stake)
+assert(terms.pot.text == "Each side  250000c\nWinner takes  500000c", terms.pot.text)
+terms.stake:SetText("501"); terms.stake.scripts.OnTextChanged(terms.stake)
+assert(terms.yes.disabled, "a stake above the player's own gold must not be offered")
+terms.stake:SetText("0"); terms.stake.scripts.OnTextChanged(terms.stake)
+assert(terms.yes.disabled, "an empty stake must not be offered")
+terms.stake:SetText("25"); terms.stake.scripts.OnTextChanged(terms.stake)
+terms.yes:Click()
+assert(last() == "EsteriaDuel:offer\t1\t250000\tRival" and not terms:IsShown())
+
+-- Waiting can be withdrawn, and closes when the other side says no.
+server("W\t7\t1\t250000\tRival\t60"); assert(terms:IsShown() and not terms.yes:IsShown())
+terms.no:Click(); assert(last() == "EsteriaDuel:cancel" and not terms:IsShown())
+server("W\t8\t1\t250000\tRival\t60"); before = #sent
+server("X\tRival declined your challenge."); assert(not terms:IsShown() and #sent == before)
+
+-- An offer: accept, decline, Escape and running out of time each answer once.
+server("O\t9\t2\t0\tRival\t60")
+assert(terms.title.text == "BLOOD DUEL" and terms.rules.text:find("to the death") and not terms.pot:IsShown())
+terms.yes:Click(); assert(last() == "EsteriaDuel:accept\t9")
+server("O\t10\t1\t250000\tRival\t60"); terms.no:Click(); assert(last() == "EsteriaDuel:decline\t10")
+server("O\t11\t1\t250000\tRival\t60"); before = #sent; terms:Hide()
+assert(last() == "EsteriaDuel:decline\t11" and #sent == before + 1, "Escape declines once")
+server("O\t12\t1\t250000\tRival\t2"); before = #sent; tick(3)
+assert(last() == "EsteriaDuel:decline\t12" and #sent == before + 1 and not terms:IsShown(), "time ran out")
+server("O\t13\t1\t9000000\tRival\t60"); assert(terms.yes.disabled, "cannot accept without the gold")
+terms.no:Click()
+
+-- Both agreed: the stock request that follows belongs to this duel and opens nothing.
+server("S\t1\t250000\tRival"); fire("DUEL_REQUESTED", "Rival")
+assert(not terms:IsShown() and #duelCalls == 0)
+-- A plain request later on is a Friendly Duel with its own rules.
+tick(6); fire("DUEL_REQUESTED", "Rival")
+assert(terms:IsShown() and terms.title.text == "FRIENDLY DUEL")
+terms.yes:Click(); assert(duelCall() == "accept")
+fire("DUEL_REQUESTED", "Rival"); terms.no:Click(); assert(duelCall() == "cancel")
+fire("DUEL_REQUESTED", "Rival"); local calls = #duelCalls; fire("DUEL_FINISHED")
+assert(not terms:IsShown() and #duelCalls == calls, "a withdrawn request is not answered")
+
+-- The result, and a rematch on the same terms.
+server("R\t1\tW\t250000\tRival\t5100\t300\t4200\t90\t1\t0")
+local r = EsteriaDuelResult
+assert(r:IsShown() and r.title.text == "VICTORY" and r.detail.text:find("by mail"))
+assert(r.cells[2][1].text == "5100" and r.cells[3][2].text == "90")
+r.again:Click(); assert(last() == "EsteriaDuel:offer\t1\t250000\tRival")
+server("R\t0\tL\t0\tRival\t1\t2\t3\t4\t0\t1"); assert(r.detail.text:find("You left"))
+r.again:Click(); assert(duelCall() == "start Rival")
+server("R\t2\tV\t0\tRival\t1\t2\t3\t4\t0\t0"); assert(r.title.text == "NO WINNER")
+
+-- The Duels tab asks for its lists and shows them; the first name of the season holds the title.
+EsteriaCrime_Toggle("Overview"); EsteriaCrime_Toggle("Duels")
+local top, record
+for _, s in ipairs(sent) do top = top or s == "EsteriaDuel:top"; record = record or s == "EsteriaDuel:record" end
+assert(top and record, "lists not requested")
+server("T1\tRival\t4"); server("T1\tTester\t4"); server("E\tT1"); server("T2\tTester\t9"); server("E\tT2")
+server("T3\tTester\t5000000500"); server("E\tT3")
+server("M\t1\t3\t5\t100\t350"); server("E\tM")
+server("H\t2\t1\t0\tRival\t1790000000\t88\t12"); server("H\t1\t2\t500\tRival\t1790000000\t1\t2"); server("E\tH")
+local function hasText(text)
+    for _, f in ipairs(frames) do if f.text == text then return true end end
+end
+assert(hasText("Rival |cffc41f1fthe Bloody|r") and hasText("5000000500c") and hasText("-250c") and hasText("3 / 5"))
+assert(hasText("88 damage, 12 healing"))
+"""
+
 
 def test_crime_ui():
     lua = LuaRuntime(unpack_returned_tuples=True)
@@ -270,6 +356,7 @@ def test_crime_ui():
     for name in FILES:
         lua.execute((ADDON / name).read_text(encoding="utf-8"))
     lua.execute(SCENARIO)
+    lua.execute(DUELS)
 
 
 if __name__ == "__main__":

@@ -95,7 +95,8 @@ def patched_unit_popup(client):
     every player outside a match (CGUnit_C::CanSocialize), so asking it too keeps them for players of any faction.
 
     Our menu entries go in here too. An addon that writes to UnitPopupMenus taints every entry shown after it, and the
-    game then blocks Set Focus. Battlemon handles the clicks; Notoriety (EsteriaWanted) replaces the PvP submenu."""
+    game then blocks Set Focus. Battlemon handles the clicks; Notoriety (EsteriaWanted) replaces the PvP submenu.
+    Duel opens a submenu too: this file still starts the Friendly one, EsteriaWanted/Duels.lua offers the others."""
     name = "Interface" + B + "FrameXML" + B + "UnitPopup.lua"
     text = mpq_extract.MPQ(os.path.join(client, "Data", "enUS", "patch-enUS-3.MPQ")).read_file(name)[0].decode("utf-8")
     old = 'if ( not dropdownMenu.unit or UnitCanAttack("player", dropdownMenu.unit) ) then'
@@ -108,7 +109,11 @@ def patched_unit_popup(client):
         text, count = re.subn(rf'(UnitPopupMenus\["{menu}"\] = \{{.*)"CANCEL" \}};', rf'\1"{entry}", "CANCEL" }};', text)
         if count != 1:
             raise SystemExit(f"UnitPopup.lua: expected 1 {menu} menu, found {count}")
-    for old, new in (('"SET_FOCUS", "PVP_FLAG", ', '"SET_FOCUS", '), ("UnitPopupMenus = { };", BATTLEMON_MENU)):
+    for old, new in (('"SET_FOCUS", "PVP_FLAG", ', '"SET_FOCUS", '),
+                     ("UnitPopupMenus = { };", BATTLEMON_MENU + DUEL_MENU),
+                     ('UnitPopupButtons["DUEL"] = { text = DUEL, dist = 3, space = 1 };',
+                      'UnitPopupButtons["DUEL"] = { text = DUEL, dist = 3, space = 1, nested = 1 };'),
+                     ('elseif ( button == "DUEL" ) then', 'elseif ( button == "DUEL_FRIENDLY" ) then')):
         if text.count(old) != 1:
             raise SystemExit(f"UnitPopup.lua: expected 1 match of {old!r}, found {text.count(old)}")
         text = text.replace(old, new)
@@ -123,6 +128,12 @@ UnitPopupButtons["BATTLEMON_BATTLE"] = { text = "Battle", dist = 0 };
 UnitPopupMenus = { };
 UnitPopupMenus["BATTLEMON"] = { "BATTLEMON_CARD", "BATTLEMON_TRADE", "BATTLEMON_BATTLE" };
 UnitPopupMenus["BATTLEMON_SELF"] = { "BATTLEMON_CARD" };"""
+
+DUEL_MENU = """
+UnitPopupButtons["DUEL_FRIENDLY"] = { text = "Friendly Duel", dist = 3 };
+UnitPopupButtons["DUEL_GOLD"] = { text = "|cffffd100Gold Duel|r", dist = 3 };
+UnitPopupButtons["DUEL_BLOOD"] = { text = "|cffc41f1fBlood Duel|r", dist = 3 };
+UnitPopupMenus["DUEL"] = { "DUEL_FRIENDLY", "DUEL_GOLD", "DUEL_BLOOD" };"""
 
 
 def sheet(draw_icon):
