@@ -167,6 +167,11 @@ int main(int argc, char** argv) {
     over.x = 100;
     Check(!StormView::Fill(look, { over }, {}, rows), "none drawn from underneath");
     Check(StormView::Fill(look, { over }, { { strike, 1 } }, rows), "but its bolts");
+    // Under a closed sky the others are part of it.
+    look.overcast = 1;
+    draw({ thunder, shower, rain }, {});
+    Check(shoot("overcast").first < size_t(W) * H / 50, "no clouds of their own in a grey sky");
+    look.overcast = 0;
     // A hurricane: a wall from afar, nothing drawn from under it, its wall around one in the eye.
     Storm great = { 4200, 300, 5, 0, 2600, 1, 1, .35f, 7010 };
     great.eye = 300;

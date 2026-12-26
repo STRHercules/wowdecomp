@@ -29,6 +29,7 @@ struct Look {
     float ground;                           // the land's height
     float yield;                            // 0..1 of the storms' worst that this land gets
     bool dust;
+    float overcast;                         // 0..1 how closed the sky is here
     float fog[3], light[3];                 // the haze at the horizon; the sun or moon on the clouds
     double seconds;
 };
@@ -54,8 +55,10 @@ inline bool Fill(const Look& look, std::vector<Storms::Storm> storms, const std:
         // Under one, the client's own weather is the sky; the drawn one gives way to it.
         // But in the eye of a hurricane its wall stands all around.
         const float within = storm.eye > 0.0f ? 1.0f - Storms::Smooth(0.75f, 1.05f, distance / storm.eye) : 0.0f;
-        const float shown = storm.life * std::min(0.45f + 0.9f * storm.peak, 1.0f) * (0.25f + 0.75f * look.yield)
+        float shown = storm.life * std::min(0.45f + 0.9f * storm.peak, 1.0f) * (0.25f + 0.75f * look.yield)
             * std::max(Storms::Smooth(0.55f, 1.15f, distance / storm.radius), within) * (1.0f - Storms::Smooth(kFar - 1500.0f, kFar, distance - (storm.eye > 0.0f ? storm.radius : 0.0f)));
+        // Under a closed sky the next storm is part of the same grey, not a cloud of its own; an eye has open sky.
+        shown *= 1.0f - 0.92f * look.overcast * (1.0f - within);
         if (shown < 0.01f) continue;
         if (storm.eye > 0.0f) Row(rows[kEyeRow], static_cast<float>(storm.x - look.camera[0]), static_cast<float>(storm.y - look.camera[1]), storm.eye, 0.0f);
         Row(picked[count][0], static_cast<float>(storm.x - look.camera[0]), static_cast<float>(storm.y - look.camera[1]), storm.radius, shown);

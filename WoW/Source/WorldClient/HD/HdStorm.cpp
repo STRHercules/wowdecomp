@@ -1,6 +1,7 @@
 // Not in the original binary. See HdStorm.h.
 #include "WoW/Source/WorldClient/HD/HdStorm.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
@@ -10,6 +11,7 @@
 #include "WoW/Source/WorldClient/DayNight__DNInfo.h"
 #include "WoW/Source/WorldClient/HD/HdCamera.h"
 #include "WoW/Source/WorldClient/HD/StormView.h"
+#include "WoW/Source/WorldClient/MapWeather.h"
 #include "WoW/Source/WorldClient/StormFronts.h"
 #include "WoW/Source/WorldClient/World.h"
 
@@ -81,6 +83,7 @@ void HD::StormLayer::World(Visuals::Mode pack) {
     look.ground = view->ground;
     look.yield = view->yield;
     look.dust = view->kind == Storms::Kind::Dust;
+    look.overcast = World::s_weather ? std::clamp(4.0f * World::s_weather->m_fogIntensity, 0.0f, 1.0f) : 0.0f;    // a quarter is closed, whoever sends it
     look.seconds = view->seconds;
     Colour(look.fog, info.m_fog.m_color);
     Colour(look.light, info.m_light1.m_diffuse);
