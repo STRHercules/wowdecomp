@@ -172,7 +172,7 @@ translated for that exact bytecode exists. Our backend works the same way (manif
   by `HD::GrassWindSway`: the grass vertex shader's `GrassOffset` on the CPU. Change one and change the other. They glow at night.
 - Butterflies live over plants in the open, dragonflies over fresh water with plants within two cells, pollen over plants; by day (6:00 to
   19:40) and not in bad weather. `HD/HdMeadow.cpp` looks at the ground for them and for the fireflies, in 4-yard cells.
-- Leaves fall from placed trees within 70 yards; more in gusts. `NatureLife::Sheds` says by the model's name which trees are leafy, and
+- Leaves fall from placed trees within 50 yards, 16 to 700 a tree by the size of its crown; more in gusts. `NatureLife::Sheds` says by the model's name which trees are leafy, and
   `LeafTint` takes the colours from the installed leaf texture, one new model a second, so a patch that replaces a tree brings its own.
   Not from needles, palms, snowy and dead trees, nor from trees inside a building's own model.
 - Birds (`HD/BirdLife.h`) follow the server's clock, so all players see the same: songbirds, eagles and wedges of geese by day (5:10 to

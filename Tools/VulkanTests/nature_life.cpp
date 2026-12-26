@@ -2,6 +2,7 @@
 // as many as meant. Needs no GPU.
 #include "WoW/Source/WorldClient/HD/BirdLife.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 
@@ -73,6 +74,19 @@ int main() {
     }
     std::printf("leaves in the air %.0f%% of the time; %.0f%% of them in calm air, %.0f%% in a gust\n", up / 800.0, calm / 800.0, gust / 800.0);
     Check(up > 20000 && gust > 2 * calm, "more leaves in a gust");
+    {
+        // Under a wide crown one sees them fall: this many in the air over the 20 yards square around someone there.
+        Tree wide{ { 0, 0, 0 }, 16, 12, 24, { Rgb(0x304818), Rgb(0x608030) }, 5 };
+        int near = 0;
+        const auto start = std::chrono::steady_clock::now();
+        for (int step = 0; step < 100; ++step)
+            for (int slot = 0; slot < static_cast<int>(LeavesOn(wide)); ++slot) {
+                const Falling leaf = LeafAt(wide, slot, 3000 + step * 3.0, .5f, 0, .6f);
+                near += leaf.opacity > .5f && leaf.at.z > 0 && std::fabs(leaf.at.x - 4) < 10 && std::fabs(leaf.at.y) < 10;
+            }
+        std::printf("%.1f leaves in the air around one under a wide crown; %.0f ns each\n", near / 100.0, std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - start).count() / (100 * LeavesOn(wide)));
+        Check(near > 2000, "leaves fall where one stands under a wide crown");
+    }
 
     for (const char* tree : { "World\\Azeroth\\Elwynn\\PassiveDoodads\\Trees\\ElwynnTreeCanopy01.mdx", "World\\Kalimdor\\Azshara\\PassiveDoodads\\Trees\\Azr_Tree01.mdx",
              "World\\Expansion01\\Doodads\\Terokkar\\Trees\\TerokkarTreeLarge.m2", "World\\Expansion02\\Doodads\\HowlingFjord\\HFjord_Tree_Mid_01.m2", "World\\Kalimdor\\Mulgore\\PassiveDoodads\\Trees\\MullgoreTree01.mdx", "World\\Azeroth\\Stranglethorn\\PassiveDoodads\\Trees\\StranglethornTree01.mdx" })

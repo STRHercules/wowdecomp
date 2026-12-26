@@ -320,7 +320,7 @@ namespace {
                     if (std::find(seen.begin(), seen.end(), doodad) != seen.end()) continue;     // it stands in several chunks
                     seen.push_back(doodad);
                     tree.base = { away.x + eye.x, away.y + eye.y, doodad->m_position.z };
-                    tree.radius = std::min(0.40f * std::min(box.t.x - box.b.x, box.t.y - box.b.y), 14.0f);
+                    tree.radius = std::min(0.40f * std::min(box.t.x - box.b.x, box.t.y - box.b.y), 28.0f);
                     tree.low = std::min(0.35f * height, 14.0f);
                     tree.high = std::min(0.75f * height, 24.0f);
                     tree.own = static_cast<int32_t>(tree.base.x * 8.0f) * 4099 + static_cast<int32_t>(tree.base.y * 8.0f);
@@ -343,12 +343,15 @@ namespace {
         }
         const float here[3] = { eye.x, eye.y, eye.z };
         const bool inside = LivingWind::RoofOpenness(here) == 0.0f;
-        const int32_t slots = static_cast<int32_t>(kLeavesPerTree * density);
         for (const Tree& tree : s_trees) {
-            const float busy = 0.30f + 0.45f * strength + 0.35f * LivingWind::GustAt(tree.base.x, tree.base.y);
+            const float offX = tree.base.x - eye.x, offY = tree.base.y - eye.y, within = kLeafReach + tree.radius + 20.0f * std::sqrt(Dot(wind, wind));
+            if (offX * offX + offY * offY > within * within) continue;
+            const float busy = 0.50f + 0.35f * strength + 0.35f * LivingWind::GustAt(tree.base.x, tree.base.y);
+            const int32_t slots = static_cast<int32_t>(LeavesOn(tree) * density);
             for (int32_t slot = 0; slot < slots; ++slot) {
                 Falling leaf = LeafAt(tree, slot, now, wind.x, wind.y, busy);
-                if (leaf.opacity <= 0.0f) continue;
+                const float awayX = leaf.at.x - eye.x, awayY = leaf.at.y - eye.y;
+                if (leaf.opacity <= 0.0f || awayX * awayX + awayY * awayY > kLeafReach * kLeafReach) continue;
                 const HD::Meadow::Cell* cell = HD::Meadow::At(static_cast<int32_t>(std::floor(leaf.at.x / kCell)), static_cast<int32_t>(std::floor(leaf.at.y / kCell)), now);
                 const float ground = (cell && cell->ground ? std::max(cell->GroundAt(leaf.at.x, leaf.at.y), cell->water) : tree.base.z) + 0.03f;
                 const float landed = (ground - tree.base.z - leaf.at.z) / leaf.speed;
@@ -360,7 +363,7 @@ namespace {
                 const V3 at = { leaf.at.x, leaf.at.y, tree.base.z + leaf.at.z };
                 const float place[3] = { at.x, at.y, at.z };
                 if (inside && LivingWind::RoofOpenness(place) != 1.0f) continue;     // not through the roof
-                PutLeaf(s_drawn, scene, at - eye, leaf, tree, Smooth(-0.2f, 0.1f, landed), Clear(at - eye, kTreeReach));
+                PutLeaf(s_drawn, scene, at - eye, leaf, tree, Smooth(-0.2f, 0.1f, landed), Clear(at - eye, kLeafReach));
             }
         }
     }

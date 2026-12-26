@@ -264,7 +264,7 @@ inline void PutSpeck(std::vector<Sprite>& out, const Scene& scene, V3 at, bool s
 // --- falling leaves -------------------------------------------------------------------------------------------------
 
 constexpr float kTreeReach = 70.0f;
-constexpr int32_t kLeavesPerTree = 14;
+constexpr float kLeafReach = 50.0f;     // farther off a leaf is a pixel or two
 constexpr double kLeafRest = 5.0;       // seconds it lies on the ground
 
 struct Tree {
@@ -274,6 +274,9 @@ struct Tree {
     V3 colours[2];          // leaves lie between them
     int32_t own;
 };
+
+// How many leaves a tree has on their way at most: as many over each yard of ground under a wide crown as a narrow one.
+inline float LeavesOn(const Tree& tree) { return std::clamp(1.3f * tree.radius * tree.radius, 16.0f, 700.0f); }
 
 // Whether a doodad's model is, by its name, a tree that sheds leaves: not one with needles or palm fronds, and not dead
 // wood. What colour they are its own texture tells (LeafTint), whichever trees a map or a patch brings.
@@ -338,15 +341,16 @@ inline Falling LeafAt(const Tree& tree, int32_t slot, double seconds, float wind
     const uint32_t salt = 610 + 8 * static_cast<uint32_t>(static_cast<int64_t>(std::floor(beat)) & 0xFFFFFF);
     const auto unit = [&](uint32_t n) { return Unit(tree.own, slot, salt + n); };
     const float age = static_cast<float>((beat - std::floor(beat)) * period) - landed;
+    Falling leaf{};
+    leaf.opacity = Smooth(0.0f, 0.6f, age + landed) * Smooth(-0.06f, 0.06f, busy - unit(5));
+    if (leaf.opacity <= 0.0f) return leaf;      // most of a crown's: spare them the rest
     const float around = unit(0) * 2.0f * kPi, out = tree.radius * std::sqrt(unit(1));
     const float sway = 0.45f + 0.35f * unit(2), rate = 1.5f + 0.9f * unit(3);
-    Falling leaf;
     leaf.at.x = tree.base.x + out * std::cos(around) + windX * age + sway * std::cos(around * 5.0f) * std::sin(age * rate);
     leaf.at.y = tree.base.y + out * std::sin(around) + windY * age + sway * std::sin(around * 5.0f) * std::sin(age * rate);
     // It falls slowest at the ends of each swing.
     leaf.at.z = tree.low + (tree.high - tree.low) * unit(4) - speed * age + 0.16f * std::sin(2.0f * age * rate);
     leaf.speed = speed;
-    leaf.opacity = Smooth(0.0f, 0.6f, age + landed) * Smooth(-0.06f, 0.06f, busy - unit(5));
     leaf.mix = unit(6);
     leaf.turn = around * 3.0f + age * (0.5f + 1.4f * unit(7));
     leaf.rock = 0.95f * std::cos(age * rate);
@@ -360,8 +364,11 @@ inline void PutLeaf(std::vector<Sprite>& out, const Scene& scene, V3 at, const F
     const V3 along = { std::cos(leaf.turn) * std::cos(rock), std::sin(leaf.turn) * std::cos(rock), std::sin(rock) };
     const V3 flat = Unit3(Cross(along, V3{ 0.0f, 0.0f, 1.0f })), top = Cross(flat, along);
     const V3 across = flat * std::cos(roll) + top * std::sin(roll);
-    const float size = 0.085f + 0.05f * leaf.mix;
-    const V3 colour = scene.Lit(Mix(tree.colours[0], tree.colours[1], leaf.mix), scene.Thin(Cross(along, across)));
+    const float size = 0.15f + 0.08f * leaf.mix;
+    V3 own = Mix(tree.colours[0], tree.colours[1], leaf.mix);
+    // Green ones have often turned before they fall; in the crown's own green none would show against it.
+    if (own.y >= own.x && own.y > own.z) own = Mix(own * 1.3f, V3{ 1.0f, 0.76f, 0.20f }, 0.9f * Smooth(0.2f, 0.7f, leaf.mix));
+    const V3 colour = scene.Lit(own, scene.Thin(Cross(along, across)));
     Put(out, scene, Leaf, at, across * (size * 0.62f), along * size, opacity * leaf.opacity, leaf.mix, colour, 0.0f, colour * 0.62f);
 }
 
