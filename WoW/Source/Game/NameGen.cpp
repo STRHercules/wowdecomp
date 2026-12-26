@@ -143,6 +143,33 @@ void CNameGen::ClearDictionary() {
     this->m_dictionary.SetCount(10000);
 }
 
+// Not in the original binary (Esteria): these playable races have no NameGen rows and use a related race's names.
+static int32_t NameKin(int32_t raceID) {
+    switch (raceID) {
+        case 16: // Eredar
+        case 21: // Lightforged Draenei
+            return 11;
+        case 17: // Nightborne
+        case 19: // Void Elf
+        case 31: // Illidari
+            return 10;
+        case 18: // Pandaren
+        case 28: // Dracthyr
+        case 29: // Kul Tiran
+            return 1;
+        case 20: // Vulpera
+            return 9;
+        case 22: // Zandalari Troll
+            return 8;
+        case 23: // Dark Iron Dwarf
+            return 3;
+        case 30: // Illidari
+            return 4;
+        default:
+            return raceID;
+    }
+}
+
 // VERIFY: ca606df1 manual
 // OFFSET: 0x004E6790
 void CNameGen::LoadNames(int32_t raceID, int32_t sexID) {
@@ -160,6 +187,10 @@ void CNameGen::LoadNames(int32_t raceID, int32_t sexID) {
     }
 
     if (start >= g_nameGenDB.m_numRecords) {
+        if (NameKin(raceID) != raceID) {
+            this->LoadNames(NameKin(raceID), sexID);
+        }
+
         return;
     }
 
