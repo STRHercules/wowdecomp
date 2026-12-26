@@ -556,7 +556,7 @@ refresh = function()
     -- Secure action attributes cannot change in combat; the server also validates ownership and combat state.
     if not InCombatLockdown() then
         apply:SetAttribute("type",nil); remove:SetAttribute("type",nil)
-        apply:SetAttribute("spell",nil);apply:SetAttribute("macrotext",nil);remove:SetAttribute("macrotext",nil)
+        apply:SetAttribute("spell",nil);apply:SetAttribute("macrotext",nil);remove:SetAttribute("macrotext",nil);remove:SetAttribute("spell",nil);remove:SetAttribute("unit",nil)
         apply.label:SetText((tab=="Mounts" or tab=="Pets") and "Summon" or tab=="Hearthstones" and "Use" or tab=="Skate" and (skate.owned and "Use" or "Buy") or "Apply")
         remove.label:SetText(tab=="Mounts" and "Dismount" or tab=="Pets" and "Dismiss" or tab=="Skate" and "Leave" or "Remove")
         shown(remove,tab~="Hearthstones")
@@ -585,7 +585,8 @@ refresh = function()
             local name=GetSpellInfo(focus.spell)
             if name then
                 apply:SetAttribute("type","macro"); apply:SetAttribute("macrotext","/stopmacro [combat]\n/cast [@player] "..name)
-                remove:SetAttribute("type","macro"); remove:SetAttribute("macrotext","/stopmacro [combat]\n/cancelaura "..name)
+                -- Not /cancelaura: it reads the brackets of "Nightfae Wings (Red)" as a spell rank.
+                remove:SetAttribute("type","cancelaura"); remove:SetAttribute("unit","player"); remove:SetAttribute("spell",name)
             end
         end
         apply:Active(focus and (owned(focus) or tab=="Skate" and skate.price>0)); remove:Active(tab=="Skate" and focus and wingActive(focus) or tab=="Wings" and focus and wingActive(focus) or tab=="Backpacks" and selected~=0 or tab=="Mounts" and IsMounted and IsMounted() or tab=="Pets" and focus and wingActive(focus) or tab=="Weapons" and focus and weaponSelected[focus.slot or 15]~=nil)

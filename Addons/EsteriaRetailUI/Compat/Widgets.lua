@@ -42,6 +42,9 @@ local BUTTONS = { "Button", "CheckButton" }
 local ANIMS = { "Alpha", "Scale", "Translation", "Rotation", "Animation" }
 EsteriaRetailUI.widgetTypes, EsteriaRetailUI.stockMethods = types, stockMethods
 
+-- The stock camera already follows a resize; the retail one is asked to.
+provide({ "Model", "PlayerModel" }, "RefreshCamera", noop)
+
 -- Regions ------------------------------------------------------------------------------------------------------------
 provide(REGIONS, "SetShown", function(self, shown) if shown then self:Show() else self:Hide() end end)
 provide(REGIONS, "GetWindow", function() return nil end) -- nil is the main window
