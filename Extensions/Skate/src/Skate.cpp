@@ -51,13 +51,13 @@ std::vector<uint64_t> gatherIds;
 float lastCentre[3]{}, gatherCooldown = 0, lastHalf = skatecollision::HalfXY, gatherHalf = skatecollision::HalfXY;
 bool haveCentre = false;
 uint32_t gatherStatus = 0, gatherCount = 0, collisionGeneration = 0;
-// Phase 3: the collision state UpdateCollision last saw, and a requested re-init at the player.
+// Phase 3: the collision state UpdateCollision last saw.
 skate::CollisionState collision;
-bool resync = false;
 // Getting on: the board stays where the last ride ended, so it is shifted under the player (Helper::Rebase) and
 // the driver waits until the collision around the player is installed in its frame (otherwise it steers the
 // player back to the old spot). placeRefresh: the shifted refresh was submitted. PlacingMs bounds the wait.
-bool placing = false, placeRefresh = false;
+// placeWaiting: got on before the session was up (it takes about 9 s after login or a map change).
+bool placing = false, placeRefresh = false, placeWaiting = false;
 bool placeAsked = false; // helper.Place was called
 uint32_t placingAt = 0;
 constexpr uint32_t PlacingMs = 20000;
@@ -114,12 +114,12 @@ void UpdateCollision(float elapsed) {
     float centre[3]{position.x,position.y,position.z};
     const uint32_t map = ClntObjMgrGetMapID();
     skatetransport::Pose pose; bool failed;
-    // The box follows the board pose; a resync re-inits at the player, which puts the board under it.
-    if (!resync && state.session && map == state.map && helper.Snapshot(pose,failed))
+    // The box follows the board pose; without a session here the init below puts the board under the player.
+    if (state.session && map == state.map && helper.Snapshot(pose,failed))
         skatedrive::World(state.origin,pose.position,centre);
     float offset = 0;
     for (int i = 0; i < 3; ++i) offset = (std::max)(offset,fabsf(centre[i]-state.origin[i]));
-    const bool init = resync || !state.session || map != state.map || offset > 5000.f;
+    const bool init = !state.session || map != state.map || offset > 5000.f;
     const float reach = skatecollision::RefreshDistance(lastHalf);
     if (!init && haveCentre && fabsf(centre[0]-lastCentre[0]) < reach && fabsf(centre[1]-lastCentre[1]) < reach
         && fabsf(centre[2]-lastCentre[2]) < 20.f) return;
@@ -162,7 +162,6 @@ void UpdateCollision(float elapsed) {
     haveCentre = true; lastHalf = gatherHalf;
     if (init) sExtensionMgr->Log("Skate: collision init map %u, %u of %u triangles at (%.1f %.1f %.1f)",
         map,static_cast<uint32_t>(snapshot.tris.size()/9),gatherCount,centre[0],centre[1],centre[2]);
-    resync = false;
     if (placing) placeRefresh = true; // the gather around the player (or the first init) is on its way
     helper.Submit(std::move(snapshot));
 }
@@ -227,17 +226,16 @@ void Release(const char* reason) {
 void BeginPlacing(CGUnit_C& player,uint32_t now) {
     placing = true; placingAt = now; placeRefresh = placeAsked = false; fallen = {}; lastResync = now;
     StopArc();
-    // Shift the board under the player unless it already sits there; re-init (about 9 s) only without a session.
+    // Shift the board under the player unless it already sits there. Without a session, wait for the one
+    // UpdateCollision starts by itself: asking for another would run the 9 s init twice and outlast PlacingMs.
     skatetransport::Pose start; bool startFailed; float origin[3];
     float board[3];
     const C3Vector at = player.GetPosition();
     const bool known = helper.Snapshot(start,startFailed,origin) && !startFailed && collision.session
         && collision.map == ClntObjMgrGetMapID();
+    placeWaiting = !known;
     if (known) skatedrive::World(origin,start.position,board);
-    if (!known) {
-        resync = true;
-        sExtensionMgr->Log("Skate: no board session yet, initializing it at the player");
-    }
+    if (!known) sExtensionMgr->Log("Skate: no board session yet, waiting for it");
     else if (!(hypotf(board[0]-at.x,board[1]-at.y) < PlacedXY) || !(fabsf(board[2]-at.z) < PlacedZ)) {
         const float shift[3]{at.x-board[0],at.y-board[1],at.z-board[2]};
         helper.Rebase(shift);
@@ -269,9 +267,10 @@ void Drive(const skate::Controls& controls) {
     const C3Vector p = player->GetPosition();
     const float actual[3]{p.x,p.y,p.z};
     if (placing) {
+        if (placeWaiting && frame.valid) { BeginPlacing(*player,now); return; }
         float board[3];
         skatedrive::World(frame.origin,frame.position,board);
-        const bool under = frame.valid && !resync && placeRefresh && !collision.pending && !collision.awaiting
+        const bool under = frame.valid && placeRefresh && !collision.pending && !collision.awaiting
             && hypotf(board[0]-actual[0],board[1]-actual[1]) < PlacedXY && fabsf(board[2]-actual[2]) < PlacedZ;
         if (under && !placeAsked) { helper.Place(actual,player->GetFacing()); placeAsked = true; return; }
         if ((under && !helper.Placing()) || now - placingAt > PlacingMs) {
