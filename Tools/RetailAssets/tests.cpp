@@ -1456,6 +1456,8 @@ int main(int argc, char** argv) {
         {"scalingstatdistribution.dbc", 22}, {"gameobjectdisplayinfo.dbc", 19}}) {
         Check(Retail::MergeClientTable(schema.first, table(schema.second, 1), table(schema.second, 2), prepared, error), "mount table additions");
         Check(!Retail::MergeClientTable(schema.first, table(schema.second, 1), table(schema.second, 1), prepared, error), "mount ID collision rejection");
+        Check(!Retail::MergeClientTable(schema.first, table(schema.second, 1), table(schema.second, 9500211), prepared, error), "ID far above the base table is rejected");
+        Check(Retail::MergeClientTable(schema.first, table(schema.second, 14000013), table(schema.second, 9500211), prepared, error), "ID below the base table's highest is accepted");
     }
     auto baseEffect = table(7, 10), newEffect = table(7, 20);
     newEffect.push_back('E'); newEffect.push_back(0); Put(newEffect, 16, 3); Put(newEffect, 28, 1);

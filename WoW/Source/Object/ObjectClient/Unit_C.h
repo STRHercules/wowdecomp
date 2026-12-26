@@ -597,6 +597,8 @@ class CGUnit_C : public CGObject_C, public CGUnit {
     int32_t IsControlledByViewer() const;
     bool CanAttack(const CGUnit_C* unit) const;
     bool IsEsteriaWanted() const;
+    uint32_t GetNemesisRank();
+    bool GetNemesisNameColor(CImVector* color);
     bool IsEsteriaExposedThief() const;
     bool CanUseEsteriaPlayerPickpocket() const;
     int32_t CanEquipItemsInThisForm() const;

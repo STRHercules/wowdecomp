@@ -345,6 +345,10 @@ void PLAYERNAMEDESC::Render() {
             this->m_flags &= ~0x2;
             object->GetSelectionHighlightColor(&this->m_color);
 
+            if (object->m_obj->m_type & TYPEMASK_UNIT) {
+                static_cast<CGUnit_C*>(object)->GetNemesisNameColor(&this->m_color);
+            }
+
             if (this->m_string && !(this->m_flags & 0x1)) {
                 GxuFontSetStringColor(this->m_string, this->m_color);
             }

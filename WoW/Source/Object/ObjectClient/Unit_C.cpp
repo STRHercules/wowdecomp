@@ -331,6 +331,49 @@ bool HasVisibleWorldPvpStatus(CGUnit_C const& unit, VisibleWorldPvpStatus const&
 }
 }
 
+// mod-nemesis-system shows a creature's rank, 1 to 19, with one of the auras 9500211 to 9500229.
+uint32_t CGUnit_C::GetNemesisRank() {
+    if (this->m_obj->m_type & TYPEMASK_PLAYER) {
+        return 0;
+    }
+
+    uint32_t count = this->GetAuraCount();
+
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t rank = static_cast<uint32_t>(this->m_auras[i].m_spellId) - 9500210u;
+
+        if (rank >= 1 && rank <= 19) {
+            return rank;
+        }
+    }
+
+    return 0;
+}
+
+// False leaves the usual colour: no rank, dead, or tapped by someone else.
+bool CGUnit_C::GetNemesisNameColor(CImVector* color) {
+    uint32_t rank = this->GetNemesisRank();
+
+    if (!rank || this->m_unit->m_unitFieldHealth <= 0 || (this->m_unit->m_unitDynamicFlags & 0x20)) {
+        return false;
+    }
+
+    // The same rank groups as GetRankTier in NemesisSystem.cpp.
+    if (rank <= 3) {
+        *color = CImVector(0x32, 0x7F, 0xCD, 0xFF); // enlisted: bronze
+    } else if (rank <= 6) {
+        *color = CImVector(0xD8, 0xCC, 0xC0, 0xFF); // sergeants: silver
+    } else if (rank <= 11) {
+        *color = CImVector(0xD0, 0xE0, 0x40, 0xFF); // officers: turquoise
+    } else if (rank <= 15) {
+        *color = CImVector(0xFF, 0x6B, 0xB5, 0xFF); // generals: purple
+    } else {
+        *color = CImVector(0x00, 0x80, 0xFF, 0xFF); // marshals: orange
+    }
+
+    return true;
+}
+
 bool CGUnit_C::IsEsteriaWanted() const {
     return HasVisibleWorldPvpStatus(*this, s_visibleWanted);
 }
@@ -15154,6 +15197,7 @@ void CGUnit_C::AddAuraSlot(uint8_t slot) {
 void CGUnit_C::OnAuraUpdate(CDataStore* msg, bool updateAll) {
     const bool hadKyrianWings = this->HasAuraBySpellId(KyrianFlightAnimation::Wings);
     const bool hadKyrianDescent = this->HasAuraBySpellId(KyrianFlightAnimation::Descent);
+    const uint32_t oldNemesisRank = this->GetNemesisRank();
     uint32_t time = OsGetAsyncTimeMs();
     uint32_t oldCount = this->GetAuraCount();
     AuraData* oldAuras = static_cast<AuraData*>(alloca(sizeof(AuraData) * oldCount));
@@ -15244,6 +15288,10 @@ void CGUnit_C::OnAuraUpdate(CDataStore* msg, bool updateAll) {
                 UnitCombatLogAuraRefreshed(this, &aura, aura.m_spellId, aura.m_flags >> 7);
             }
         }
+    }
+
+    if (this->GetNemesisRank() != oldNemesisRank) {
+        this->UpdateUnitNameColor();
     }
 
     if (this->UsesNativeKyrianFlightModel()) {

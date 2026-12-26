@@ -18,14 +18,16 @@ bool Validate(const std::vector<uint8_t>& data, uint32_t fields, const std::vect
         return Reject(error, "Invalid supplemental client table layout");
     const uint32_t count = Word(data, 4), size = Word(data, 16);
     const uint64_t start = 20ull + uint64_t(count) * fields * 4;
+    // The client indexes every ID up to the highest, so IDs below the table's own highest cost nothing extra.
+    const uint32_t budget = std::max(5000000u, ids.empty() ? 0u : *ids.rbegin());
     if (count > 1000000 || !size || start + size != data.size() || data[size_t(start)] || data.back())
         return Reject(error, "Invalid supplemental client table bounds or string pool");
     for (uint32_t i = 0; i < count; ++i) {
         const size_t row = 20 + size_t(i) * fields * 4;
         const uint32_t id = Word(data, row);
-        if (additive && (id > 5000000 || !id || ids.count(id))) {
+        if (additive && (id > budget || !id || ids.count(id))) {
             error = std::string(additive ? "New" : "Existing") + " client table ID " + std::to_string(id) +
-                (id > 5000000 ? " exceeds index budget" : " conflicts with an existing record");
+                (id > budget ? " exceeds index budget" : " conflicts with an existing record");
             return false;
         }
         ids.insert(id); // Preserve existing zero IDs/duplicate rows exactly as loaded by stock code.

@@ -57,6 +57,7 @@ class CGNamePlateFrame : public TSLinkedNode<CGNamePlateFrame>, public CSimpleFr
     void SetCastBarValues(float minValue, float maxValue, float value, int32_t spellId, bool channel, bool notInterruptible);
     void TriggerDamageFeedback();
     void UpdateColorDisplay(CGUnit_C* unit);
+    void UpdateNameColor();
     void UpdateEliteIcon(CGUnit_C* unit);
     void UpdateLevelDisplay(CGUnit_C* unit);
     void UpdateNameDisplay(const CGUnit_C* unit);

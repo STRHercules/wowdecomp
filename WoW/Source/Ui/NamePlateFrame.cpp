@@ -116,6 +116,22 @@ void CGNamePlateFrame::UpdateNameDisplay(const CGUnit_C* unit) {
     this->m_unitNameText->SetText(markedName, 1);
 }
 
+// The name's normal colour: white, or the rank colour of a nemesis. Damage and mouseover colours win over it.
+void CGNamePlateFrame::UpdateNameColor() {
+    if (this->m_damageFeedbackTime > 0 || this->m_namePlateGlow->m_shown) {
+        return;
+    }
+
+    CImVector color(0xFF, 0xFF, 0xFF, 0xFF);
+    CGUnit_C* unit = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(this->m_guid, TYPEMASK_UNIT, __FILE__, __LINE__));
+
+    if (unit) {
+        unit->GetNemesisNameColor(&color);
+    }
+
+    this->m_unitNameText->SetVertexColor(color);
+}
+
 // VERIFY: 52c6376e manual
 // OFFSET: 0x0098E5B0
 void CGNamePlateFrame::TriggerDamageFeedback() {
@@ -259,11 +275,7 @@ void CGNamePlateFrame::OnLoseFocus() {
     this->m_namePlateGlow->m_shown = 0;
     this->m_namePlateGlow->HideThis();
 
-    if (this->m_damageFeedbackTime <= 0) {
-        CImVector color;
-        color.Set(1.0f, 1.0f, 1.0f, 1.0f);
-        this->m_unitNameText->SetVertexColor(color);
-    }
+    this->UpdateNameColor();
 
     this->DisableDrawLayer(4);
 }
@@ -286,7 +298,7 @@ void CGNamePlateFrame::OnLayerUpdate(float elapsedSec) {
             if (this->m_namePlateGlow->m_visible) {
                 this->m_unitNameText->SetVertexColorRGBA(1.0f, 1.0f, 0.0f, 1.0f);
             } else {
-                this->m_unitNameText->SetVertexColorRGBA(1.0f, 1.0f, 1.0f, 1.0f);
+                this->UpdateNameColor();
             }
         }
     }
@@ -423,6 +435,7 @@ void CGNamePlateFrame::UpdateColorDisplay(CGUnit_C* unit) {
     }
 
     this->m_healthBar->SetStatusBarColor(this->m_healthBarColor);
+    this->UpdateNameColor();
 }
 
 // VERIFY: 127be400 manual
