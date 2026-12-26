@@ -199,13 +199,16 @@ def main():
         if name == "Mining":
             continue                    # has its own progress above
         feed(f"S\t{skill}\t{kind}\t{cap}\t{sort}\t{name}\t{icon}", f"K\t{skill}\t{cap}\t1\t1\t0\t0\t100\t1\t0\t0\t0\t0")
+    feed("S\t762\t3\t300\t80\tRiding\tAbility_Mount_RidingHorse", "K\t762\t300\t1\t10\t0\t0\t100\t1\t0\t0\t0\t0")
+    run('EsteriaAscendant_Open("Riding")')
+    assert ev("lastSent()") == "T\t762" and ev('said("Ride a mount you own")')
     run('EsteriaAscendant_Open("Lockpicking")')
     assert ev("lastSent()") == "T\t633" and ev('said("Pick locks that need 300")')
     assert ev('EsteriaAscendant_Info("First Aid") ~= nil') and ev('EsteriaAscendant_Info("Jewelcrafting") ~= nil')
 
     # What the Character and Professions windows use.
     assert ev('EsteriaAscendant_Info("Mining")')[0] == "Ascendant 8"
-    assert ev('EsteriaAscendant_Info("Swords")') is None and ev('EsteriaAscendant_Info("Riding")') is None
+    assert ev('EsteriaAscendant_Info("Swords")') is None and ev('EsteriaAscendant_Info("Riding")') is not None
     run('EsteriaAscendantFrame:Hide(); EsteriaAscendant_Open("Mining")')
     assert ev("EsteriaAscendantFrame.shown") and ev('said("MINING")')
 

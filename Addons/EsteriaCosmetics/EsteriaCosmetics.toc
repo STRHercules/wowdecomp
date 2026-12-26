@@ -9,6 +9,7 @@ EsteriaCollectionsData.lua
 EsteriaPetsData.lua
 Companions.lua
 EsteriaPickaxesData.lua
+MountBonds.lua
 EsteriaCosmetics.lua
 BackpackFitter.lua
 PickaxeFitter.lua

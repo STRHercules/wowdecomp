@@ -31,11 +31,13 @@ local KINDS = {
     [0] = { "WEAPONS", "Works against creatures. Off in battlegrounds, arenas and duels, and while you are flagged for PvP. All trees together lower the damage you take by at most 4%." },
     [1] = { "GATHERING", "Off in battlegrounds, arenas and duels. Extra items have a daily limit and never roll again. Movement speed also stops while you are flagged for PvP." },
     [2] = { "CRAFTING", "Off in battlegrounds, arenas and duels. Extra items have a daily limit and never roll again." },
+    [3] = { "TRAVEL", "Off in battlegrounds, arenas and duels. Your flying mounts fly at 310% from level 10, 380% from level 50 and 420% from level 100." },
 }
 local SOURCES = {
     [0] = "Kill creatures that give experience. The XP is split by the damage each of your weapons did.",
     [1] = "Gather anything close to your skill. Harder nodes and waters give more.",
     [2] = "Craft. Harder recipes give more, and repeating one recipe gives less each time until tomorrow.",
+    [3] = "Ride a mount you own. Standing still, circling one spot and flight paths give nothing.",
 }
 local STAVES, SHIELD, LOCKPICKING = 136, 433, 633     -- skill ids that earn XP in their own way; Shield opens by character level
 SOURCES[STAVES] = "Kill creatures that give experience. Damage from your spells counts half while you hold a staff."

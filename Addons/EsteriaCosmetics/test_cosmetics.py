@@ -111,6 +111,7 @@ end
     lua.execute((HERE.parent / 'EsteriaEmotes/EsteriaEmotesWheel.lua').read_text(encoding='utf-8'))
     lua.execute((HERE.parent / 'EsteriaEmotes/EsteriaSpellEmotes.lua').read_text(encoding='utf-8'))
     lua.execute((HERE/'Companions.lua').read_text())
+    lua.execute((HERE / 'MountBonds.lua').read_text(encoding='utf-8'))
     lua.execute((HERE / 'EsteriaCosmetics.lua').read_text(encoding='utf-8'))
     lua.execute(r'''
 dispatch("PLAYER_LOGIN")
@@ -493,6 +494,40 @@ assert(EsteriaEmotesFrame:IsShown() and not EsteriaSpellEmotesFrame:IsShown())
         for _,f in ipairs(regions)do if rawget(f,"label") and f.label.text=="Customize" then customize=f end end
         assert(customize and customize:IsShown() and customize.enabled~=0,"Customize is offered for an owned customizable mount")
         customize.scripts.OnClick(customize);assert(opened==902,"Customize opens that mount's creature")
+        -- The bond panel: answers from the realm, locks, purchases, reset, name; sender and unowned mounts are checked.
+        ACCEPT,CANCEL="Accept","Cancel"; popup=nil
+        function StaticPopup_Show(which,arg)popup={which,arg} end
+        function GetCoinTextureString(v)return v.."c" end
+        function strtrim(s)return (s:gsub("^%s+",""):gsub("%s+$","")) end
+        local function bondMsg(body,from)dispatch("CHAT_MSG_ADDON","EMBS",body,"WHISPER",from or "Tester")end
+        local function labelled(text)for _,f in ipairs(regions)do if rawget(f,"label") and f.label.text==text then return f end end end
+        local function said(text)for _,f in ipairs(regions)do if type(f.text)=="string" and f.text:find(text,1,true) and f:IsShown() then return f end end end
+        local function lastBond()for i=#sent,1,-1 do if sent[i][1]=="EMBC" then return sent[i][2] end end end
+        local bond=labelled("Bond")
+        assert(bond and bond.enabled==0 and lastBond()=="HI","Bond waits for the realm")
+        bondMsg("H\t1\t1\t30\t5","Intruder");assert(bond.enabled==0)
+        bondMsg("H\t1\t1\t30\t5");bondMsg("T\t2\tFlying")
+        bondMsg("N\t21\t2\t1\t2\t0\t3\t1\t0\t5\t0\t0\tIconA\tFamiliar Saddle");bondMsg("D\t21\tYou get on this mount {a}% faster.")
+        bondMsg("N\t24\t2\t4\t10\t21\t2\t2\t0\t4\t0\t0\tIconB\tOpen Wings");bondMsg("D\t24\tFall slowly for {a} seconds.")
+        bondMsg("R\t12\tMaster\t310\t50\tAscendant\t380");bondMsg("E")
+        assert(bond.enabled==1 and bond.label.text=="Bond 1","A mount without a bond starts at level 1")
+        bond.scripts.OnClick(bond);assert(EsteriaMountBondPanel:IsShown() and lastBond()=="G\t1010")
+        bondMsg("K\t1010\t2\t4\t800\t735\t1301\t2\t0\t1\t0\t");bondMsg("O\t1010\t")
+        assert(bond.label.text=="Bond 4" and said("65 / 566 XP") and said("2 bond points to spend") and said("1 place visited"))
+        assert(said("You get on this mount 5% faster.") and said("Ascendant (380%) at Ascendant Riding 50"))
+        assert(labelled("Name: 5").enabled==0,"Names need level 5")
+        local learn=labelled("Learn");assert(learn.enabled==1);learn.scripts.OnClick(learn);assert(lastBond()=="B\t1010\t21\t1")
+        bondMsg("K\t1010\t2\t12\t8000\t7900\t9000\t3\t3\t2\t100000\tOl' Smoky");bondMsg("O\t1010\t21:2,")
+        assert(EsteriaMountBondPanel.title.text=="Ol' Smoky" and said("Next: You get on this mount 15% faster."))
+        for _,f in ipairs(regions)do if rawget(f,"bondSlot")==4 then f.scripts.OnClick(f) end end
+        assert(learn.enabled==0 and said("Needs Familiar Saddle."),"A trait waits for the one it builds on")
+        local reset=labelled("Reset");reset.scripts.OnClick(reset);assert(popup[1]=="ESTERIA_MOUNT_BOND_RESET" and popup[2]=="100000c")
+        StaticPopupDialogs.ESTERIA_MOUNT_BOND_RESET.OnAccept();assert(lastBond()=="R\t1010")
+        local name=labelled("Name");name.scripts.OnClick(name);assert(popup[1]=="ESTERIA_MOUNT_BOND_NAME")
+        StaticPopupDialogs.ESTERIA_MOUNT_BOND_NAME.OnAccept({editBox={GetText=function()return "  Bucephalus " end}})
+        assert(lastBond()=="N\t1010\tBucephalus")
+        EsteriaCosmetics_Show("Pets");assert(not EsteriaMountBondPanel:IsShown() and not bond:IsShown(),"Only mounts bond")
+        EsteriaCosmetics_Show("Mounts")
         EsteriaCosmeticsDB.favorites["mount:1010"]=true
         EsteriaCollections_MigrateFavorites(EsteriaCosmeticsDB.favorites)
         assert(coFavorites.MOUNT[902],"Existing mount favorites must reach the random-favorite service")

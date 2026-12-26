@@ -12,7 +12,7 @@ local refresh, selectTab
 local SKATE_ROWS = { { kind = "skate", name = "Skateboard", spell = 914800, item = 914800, icon = "Interface\\Icons\\Esteria_Skateboard" } }
 local skate = { owned = false, price = 0, yards = 0, seconds = 0 }
 local function skateSend(body) SendAddonMessage("ESK8", body, "WHISPER", UnitName("player")) end
-local mountType, typeButton, randomButton, customize = "All types"
+local mountType, typeButton, randomButton, customize, bond = "All types"
 local filters = {{"all", "All appearances"}, {"known", "Collected"}, {"favorites", "Favorites"}, {"locked", "Not collected"}}
 
 local function send(body) SendAddonMessage(PREFIX, body, "WHISPER", UnitName("player")) end
@@ -178,6 +178,18 @@ local function choose(row)
     if InCombatLockdown() then UIErrorsFrame:AddMessage("Leave combat to change cosmetic selection.",1,0.1,0.1); return end
     focus = row; refresh()
 end
+
+-- The stage's name and Bond button; the realm sends bond XP every few seconds of riding, so not the whole page.
+local function paintBond()
+    local mount = tab == "Mounts" and focus and owned(focus) and focus or nil
+    local level = mount and EsteriaMountBonds_Level(mount.spell)
+    shown(bond, tab == "Mounts")
+    bond:Active(level ~= nil)
+    bond.label:SetText(level and ("Bond " .. level) or "Bond")
+    stage.name:SetText(mount and EsteriaMountBonds_Name(mount.spell) or focus and focus.name or "Nothing here yet")
+    EsteriaMountBonds_Focus(mount)
+end
+function EsteriaCosmetics_BondChanged() if frame and frame:IsShown() and tab == "Mounts" then paintBond() end end
 
 function EsteriaCosmetics_MountCustomized()
     if stage and stage.model then stage.model.row = nil; refresh() end
@@ -374,6 +386,9 @@ local function buildPane()
         local entry = focus and EsteriaCollections_Companion(focus)
         if entry and EsteriaMountCustomize_Open then EsteriaMountCustomize_Open(entry.creatureID, focus.name) end
     end)
+    -- Mounts: the bond panel (MountBonds.lua) opens over the cards.
+    bond = button(info, 96, "Bond", false, false, 30)
+    bond:SetScript("OnClick", function() if focus then EsteriaMountBonds_Toggle(pane, grid, focus) end end)
     local customizeEnter = customize:GetScript("OnEnter")
     customize:SetScript("OnEnter", function(self)
         customizeEnter(self)
@@ -404,6 +419,7 @@ local function buildPane()
         elseif tab == "Weapons" and focus then SendAddonMessage("TMOGC", "A:" .. (focus.slot or 15) .. ":0", "WHISPER", UnitName("player")) end
     end)
     favorite = button(info, 96, "Favorite", false, false, 30); favorite:SetPoint("BOTTOMLEFT", 14, 14)
+    bond:SetPoint("BOTTOMLEFT", favorite, "TOPLEFT", 0, 8)
     favorite:SetScript("OnClick", function()
         if not focus or not db then return end
         if kind(focus) == "mount" or kind(focus) == "pet" then
@@ -437,6 +453,7 @@ refresh = function()
     local typeCounts = {}
     local function matches(row)
         return query == "" or row.name:lower():find(query, 1, true) or (row.sourceName or ""):lower():find(query, 1, true)
+            or tab == "Mounts" and (EsteriaMountBonds_Name(row.spell) or ""):lower():find(query, 1, true)
     end
     local function inFilter(row, has)
         return filter == "all" or filter == "known" and has or filter == "locked" and not has or filter == "favorites" and isFavorite(row)
@@ -481,7 +498,7 @@ refresh = function()
         local row = filtered[(page - 1) * 6 + i]; card.row = row
         if row then
             local has, active = owned(row), isActive(row)
-            card.name:SetText(row.name)
+            card.name:SetText(tab == "Mounts" and EsteriaMountBonds_Name(row.spell) or row.name)
             card.state:SetText(not has and "Not collected" or detail(row))
             local playerPreview = kind(row) == "hearth" and type(EsteriaCosmeticsHearthPreview) == "function"
             card.model:ShowRow(row, playerPreview)
@@ -515,7 +532,7 @@ refresh = function()
     local iconOnly = focus and not focus.model and not focus.creature and not playerPreview
     shown(stage.icon, iconOnly); shown(stage.hint, focus and not iconOnly)
     stage.kind:SetText(focus and ((KINDS[kind(focus)] or tab:upper()) .. (detail(focus) ~= "" and ("  ·  " .. detail(focus):upper()) or "")) or "")
-    stage.name:SetText(focus and focus.name or "Nothing here yet")
+    paintBond()
     local state = not focus and "" or not owned(focus) and "Not collected" or tab == "Wings" and wingActive(focus) and "Applied" or tab == "Backpacks" and selected == focus.id and "Applied to cloak" or tab == "Mounts" and wingActive(focus) and "Summoned" or tab == "Weapons" and weaponSelected[focus.slot or 15] == focus.id and "Applied" or "Collected"
     if focus and tab == "Pets" and wingActive(focus) then state = "Summoned" end
     if focus and tab == "Skate" then

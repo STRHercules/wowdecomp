@@ -6,7 +6,7 @@ import stage
 
 FILES=(
     'EsteriaCosmetics/EsteriaCosmetics.lua','EsteriaCosmetics/EsteriaCosmetics.toc',
-    'EsteriaCosmetics/Companions.lua','EsteriaCosmetics/EsteriaPetsData.lua',
+    'EsteriaCosmetics/Companions.lua','EsteriaCosmetics/EsteriaPetsData.lua','EsteriaCosmetics/MountBonds.lua',
     'EsteriaIncarnations/EsteriaIncarnations.lua',
     'Manastorm_Transmog/Manastorm_Transmog.lua',
 )
