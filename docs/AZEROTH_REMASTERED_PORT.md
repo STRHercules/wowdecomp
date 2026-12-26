@@ -181,7 +181,7 @@ translated for that exact bytecode exists. Our backend works the same way (manif
 - Settings: Video options, "Esteria Nature" (`natureFlowers`, `natureButterflies`, `natureDragonflies`, `naturePollen`, `natureLeaves`,
   `natureBirds`, `natureDensity`, `natureGlow`). Status: `/run print(GetCVar("natureInfo"))`.
 - Tests: `nature_life` and `nature_device` in `Tools/VulkanTests`; the second writes pictures. On the development PC at 2560x1440 some 1100
-  quads took about 0.1 ms, without gathering them or the copy of the depth. Not yet seen in game.
+  quads took about 0.1 ms, without gathering them or the copy of the depth. Seen in game 2026-12-26.
 
 ## Storms (not from the donor; Azeroth Remastered and Lumenveil)
 
@@ -194,6 +194,7 @@ translated for that exact bytecode exists. Our backend works the same way (manif
   `ActivateWeather = 0` in the worldserver's configuration, or its random weather covers whole zones over them. Not in instances.
 - `HD/HdStorm.cpp`, `HD/StormView.h`, `Shaders/Storm.frag` (compiled into `StormSpirv.inc`): the four nearest storms within 7000 yards
   as cloud with rain under it, their inner lightning, and bolts to the ground. Vulkan only. They fade out as you come under them.
+  Under a closed sky the others are not drawn either, and their grey is the zone's haze without most of its colour (`HD::Greyed`).
 - Some thunderstorms carry hail in bursts, where it is over 3 degrees; `HdNature.cpp` draws the stones, which land where the rain does.
 - Hard snow is a blizzard and hard dust a sandstorm: a gale, flakes that fly (`Snow.cpp`) and air one cannot see far in (`HdMist.cpp`).
 - Hurricanes are on a 16000-yard grid of their own, up to 3400 yards in radius: rain in arms, wind around a calm eye with a wall of cloud
@@ -202,7 +203,7 @@ translated for that exact bytecode exists. Our backend works the same way (manif
 - Settings: Video options, "Esteria Storms" (`rollingStorms`, `stormDistant`, `stormHail`, `stormHurricanes`, `stormAmount`, `stormFlash`, `stormThunder`). To try them:
   `/console stormTest 3` brings a thunderstorm over you (1 drizzle, 2 rain, 4 hail, 5 blizzard, 6 a small hurricane, 0 ends it). Status: `/run print(GetCVar("stormInfo"))`.
 - Tests: `storms` and `storm_device` in `Tools/VulkanTests`; the second writes pictures. On the development PC at 2560x1440 three storms
-  and a bolt took about 1 ms, without the copy of the depth. Not yet seen in game.
+  and a bolt took about 1 ms, without the copy of the depth. Seen in game 2026-12-26, not heard.
 
 ## Mist (not from the donor; Azeroth Remastered and Lumenveil)
 
@@ -215,7 +216,7 @@ translated for that exact bytecode exists. Our backend works the same way (manif
 - Settings: Video options, "Esteria Mist" (`morningMist`, `rollingFog`, `mistAmount`). To try them: `/console mistTest 1` is morning mist
   now, 2 a bank that rolls over you, 0 ends it. Status: `/run print(GetCVar("mistInfo"))`.
 - Tests: `mist_device` in `Tools/VulkanTests` writes pictures. On the development PC at 2560x1440 mist with two banks took about 1.8 ms;
-  a frame without any draws nothing. Not yet seen in game.
+  a frame without any draws nothing. Seen in game 2026-12-26.
 
 ## Night sky (not from the donor; Azeroth Remastered and Lumenveil)
 
@@ -233,7 +234,7 @@ translated for that exact bytecode exists. Our backend works the same way (manif
   comet now: `/console nightSkyComet 2`; to see night now: `/console hdTime 23`. Status: `/run print(GetCVar("nightSkyInfo"))`.
 - Limits: zones with a skybox of their own do not draw the stars, so they do not get this sky either.
 - Tests: `night_sky` and `night_sky_device` in `Tools/VulkanTests`; the second writes pictures. On the development PC at 2560x1440 the draw
-  took about 0.07 ms, without the copy of the depth. Not yet seen in game.
+  took about 0.07 ms, without the copy of the depth. Seen in game 2026-12-26.
 
 ## forever_data
 
