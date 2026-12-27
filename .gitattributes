@@ -1,2 +1,10 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Extensions/ASECM3/CMakeLists.txt checks these files' hashes, line endings included
+Extensions/ASECM3/data/animation_data.csv text eol=crlf
+Extensions/ASECM3/data/animation_id_overrides.json text eol=lf
+Extensions/ASECM3/data/hots_animation_contexts.json text eol=crlf
+Extensions/ASECM3/data/madd_shader_inputs.json text eol=crlf
+Extensions/ASECM3/schema/structures.xml text eol=crlf
+Extensions/ASECM3/shaders/StandardSurface.hlsl text eol=crlf

@@ -34,6 +34,10 @@ bld/
 [Ll]og/
 [Ll]ogs/
 [Oo]ut/
+# zlib-ng's own source folders share these names
+!/ThirdParty/zlib-ng/arch/x86/
+!/ThirdParty/zlib-ng/arch/arm/
+!/ThirdParty/zlib-ng/win32/
 
 # Visual Studio 2015/2017 cache/options directory
 .vs/
