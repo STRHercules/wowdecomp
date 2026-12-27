@@ -4,6 +4,7 @@
 #include "WoW/Source/Extension/ExtensionMgr.h"
 #include "WoW/Source/Ui/DigitalInventoryCounts.h"
 #include "WoW/Source/Ui/TradeSkillFrame.h"
+#include "WoW/Source/UIUtil/ItemQuality.h"
 #include <charconv>
 #include <cmath>
 #include <cstring>
@@ -90,7 +91,7 @@ int32_t Apply(CDataStore* message) {
             || !reader.Get(row.inventoryType) || !reader.Get(row.bound)
             || !reader.Get(row.durability) || !reader.Get(row.maxDurability)
             || !reader.String(row.link, 256) || !reader.String(row.name, 512) || !reader.String(row.icon, 256)
-            || !reader.Get(row.split) || !reader.String(row.tag, 64) || row.digital > 1 || row.quality > 7 || row.category > 4 || row.inventoryType > 28) return 0;
+            || !reader.Get(row.split) || !reader.String(row.tag, 64) || row.digital > 1 || row.quality >= NUM_ITEM_QUALITIES || row.category > 4 || row.inventoryType > 28) return 0;
         // Physical rows: backpack 23..38, keyring 86..117, or an equipped bag.
         if (!row.digital && !((row.bag == 255 && ((row.slot >= 23 && row.slot < 39) || (row.slot >= 86 && row.slot < 118)))
             || (row.bag >= 19 && row.bag < 23 && row.slot < 254))) return 0;

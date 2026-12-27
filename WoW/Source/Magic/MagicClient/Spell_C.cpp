@@ -4261,6 +4261,12 @@ void Spell_C_GetMinMaxRange(CGUnit_C* caster, const SpellRec* spell, float* minR
     }
 
     *maxRange = *maxRange + bonus;
+
+    // Ravager (Ranger passive, and its older copy): no minimum range on ranged abilities. The server applies the same rule
+    // in Spell::CheckRange.
+    if (rec && *minRange != 0.0f && ((rec->m_flags & 2) || spell->m_defenseType == 3) && caster->IsActivePlayer() && (HasSpell(92116) || HasSpell(500024))) {
+        *minRange = 0.0f;
+    }
 }
 
 // VERIFY: ac5e661b manual

@@ -2214,7 +2214,7 @@ function Inv:GuildRefresh(offset)
                 local itemName = link:match("%[(.-)%]") or "?"
                 local entry = tonumber(link:match("item:(%d+)")) or 0
                 local quality = 1
-                for q = 0, 7 do
+                for q = 0, 10 do
                     local _, _, _, hex = GetItemQualityColor(q)
                     if hex and link:find("|c" .. hex, 1, true) then quality = q; break end
                 end

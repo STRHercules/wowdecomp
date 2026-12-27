@@ -191,7 +191,8 @@ static int32_t Script_SendChatMessage(lua_State* L) {
     char* message = parsed;
     char drunk[256];
 
-    if (player->IsDrunk()) {
+    // A dot command (addons send these through say) must reach the server unslurred.
+    if (player->IsDrunk() && *parsed != '.') {
         InebriatedParseText(parsed, drunk, sizeof(drunk), player->GetDrunknessTurnValue());
         message = drunk;
     }

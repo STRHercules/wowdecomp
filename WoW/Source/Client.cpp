@@ -103,6 +103,7 @@
 #include "WoW/Source/UIUtil/BannedAddOns.h"
 #include "WoW/Source/UIUtil/Camera.h"
 #include "WoW/Source/UIUtil/InputControl.h"
+#include "WoW/Source/UIUtil/ItemIdentity.h"
 #include "WoW/Source/UIUtil/SmartScreenRect.h"
 #include "WoW/Source/WorldClient/AreaList.h"
 #include "WoW/Source/WorldClient/FrameTime.h"
@@ -1832,6 +1833,7 @@ void ClientInitializeGame(uint32_t mapId, C3Vector position) {
     ClientServices::SetMessageHandler(SMSG_NEW_WORLD, Packet_SMSG_NEW_WORLD, nullptr);
     ClientServices::SetMessageHandler(SMSG_TRANSFER_PENDING, Packet_SMSG_TRANSFER_PENDING, nullptr);
     sExtensionMgr->RegisterMessageHandler(SMSG_ESTERIA_SEAMLESS_TRANSFER, Packet_SMSG_ESTERIA_SEAMLESS_TRANSFER, nullptr);
+    ItemIdentityInitialize();
     ClientServices::SetMessageHandler(SMSG_TRANSFER_ABORTED, Packet_SMSG_TRANSFER_ABORTED, nullptr);
     ClientServices::SetMessageHandler(SMSG_LOGIN_VERIFY_WORLD, Packet_SMSG_LOGIN_VERIFY_WORLD, nullptr);
     ClientServices::SetMessageHandler(SMSG_KICK_REASON, CGlueMgr::OnKickReasonMsg, nullptr);

@@ -114,7 +114,8 @@ D.CARDS = {
              text = "Auction house deposits cost %s less, saving up to 10 gold a day." },
     [39] = { name = "Mobile Workshop", icon = "INV_Misc_Bag_10", values = { "5 min" },
              feat = "Master Artisan: reach 450 skill in two primary professions.",
-             text = "Summon an anvil, a forge, a cooking fire and a repair merchant for %s, once an hour." },
+             text = "Summon an anvil, a forge, a cooking fire and a repair merchant for %s, once an hour. "
+                .. "Use the button here, or .perk workshop in a macro." },
 
     [41] = { name = "Familiar Face", icon = "Achievement_Reputation_01", values = { "5%", "10%" },
              text = "Reputation from killing creatures is increased by %s." },

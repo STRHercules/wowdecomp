@@ -370,17 +370,29 @@ function H.PaintDecorTile(t, decorId, fileDataId)
   end
 end
 
+local RECYCLE_PCT = 25 -- keep in step with EsteriaHousing::RecyclePct in the server's HousingRules.h
+StaticPopupDialogs["ESTERIA_HOUSING_RECYCLE"] = {
+  text = "Recycle one %s for %s?", button1 = YES, button2 = NO, timeout = 0, hideOnEscape = true,
+  OnAccept = function(self, decorId) EsteriaHousing_Commerce(strjoin("\t", "recycle", decorId, 1)) end,
+}
+
 local tiles = {}
 for i = 1, COLS * ROWS do
   local t = CreateFrame("Button", nil, chest)
   t:SetSize(TILE, TILE)
   t:SetPoint("TOPLEFT", 64 + ((i - 1) % COLS) * (TILE + GAP), -50 - math.floor((i - 1) / COLS) * (TILE + GAP))
   H.StyleDecorTile(t)
-  t:SetScript("OnClick", function(self)
+  t:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  t:SetScript("OnClick", function(self, button)
     local e = self.entry
     if not e then return end
     if tab == "catalog" then return H.AddToCart(e.decorId) end
     if e.available < 1 then return Toast("You have none of that left to place.") end
+    if button == "RightButton" then
+      local popup = StaticPopup_Show("ESTERIA_HOUSING_RECYCLE", e.name, Coins(math.floor((e.price or 0) * RECYCLE_PCT / 100)))
+      if popup then popup.data = e.decorId end
+      return
+    end
     H.SetAbility(1)
     H.Hold({ decorId = e.decorId })
   end)
@@ -395,6 +407,7 @@ for i = 1, COLS * ROWS do
       GameTooltip:AddLine("Click to add it to your cart.", 0.5, 0.8, 1)
     else
       GameTooltip:AddLine(H.Icon("housing-hotkey-icon-leftclick", 14) .. " Pick it up, then click the floor to place it.", 0.5, 0.8, 1)
+      GameTooltip:AddLine("Right-click to recycle a spare one for gold.", 0.5, 0.8, 1)
     end
     GameTooltip:Show()
   end)

@@ -798,8 +798,10 @@ void Weather::Drive(uint32_t type, float intensity, float elapsedSec) {
         return;
     }
 
-    if (this->m_pendingType != -1) {
+    // The change under way blanked the drops' texture or put in its own; without one, ~Rain and ~Snow crash.
+    if (this->m_pendingType != -1 && this->m_pendingType != static_cast<int32_t>(type)) {
         this->m_pendingType = type;
+        this->FillInDefaultPrecipTexturePath(type);
     }
 
     // As fast as SetType's own fades: 10 seconds from nothing to the worst, the sky's quarter of it too.

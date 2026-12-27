@@ -1041,6 +1041,18 @@ void FitLegacyHelmet(CCharacterComponent* character) {
         const std::string sex = prefs.m_sexID ? "Female" : "Male";
         donorName = "Character\\" + family + "\\" + sex + "\\" + family + sex + ".m2";
     }
+    // A helmet borrowed from another race (ComposeHelmModelFilePath) follows that race's crown, not the wearer's.
+    uint32_t lender = 0;
+    while (lender < 12 && RetailRaceHelmetMask(prefs.m_raceID) >> lender > 1) lender++;
+    const auto* lenderRace = prefs.m_raceID >= 12 && lender < 12 && stockNames[lender] ? g_chrRacesDB.GetRecord(lender) : nullptr;
+    const char* suffix = strrchr(helmet->m_shared->m_fileName, '_');
+    if (lenderRace && suffix && !_strnicmp(suffix + 1, lenderRace->m_clientPrefix, 2)
+        && _strnicmp(suffix + 1, race->m_clientPrefix, 2) && prefs.m_raceID != 75 && prefs.m_raceID != 76
+        && !Retail::Centaur::Race(prefs.m_raceID) && !Retail::Ethereal::Race(prefs.m_raceID)) {
+        const std::string family = stockNames[lender];
+        const std::string sex = prefs.m_sexID ? "Female" : "Male";
+        donorName = "Character\\" + family + "\\" + sex + "\\" + family + sex + ".m2";
+    }
     const auto dot = donorName.find_last_of('.');
     if (dot != std::string::npos) donorName.replace(dot, std::string::npos, ".m2");
     const char* donorPath = donorName.c_str();

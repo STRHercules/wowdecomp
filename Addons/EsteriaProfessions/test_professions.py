@@ -57,6 +57,7 @@ function CreateFrame(kind, name, parent, template)
   return f
 end
 function InCombatLockdown() return combat end
+function EsteriaItems_Open() openedBespoke = true end -- loaded first, see OptionalDeps
 function PlaySound() end
 function SecureHandlerSetFrameRef() end
 function HideUIPanel(f) f.shown = false end
@@ -166,6 +167,12 @@ assert(miningCard.ascendant:IsShown() and miningCard.ascendant.label.text:find("
 assert(not alchemyCard.ascendant:IsShown())
 miningCard.ascendant.scripts.OnClick(miningCard.ascendant)
 assert(openedAscendant == "Mining", "the badge opens that skill")
+local bespoke
+for _, f in ipairs(frames) do
+    if rawget(f, "label") and rawget(f.label, "text") == "Bespoke items" then bespoke = f end
+end
+bespoke.scripts.OnClick(bespoke)
+assert(openedBespoke, "the title bar opens the bespoke items window")
 
 -- Herbalism click shows the gathering card.
 herbRow.scripts.PostClick(herbRow)

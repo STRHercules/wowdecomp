@@ -709,6 +709,10 @@ local function build()
     divider:SetPoint("TOPLEFT", 1, -41); divider:SetPoint("TOPRIGHT", -1, -41); divider:SetHeight(1)
     local title = ES.Text(frame, 18, ES.GOLD); title:SetPoint("TOPLEFT", 18, -12); title:SetText(TRADE_SKILLS or "Professions")
     header = ES.Text(frame, 11, ES.TEXT); header:SetPoint("TOPRIGHT", -40, -15)
+    if EsteriaItems_Open then       -- Addons/EsteriaItems: name and restyle the gear you made
+        local bespoke = button(frame, 100, "Bespoke items", false, 22); bespoke:SetPoint("LEFT", title, "RIGHT", 16, 0)
+        bespoke:SetScript("OnClick", EsteriaItems_Open)
+    end
     local close = CreateFrame("Button", "EsteriaProfessionsClose", frame, "SecureHandlerClickTemplate")
     close:SetSize(32, 32); close:SetPoint("TOPRIGHT", 2, 2)
     close:SetNormalTexture("Interface\\Buttons\\UI-Panel-MinimizeButton-Up")

@@ -1407,7 +1407,8 @@ bool CMap::VectorIntersectSubChunkList(C3Vector* start, C3Vector* end, float* di
             break;
         }
 
-        if ((cellX & 0x1FF8) != lastX || (cellY & 0x1FF8) != lastY) {
+        // The map's first chunk matches the starting lastX/lastY, so it must be looked up too or chunk stays null.
+        if (!chunk || (cellX & 0x1FF8) != lastX || (cellY & 0x1FF8) != lastY) {
             CMapArea* area = CMap::m_areaTable[64 * ((cellY >> 7) & 0x3F) + ((cellX >> 7) & 0x3F)];
 
             if (!area || area->m_asyncObject) {

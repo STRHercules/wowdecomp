@@ -17,6 +17,7 @@
 #include "WoW/Source/Ui/MailInfo.h"
 #include "WoW/Source/Ui/Types.h"
 #include "WoW/Source/Ui/UILCD/LCD.h"
+#include "WoW/Source/UIUtil/ItemQuality.h"
 #include "WoW/Source/WowSvcs/WowSvcsClient/ClientServices.h"
 
 struct AuctionFindItemsParam {
@@ -743,11 +744,13 @@ static int32_t CheckSortCriteria(int32_t column, const AuctionItemInfo* a, const
             WOWGUID noneB = WOWGUID();
             ItemStats_C* statsB = g_itemDBCache.GetRecord(b->m_itemID, noneB, nullptr, nullptr, false);
 
-            if (!statsA || !statsB || statsA->m_quality == statsB->m_quality) {
+            if (!statsA || !statsB) {
                 return 0;
             }
 
-            return statsA->m_quality < statsB->m_quality ? 1 : -1;
+            uint32_t rankA = GetItemQualityRank(statsA->m_quality);
+            uint32_t rankB = GetItemQualityRank(statsB->m_quality);
+            return rankA == rankB ? 0 : rankA < rankB ? 1 : -1;
         }
 
         case 2: {

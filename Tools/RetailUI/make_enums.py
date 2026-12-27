@@ -33,6 +33,11 @@ def main(doc_dir, out):
             elif t.Type == "Constants":
                 constants[t.Name] = [(v.Name, v.Value) for v in t.Values.values()]
 
+    # Esteria's own item qualities (WoW/Source/UIUtil/ItemQuality.h) take 8 to 10, so retail's token moves behind them.
+    fields = [(k, v) for k, v in enums["ItemQuality"][0] if k != "WoWToken"]
+    fields += [("Cosmic", 8), ("Astral", 9), ("Vanity", 10), ("WoWToken", 11)]
+    enums["ItemQuality"] = (fields, 12, 0, 11)
+
     def lit(value):
         if isinstance(value, str):
             return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'

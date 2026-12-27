@@ -1,8 +1,12 @@
 #include "Tooltip.h"
+#include "ItemIdentity.h"
+#include "WoW/Source/UIUtil/ItemQuality.h"
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <ctime>
 #include <new>
+#include <string>
 #include <typeinfo>
 #include "Engine/Source/Base/Coordinate.h"
 #include "Engine/Source/Frame/CScriptObject.h"
@@ -129,7 +133,7 @@ int32_t CGTooltip::s_objectType;
 int32_t CGTooltip::s_metatable = LUA_NOREF;
 
 // STATIC: 0x00AD2A84
-static const char* s_itemQualityColorStrings[8] = { "|cff9d9d9d", "|cffffffff", "|cff1eff00", "|cff0070dd", "|cffa335ee", "|cffff8000", "|cffe6cc80", "|cffe6cc80" };
+static const char* s_itemQualityColorStrings[NUM_ITEM_QUALITIES] = { "|cff9d9d9d", "|cffffffff", "|cff1eff00", "|cff0070dd", "|cffa335ee", "|cffff8000", "|cffe6cc80", "|cffe6cc80", "|cff9c8cff", "|cfffff0b8", "|cffff7ac8" };
 
 // STATIC: 0x00AD2D2C
 uint32_t s_tooltipTitleColor = 0xFFFFD200;
@@ -153,7 +157,7 @@ static uint32_t s_threatStatusColors[5] = { 0xFFFFFFFF, 0xFFB0B0B0, 0xFFFFFF77, 
 static const char* s_classificationTokens[6] = { nullptr, "ELITE", "ELITE", nullptr, nullptr, nullptr };
 
 // STATIC: 0x00AD2D84
-static uint32_t s_itemQualityColors[8] = { 0xFF9D9D9D, 0xFFFFFFFF, 0xFF1EFF00, 0xFF0070DD, 0xFFA335EE, 0xFFFF8000, 0xFFE6CC80, 0xFFE6CC80 };
+static uint32_t s_itemQualityColors[NUM_ITEM_QUALITIES] = { 0xFF9D9D9D, 0xFFFFFFFF, 0xFF1EFF00, 0xFF0070DD, 0xFFA335EE, 0xFFFF8000, 0xFFE6CC80, 0xFFE6CC80, 0xFF9C8CFF, 0xFFFFF0B8, 0xFFFF7AC8 };
 
 // STATIC: 0x00AD2ADC
 const char* CGTooltip::s_objectTypeName = "GameTooltip";
@@ -1150,6 +1154,8 @@ int32_t CGTooltip::GetScriptMetaTable() {
 // VERIFY: f9970628 auto
 // OFFSET: [0x0061E0D0, 0x0061E160, 0x0061F910]
 CGTooltip::~CGTooltip() {
+    ItemIdentityForgetTooltip(this);
+
     if (this->m_healthGuid != WOWGUID() && ClntObjMgrGetCurrent()) {
         if (this->m_unitGuid != WOWGUID()) {
             ClntObjMgrUnsetObjMirrorHandler(this->m_healthGuid, ID_UNIT, offsetof(CGUnitData, m_unitFieldHealth), HealthUpdateHandler, this->m_statusBar);
@@ -4124,13 +4130,24 @@ bool ResolveItemSetItem(ItemSetTooltipData* data, int32_t pass, int32_t itemId, 
 }
 
 // INLINED
-static void AddItemNameLines(CGTooltip* tooltip, const ItemStats_C* stats, int32_t itemId, int32_t randomPropertiesId, int32_t nameOnly, int32_t append, int32_t destroyGem) {
+static void AddItemNameLines(CGTooltip* tooltip, const ItemStats_C* stats, int32_t itemId, int32_t randomPropertiesId, int32_t nameOnly, int32_t append, int32_t destroyGem, const ItemIdentityInfo* identity) {
     const CImVector& textColor = *reinterpret_cast<const CImVector*>(&s_tooltipTextColor);
     const CImVector& grayColor = *reinterpret_cast<const CImVector*>(&s_tooltipGrayColor);
     const CImVector& greenColor = *reinterpret_cast<const CImVector*>(&s_tooltipGreenColor);
     char name[1024];
     char format[1024];
     CGItem_C::BuildItemName(name, sizeof(name), itemId, randomPropertiesId);
+    char realName[1024] = "";
+
+    if (identity && !identity->m_name.empty()) {
+        SStrCopy(realName, name, sizeof(realName));
+        SStrCopy(name, identity->m_name.c_str(), sizeof(name));
+    }
+
+    if (identity && !identity->m_title.empty()) {
+        SStrPrintf(format, sizeof(format), "%s, %s", name, identity->m_title.c_str());
+        SStrCopy(name, format, sizeof(name));
+    }
 
     if (append) {
         SStrCopy(format, name, sizeof(format));
@@ -4142,8 +4159,16 @@ static void AddItemNameLines(CGTooltip* tooltip, const ItemStats_C* stats, int32
         return;
     }
 
-    const CImVector* nameColor = destroyGem ? &grayColor : reinterpret_cast<const CImVector*>(&s_itemQualityColors[stats->m_quality]);
+    const CImVector* nameColor = destroyGem ? &grayColor : CGTooltip::GetItemQualityColor(stats->m_quality);
     tooltip->AddLine(name, nullptr, *nameColor, *nameColor, 0);
+
+    // AddLine skips an empty text.
+    tooltip->AddLine(realName, nullptr, textColor, textColor, 0);
+
+    if (identity && identity->m_label == 1) {
+        tooltip->AddLine("Mastercraft", nullptr, greenColor, greenColor, 0);
+    }
+
     CVar* colorblindMode = CVar::Lookup("colorblindMode");
 
     if (colorblindMode && colorblindMode->m_intValue) {
@@ -6175,8 +6200,32 @@ static void AddItemUseEnchantLine(CGTooltip* tooltip, CGPlayer_C* player, int32_
     }
 }
 
+// What the item went through and who wore it.
+static void AddItemHistoryLines(CGTooltip* tooltip, const ItemIdentityInfo* identity) {
+    const CImVector& textColor = *reinterpret_cast<const CImVector*>(&s_tooltipTextColor);
+    std::string deeds;
+    std::string owners;
+
+    auto addDeed = [&](uint32_t count, const char* one, const char* many) {
+        if (count) {
+            deeds += (deeds.empty() ? "" : ", ") + std::to_string(count) + " " + (count == 1 ? one : many);
+        }
+    };
+    addDeed(identity->m_kills, "kill", "kills");
+    addDeed(identity->m_bosses, "boss", "bosses");
+    addDeed(identity->m_bloodDuels, "Blood Duel win", "Blood Duel wins");
+
+    for (const std::string& owner : identity->m_owners) {
+        owners += (owners.empty() ? "Worn by " : ", ") + owner;
+    }
+
+    // AddLine skips an empty text.
+    tooltip->AddLine(deeds.c_str(), nullptr, textColor, textColor, 1);
+    tooltip->AddLine(owners.c_str(), nullptr, textColor, textColor, 1);
+}
+
 // INLINED
-static void AddItemCreatorLines(CGTooltip* tooltip, const ItemStats_C* stats, CGItem_C* item, int32_t wrapped) {
+static void AddItemCreatorLines(CGTooltip* tooltip, const ItemStats_C* stats, CGItem_C* item, int32_t wrapped, const ItemIdentityInfo* identity) {
     const CImVector& textColor = *reinterpret_cast<const CImVector*>(&s_tooltipTextColor);
     const CImVector& greenColor = *reinterpret_cast<const CImVector*>(&s_tooltipGreenColor);
     char text[4096];
@@ -6224,6 +6273,26 @@ static void AddItemCreatorLines(CGTooltip* tooltip, const ItemStats_C* stats, CG
 
                 tooltip->AddLine(text, nullptr, textColor, textColor, 0);
             }
+        } else if (identity && !identity->m_creator.empty()) {
+            // Links carry no creator.
+            SStrPrintf(text, sizeof(text), FrameScript_GetText("ITEM_CREATED_BY", -1, GENDER_NOT_APPLICABLE), identity->m_creator.c_str());
+            tooltip->AddLine(text, nullptr, textColor, textColor, 0);
+        }
+    }
+
+    if (identity && identity->m_createdAt) {
+        time_t seconds = identity->m_createdAt;
+        tm made;
+        char date[32];
+
+        if (!localtime_s(&made, &seconds) && strftime(date, sizeof(date), "%Y-%m-%d", &made)) {
+            if (identity->m_serial) {
+                SStrPrintf(text, sizeof(text), "Made %s, No. %u", date, identity->m_serial);
+            } else {
+                SStrPrintf(text, sizeof(text), "Known since %s", date);
+            }
+
+            tooltip->AddLine(text, nullptr, textColor, textColor, 0);
         }
     }
 
@@ -6477,6 +6546,16 @@ int32_t CGTooltip::SetItem(int32_t itemId, const WOWGUID* requester, const WOWGU
         }
     }
 
+    const ItemIdentityInfo* identity = nullptr;
+
+    if (!wrapped) {
+        if (this->m_itemUseLinkInfo && this->m_itemLinkInfo.m_propertySeed) {
+            identity = ItemIdentityGet(this->m_itemLinkInfo.m_propertySeed, this->m_itemLinkInfo.m_randomPropertiesId, itemId, this);
+        } else if (item) {
+            identity = ItemIdentityGet(item->m_item->m_itemFieldPropertySeed, item->m_item->m_itemFieldRandomPropertiesId, itemId, this);
+        }
+    }
+
     int32_t destroyGem = 0;
 
     if (compare) {
@@ -6488,7 +6567,7 @@ int32_t CGTooltip::SetItem(int32_t itemId, const WOWGUID* requester, const WOWGU
         }
     }
 
-    AddItemNameLines(this, stats, itemId, randomPropertiesId, nameOnly, append, destroyGem);
+    AddItemNameLines(this, stats, itemId, randomPropertiesId, nameOnly, append, destroyGem, identity);
 
     if (item && !AddItemPetitionLines(this, item, itemGuid)) {
         return 0;
@@ -6632,8 +6711,35 @@ int32_t CGTooltip::SetItem(int32_t itemId, const WOWGUID* requester, const WOWGU
             this->AddLine(text, nullptr, titleColor, titleColor, 1);
         }
 
+        if (identity && !identity->m_description.empty()) {
+            SStrPrintf(text, sizeof(text), "\"%s\"", identity->m_description.c_str());
+            this->AddLine(text, nullptr, titleColor, titleColor, 1);
+        }
+
+        if (identity && !identity->m_engraving.empty()) {
+            SStrPrintf(text, sizeof(text), "Engraved: %s", identity->m_engraving.c_str());
+            this->AddLine(text, nullptr, titleColor, titleColor, 1);
+        }
+
+        if (identity) {
+            AddItemHistoryLines(this, identity);
+        }
+
+        if (identity && identity->m_look) {
+            char look[1024];
+            WOWGUID none = WOWGUID();
+
+            // The callback is what makes an unknown item load; the line is there the next time the tooltip is shown.
+            g_itemDBCache.GetRecord(static_cast<int32_t>(identity->m_look), none, [](int32_t, const WOWGUID&, void*, bool) {}, nullptr, true);
+
+            if (CGItem_C::BuildItemName(look, sizeof(look), static_cast<int32_t>(identity->m_look), 0)) {
+                SStrPrintf(text, sizeof(text), "Made to look like %s", look);
+                this->AddLine(text, nullptr, textColor, textColor, 1);
+            }
+        }
+
         if (!socketPreview) {
-            AddItemCreatorLines(this, stats, item, wrapped);
+            AddItemCreatorLines(this, stats, item, wrapped, identity);
 
             if (!append && Spell_C_IsTargeting()) {
                 AddItemDisenchantLine(this, stats, player);

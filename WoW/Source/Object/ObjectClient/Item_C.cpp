@@ -48,6 +48,7 @@
 #include "WoW/Source/Ui/ItemTextFrame.h"
 #include "WoW/Source/DB/Rec/ItemGroupSoundsRec.h"
 #include "WoW/Source/Object/Item.h"
+#include "WoW/Source/UIUtil/ItemQuality.h"
 
 // STATIC: 0x00A2D288
 const uint32_t s_inventoryTypeSlots[29] = { 0, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 3072, 12288, 98304, 65536, 131072, 16384, 98304, 7864320, 262144, 16, 98304, 98304, 65536, 0, 131072, 131072, 0, 131072 };
@@ -1284,7 +1285,7 @@ int32_t CGItem_C::GetRepairCost() {
         cost = costs->m_armorSubClassCost[subClass];
     }
 
-    DurabilityQualityRec* quality = g_durabilityQualityDB.GetRecordByIndex(2 * stats->m_quality + 1);
+    DurabilityQualityRec* quality = g_durabilityQualityDB.GetRecordByIndex(2 * GetStockItemQuality(stats->m_quality) + 1);
 
     if (!quality) {
         return 0;

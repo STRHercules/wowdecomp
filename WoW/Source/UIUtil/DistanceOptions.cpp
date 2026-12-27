@@ -298,7 +298,7 @@ local function Seconds(v) return string.format("%.2f s", v) end
 local function Plain(v) return string.format("%.2f", v) end
 local function Count(v) return string.format("%d", v + 0.5) end
 
-local TierNames = { [0] = "Money only", "Poor", "Common", "Uncommon", "Rare", "Epic", "Legendary", "Artifact", "Heirloom" }
+local TierNames = { [0] = "Money only", "Poor", "Common", "Uncommon", "Rare", "Epic", "Legendary", "Artifact", "Heirloom", "Cosmic", "Astral", "Vanity" }
 
 -- Unit outline
 do
@@ -334,7 +334,7 @@ do
     p:Check("lootBeamShowBeam", "Draw the light shaft", "Off leaves only the sparkles.")
     p:Check("lootBeamSparkles", "Draw sparkles", "Drifting motes of light around the beam.")
     p:Check("lootBeamThroughWalls", "Show through terrain and buildings", "Off hides the beam behind terrain and buildings.")
-    p:Slider("lootBeamMinQuality", "Lowest loot tier with a beam", "Corpses whose best loot is below this tier get no beam. 0 shows money-only corpses too.", 0, 8, 1, function(v) return TierNames[math.floor(v + 0.5)] or "?" end, 1)
+    p:Slider("lootBeamMinQuality", "Lowest loot tier with a beam", "Corpses whose best loot is below this tier get no beam. 0 shows money-only corpses too. Vanity items always get one.", 0, 10, 1, function(v) return TierNames[math.floor(v + 0.5)] or "?" end, 1)
     p:Slider("lootBeamMaxDistance", "Maximum distance", "Corpses further away than this get no beam. 0 is unlimited.", 0, 300, 5, function(v) if v < 1 then return "Unlimited" end return string.format("%d yd", v + 0.5) end, 5)
     p:Header("Shaft")
     p:Slider("lootBeamHeight", "Height", "How high the beam rises.", 2, 60, 1, Yards, 1)
@@ -356,7 +356,7 @@ do
     p:Slider("lootBeamSparkleTwinkle", "Twinkle speed", "How fast sparkles flicker.", 0, 20, 0.5, Plain, 0.5)
     p:Header("Colours (RRGGBB, press Enter to apply)")
     p:Color("lootBeamColor", "Unknown loot")
-    for tier = 0, 8 do
+    for tier = 0, 11 do
         p:Color("lootBeamTier" .. tier, TierNames[tier])
     end
     p:Done()

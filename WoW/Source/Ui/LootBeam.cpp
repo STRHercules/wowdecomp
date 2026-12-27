@@ -27,6 +27,7 @@
 #include "WoW/Source/Object/ObjectClient/Unit_C.h"
 #include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
 #include "WoW/Source/Ui/LootFrame.h"
+#include "WoW/Source/UIUtil/ItemQuality.h"
 #include "WoW/Source/WorldClient/World.h"
 
 namespace
@@ -39,7 +40,7 @@ namespace
 
     enum GearTier
     {
-        kTierCurrency = 0, // money-only loot (server hint 9)
+        kTierCurrency = 0, // money-only loot (server hint 255)
         kTierPoor,         // quality 0  grey
         kTierCommon,       // quality 1  white
         kTierUncommon,     // quality 2  green
@@ -48,6 +49,9 @@ namespace
         kTierLegendary,    // quality 5  orange
         kTierArtifact,     // quality 6  gold
         kTierHeirloom,     // quality 7  cyan
+        kTierCosmic,       // quality 8  violet
+        kTierAstral,       // quality 9  white gold
+        kTierVanity,       // quality 10 pink
         kTierCount
     };
 
@@ -77,6 +81,9 @@ namespace
             { true, { 1.00f, 0.50f, 0.00f } },       // kTierLegendary
             { true, { 0.90f, 0.80f, 0.50f } },       // kTierArtifact
             { true, { 0.00f, 0.80f, 1.00f } },       // kTierHeirloom
+            { true, { 0.42f, 0.30f, 1.00f } },       // kTierCosmic
+            { true, { 1.00f, 0.92f, 0.62f } },       // kTierAstral
+            { true, { 1.00f, 0.38f, 0.75f } },       // kTierVanity
         };
 
         float beamAlpha  = 0.75f;
@@ -119,10 +126,20 @@ namespace
     // UNIT_DYNFLAG_LOOTABLE clears once the body has been looted, which is what takes a beacon away.
     constexpr uint32_t kDynamicFlagLootable = 0x1;
 
-    // UNIT_FIELD_PADDING carries the companion mod-loot-beam's hint: quality + 1 for 1..8, 9 for money
+    // UNIT_FIELD_PADDING carries the companion mod-loot-beam's hint: quality + 1 for 1..11, 255 for money
     // without gear, 0 for "no hint". Anything else is ignored rather than indexed out of bounds.
-    constexpr uint32_t kQualityMax   = 7;
-    constexpr uint32_t kCurrencyHint = kQualityMax + 2;
+    constexpr uint32_t kQualityMax   = NUM_ITEM_QUALITIES - 1;
+    constexpr uint32_t kCurrencyHint = 255;
+    static_assert(kTierCount == kTierPoor + NUM_ITEM_QUALITIES, "every quality needs a tier");
+
+    // Which tier a corpse with several shows: the best one, and vanity before plain white items. The order is
+    // mod-loot-beam's.
+    int TierOrder(int tier)
+    {
+        if (tier < kTierPoor) return tier; // unknown, money
+        const uint32_t quality = uint32_t(tier - kTierPoor);
+        return int(GetItemQualityRank(quality)) * 2 + (quality == ITEM_QUALITY_VANITY ? 1 : 0) + kTierPoor;
+    }
 
     CGUnitData* UnitData(void* unit)
     {
@@ -256,8 +273,8 @@ namespace
     CVar* s_cvarTierColor[kTierCount];
 
     // The defaults of the colour options, as the hex the options page shows.
-    const char* const kTierDefaultHex[kTierCount] = { "FFD94D", "9E9E9E", "FFFFFF", "1EFF00", "0032FF", "9600FF", "FF8000", "E6CC80", "00CCFF" };
-    const char* const kTierNames[kTierCount] = { "money", "poor", "common", "uncommon", "rare", "epic", "legendary", "artifact", "heirloom" };
+    const char* const kTierDefaultHex[kTierCount] = { "FFD94D", "9E9E9E", "FFFFFF", "1EFF00", "0032FF", "9600FF", "FF8000", "E6CC80", "00CCFF", "6B4DFF", "FFEB9E", "FF61BF" };
+    const char* const kTierNames[kTierCount] = { "money", "poor", "common", "uncommon", "rare", "epic", "legendary", "artifact", "heirloom", "cosmic", "astral", "vanity" };
 
     // --- the triangle queue ---------------------------------------------------------------------
     //
@@ -538,7 +555,7 @@ namespace
 
     // The GearTier of the rarest item in the open loot. The client holds one loot at a time and keeps its
     // slots in CGLootInfo; GetLootItemRarity returns -1 for an item it has not cached. + kTierPoor maps
-    // quality 0..7 onto the tier table.
+    // a quality onto the tier table.
     int ReadLootTier()
     {
         if (CGLootInfo::m_lootObj == WOWGUID()) return -1;
@@ -548,9 +565,10 @@ namespace
         for (int slot = 0; slot < count && slot < kMaxLootSlots; ++slot)
         {
             const int32_t quality = CGLootWindow::GetLootItemRarity(uint32_t(slot));
-            if (quality >= 0 && quality > best) best = quality;
+            if (quality < 0 || quality > int32_t(kQualityMax)) continue;
+            if (TierOrder(quality + kTierPoor) > TierOrder(best)) best = quality + kTierPoor;
         }
-        return best < 0 ? -1 : best + kTierPoor;
+        return best;
     }
 
     // Adopts the open loot's tier onto the tracked corpse it belongs to, and only ever raises it: the
@@ -567,7 +585,7 @@ namespace
         if (s_lootTier < 0) return;
         for (int i = 0; i < s_trackedCount; ++i)
         {
-            if (s_beacons[i].guid == s_lootGuid && s_lootTier > s_beacons[i].tier)
+            if (s_beacons[i].guid == s_lootGuid && TierOrder(s_lootTier) > TierOrder(s_beacons[i].tier))
                 s_beacons[i].tier = s_lootTier;
         }
     }
@@ -625,7 +643,7 @@ namespace
             // A corpse the server tagged carries its tier from the moment it dies, so it colours before
             // the loot window is ever opened. It only ever raises the tier.
             int serverTier = -1;
-            if (ServerTier(unit, serverTier) && serverTier > b->tier)
+            if (ServerTier(unit, serverTier) && TierOrder(serverTier) > TierOrder(b->tier))
                 b->tier = serverTier;
         }
     }
@@ -774,7 +792,7 @@ namespace LootBeam
         s_cvarSparkles = OptionCVars::Register("lootBeamSparkles", "Draw sparkles around the loot beam", "1");
         s_cvarSparkleCount = OptionCVars::Register("lootBeamSparkleCount", "Sparkles per loot beam", "24");
         s_cvarThroughWalls = OptionCVars::Register("lootBeamThroughWalls", "Draw loot beams through terrain and buildings", "0");
-        s_cvarMinQuality = OptionCVars::Register("lootBeamMinQuality", "Lowest loot tier that gets a beam: 0 money, 1 poor, 2 common, 3 uncommon ... 8 heirloom", "3");
+        s_cvarMinQuality = OptionCVars::Register("lootBeamMinQuality", "Lowest loot tier that gets a beam: 0 money, 1 poor, 2 common, 3 uncommon ... 8 heirloom, 9 cosmic, 10 astral. Vanity always gets one", "3");
         s_cvarColor = OptionCVars::Register("lootBeamColor", "Loot beam colour while a corpse's loot is unknown, RRGGBB", "FFD16B");
 
         for (int t = 0; t < kTierCount; ++t)
@@ -799,7 +817,7 @@ namespace LootBeam
         s_style.throughWalls   = OptionCVars::Bool(s_cvarThroughWalls, false);
         OptionCVars::Color(s_cvarColor, s_style.color);
 
-        const int minQuality = OptionCVars::Int(s_cvarMinQuality, 0, kTierCount - 1, 3);
+        const int minQuality = OptionCVars::Int(s_cvarMinQuality, 0, kTierAstral, 3);
         for (int t = 0; t < kTierCount; ++t)
         {
             s_style.tiers[t].enabled = t >= minQuality;

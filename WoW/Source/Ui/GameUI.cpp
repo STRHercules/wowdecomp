@@ -144,6 +144,7 @@
 #include "WoW/Source/UIUtil/BuiltinAddOns.h"
 #include "WoW/Source/UIUtil/Cursor.h"
 #include "WoW/Source/UIUtil/InputControl.h"
+#include "WoW/Source/UIUtil/ItemQuality.h"
 #include "WoW/Source/UIUtil/PortraitButton.h"
 #include "WoW/Source/UIUtil/Tooltip.h"
 #include "WoW/Source/WorldClient/World.h"
@@ -1809,6 +1810,7 @@ void CGGameUI::InitializeFrameXML() {
 
     CursorInitializeOptions();
     DistanceInitializeOptions();
+    ItemQualityInitializeUI();
     BugReportRegister();
     LoadBuiltinAddOns(&status);
     LoadAddOns(&status);

@@ -16,8 +16,9 @@ RetailC_ClassColor.GetClassColor = function(classFile)
 	if c then return color(c.r, c.g, c.b) end
 end
 RetailC_ColorOverrides.GetColorForQuality = function(quality)
-	local c = ITEM_QUALITY_COLORS[quality]
-	if c then return color(c.r, c.g, c.b) end
+	-- Retail's color manager asks for every quality in the enum, and the stock table has none for its token.
+	local c = ITEM_QUALITY_COLORS[quality] or ITEM_QUALITY_COLORS[7]
+	return color(c.r, c.g, c.b)
 end
 RetailC_ColorOverrides.GetColorOverrideInfo = function() return nil end
 RetailC_ColorUtil.GenerateTextColorCode = function(c)

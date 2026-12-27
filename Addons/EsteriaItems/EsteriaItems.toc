@@ -1,0 +1,7 @@
+## Interface: 30300
+## Title: Esteria Bespoke Items
+## Notes: Name, describe and restyle the rare and better gear you craft, and see what other crafters wrote on theirs. Choose titles, engravings and glows for gear you know well.
+## SavedVariables: EsteriaWindowScales
+esteria_style.lua
+EsteriaItems.lua
+Familiar.lua

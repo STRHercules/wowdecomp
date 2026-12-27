@@ -492,9 +492,21 @@ int32_t CCharacterComponent::ComposeHelmModelFilePath(const ChrRacesRec* raceRec
     const uint32_t race = this->m_data.m_preferences.m_raceID;
     if (const auto* donor = g_chrRacesDB.GetRecord(RetailRaceHelmetRace(race))) raceRec = donor;
     // Native fitting uses the Human helmet mesh; Ky/Ve have no Wrath equipment variants.
-    strcpy(ext + 1, race == 75 || race == 76 ? "Hu" : raceRec->m_clientPrefix);
-    strcat(path, s_fileDecorations[this->m_data.m_preferences.m_sexID]);
-    strcat(path, ".mdx");
+    const auto compose = [&](const char* prefix, const char* extension) {
+        strcpy(ext + 1, prefix);
+        strcat(path, s_fileDecorations[this->m_data.m_preferences.m_sexID]);
+        strcat(path, extension);
+    };
+    const char* prefix = race == 75 || race == 76 ? "Hu" : raceRec->m_clientPrefix;
+    compose(prefix, ".m2");
+    // Most helmets have no copy for the added races (Skyborne, Nightborne...): wear the one of the race whose head they share.
+    if (race >= 12 && !SFile::FileExists(path)) {
+        const uint32_t mask = RetailRaceHelmetMask(race);
+        uint32_t donorRace = 0;
+        while (mask >> donorRace > 1) donorRace++;
+        if (const auto* donor = donorRace && donorRace != race ? g_chrRacesDB.GetRecord(donorRace) : nullptr) prefix = donor->m_clientPrefix;
+    }
+    compose(prefix, ".mdx");
     strcpy(buffer, path);
 
     return 1;

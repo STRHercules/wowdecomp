@@ -17,6 +17,7 @@ local SUMMARY = 6; -- the rail's seventh row
 local LOCK_LEVEL, LOCK_PATH, LOCK_POINTS, LOCK_LEGENDARY, LOCK_FEAT, LOCK_PLANNED = 3, 4, 5, 6, 7, 8;
 local ACTION_PURCHASE, ACTION_RESPEC = 1, 2;
 local LEGENDARY = 3;
+local WORKSHOP = 39; -- Mobile Workshop, the one perk that is used by hand
 
 local C = { path = 0, cards = {}, rail = {}, level = 0 };
 EsteriaCodex = C; -- for /dump while testing
@@ -757,7 +758,9 @@ local buy = FlatButton(detail, DW, 32, "", 12);
 buy:SetPoint("BOTTOMLEFT", detail, "BOTTOMLEFT", 20, 22);
 buy:SetScript("OnClick", function()
     local data = C.shown and CardById(C.shown);
-    if data and data.lock == 0 and data.rank < data.maxRank then
+    if data and data.id == WORKSHOP and data.rank > 0 then
+        SendChatMessage(".perk workshop", "SAY"); -- the server checks the place and the hour, and answers in chat
+    elseif data and data.lock == 0 and data.rank < data.maxRank then
         C.OpenConfirm({ kind = "buy", id = data.id, rank = data.rank + 1 });
     end
 end);
@@ -854,7 +857,10 @@ function C.ShowDetail(data, staged)
     StackLines();
 
     -- Learn button: what it would do, or why it cannot.
-    if data.rank >= data.maxRank then
+    if data.id == WORKSHOP and data.rank > 0 then
+        buy.label:SetText("SUMMON WORKSHOP");
+        buy:SetOn(true);
+    elseif data.rank >= data.maxRank then
         buy.label:SetText("FULLY LEARNED");
         buy:SetOn(false);
     elseif data.lock == 0 then

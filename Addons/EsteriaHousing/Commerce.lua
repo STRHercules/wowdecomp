@@ -10,7 +10,7 @@ local SYMBOLS = { "INV_Hammer_20", "INV_Potion_93", "INV_Misc_Gem_01", "INV_Misc
   "INV_Misc_LeatherScrap_02", "INV_Gizmo_02", "INV_Enchant_DustArcane", "INV_Misc_Book_09", "INV_Sword_04", "INV_Shield_06",
   "INV_Misc_Food_15", "INV_Scroll_03", "INV_Jewelry_Ring_03", "INV_Misc_Herb_01" }
 local STATES = { [0] = "Open", "Accepted", "Completed", "Cancelled", "Expired" }
-local QUALITY = { [0] = "9d9d9d", "ffffff", "1eff00", "0070dd", "a335ee", "ff8000", "e6cc80", "e6cc80" }
+local QUALITY = { [0] = "9d9d9d", "ffffff", "1eff00", "0070dd", "a335ee", "ff8000", "e6cc80", "e6cc80", "9c8cff", "fff0b8", "ff7ac8" }
 
 local function Send(...) EsteriaHousing_Commerce(strjoin("\t", ...)) end
 local function Money(c) return GetCoinTextureString(tonumber(c) or 0) end
@@ -70,7 +70,9 @@ local function ListWindow(name, heading, tabs)
     row.icon = row.iconButton:CreateTexture(nil, "ARTWORK"); row.icon:SetAllPoints()
     row.iconButton:SetScript("OnEnter", function(self)
       if not row.link then return end
-      GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetHyperlink(row.link); GameTooltip:Show()
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetHyperlink(row.link)
+      for _, line in ipairs(row.tip or {}) do GameTooltip:AddLine(line, 1, 0.82, 0, 1) end
+      GameTooltip:Show()
     end)
     row.iconButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
     row.label = Label(row); row.label:SetPoint("LEFT", row.iconButton, "RIGHT", 6, 0); row.label:SetSize(W - 250, ROW_H - 4)
@@ -90,7 +92,7 @@ local function ListWindow(name, heading, tabs)
   prev:SetScript("OnClick", function() f.page = f.page - 1; f.Redraw() end)
   nxt:SetScript("OnClick", function() f.page = f.page + 1; f.Redraw() end)
 
-  -- every row is { icon, text, link, { {label, fn}, ... } }
+  -- every row is { icon, text, link, { {label, fn}, ... }, { extra tooltip line, ... } }
   function f.Fill(items)
     f.items = items
     local pages = math.max(1, math.ceil(#items / ROWS))
@@ -100,7 +102,7 @@ local function ListWindow(name, heading, tabs)
       if item then
         row:Show()
         row.icon:SetTexture(item[1] or "Interface\\Icons\\INV_Misc_QuestionMark")
-        row.label:SetText(item[2]); row.link = item[3]
+        row.label:SetText(item[2]); row.link = item[3]; row.tip = item[5]
         for b, button in ipairs(row.buttons) do
           local action = item[4] and item[4][b]
           if action then button:SetText(action[1]); button.run = action[2]; button:Show() else button:Hide() end
@@ -365,9 +367,9 @@ end
 
 -- ------------------------------------------------------------------------------------------------ the commission board
 
-local orders, recipes = {}, {}
-local b = ListWindow("EsteriaHousingBoardFrame", "Commission Board", { { "open", "Open Orders" }, { "mine", "My Orders" }, { "post", "Request" } })
-b.tabList = { "open", "mine", "post" }; b.tab = "open"
+local orders, recipes, crafters = {}, {}, {}
+local b = ListWindow("EsteriaHousingBoardFrame", "Commission Board", { { "open", "Open Orders" }, { "mine", "My Orders" }, { "post", "Request" }, { "crafters", "Crafters" } })
+b.tabList = { "open", "mine", "post", "crafters" }; b.tab = "open"
 local boardHelp = Label(b, "Crafters pick up orders here. Materials and payment stay with the board until the job ends."); boardHelp:SetPoint("TOPLEFT", 18, -46); boardHelp:SetWidth(W - 36)
 local search = Input(b, "EsteriaHousingBoardSearch", 190, 60); search:SetPoint("TOPLEFT", 90, -68)
 local searchLabel = Label(b, "Item name"); searchLabel:SetPoint("RIGHT", search, "LEFT", -10, 0)
@@ -386,13 +388,119 @@ function ChatEdit_InsertLink(link)
   return insertLink(link)
 end
 
-local pendingOrder
-StaticPopupDialogs["ESTERIA_HOUSING_FEE"] = {
-  text = "Payment for the crafter:", button1 = ACCEPT, button2 = CANCEL, hasMoneyInputFrame = 1, timeout = 0, hideOnEscape = 1,
-  OnAccept = function(self)
-    if pendingOrder then Send("post", pendingOrder, math.max(tonumber(qty:GetText()) or 1, 1), MoneyInputFrame_GetCopper(_G[self:GetName() .. "MoneyInputFrame"])) end
-  end,
+-- The request form: the payment, who may take the order, and for one rare or better item what to put on it.
+local LOOK_ROWS = 6
+local AUDIENCE = { [0] = "Everyone", "My guild", "One crafter" }
+local q = H.Panel("EsteriaHousingRequestFrame", 340, 480)
+q:SetPoint("TOPLEFT", b, "TOPRIGHT", 4, 0); tinsert(UISpecialFrames, "EsteriaHousingRequestFrame")
+CreateFrame("Button", nil, q, "UIPanelCloseButton"):SetPoint("TOPRIGHT", 2, 2)
+q.title = Label(q, "", "GameFontNormalLarge"); q.title:SetPoint("TOPLEFT", 16, -12); q.title:SetSize(280, 18)
+local function RequestLine(y, text) local l = Label(q, text); l:SetPoint("TOPLEFT", 16, y - 5); return l end
+RequestLine(-52, "Payment")
+local fee = CreateFrame("Frame", "EsteriaHousingRequestFee", q, "MoneyInputFrameTemplate"); fee:SetPoint("TOPLEFT", 130, -52)
+RequestLine(-80, "Who may take it")
+local audience = H.Button(q, "", 190, 22); audience:SetPoint("TOPLEFT", 126, -80)
+local crafterLabel = RequestLine(-108, "Crafter's name")
+local crafterBox = Input(q, "EsteriaHousingRequestCrafter", 190, 30); crafterBox:SetPoint("TOPLEFT", 126, -108)
+RequestLine(-136, "Minimum skill")
+local skillBox = Input(q, "EsteriaHousingRequestSkill", 60, 4, true); skillBox:SetPoint("TOPLEFT", 126, -136)
+RequestLine(-164, "Ascendant level")
+local ascendantBox = Input(q, "EsteriaHousingRequestAscendant", 60, 4, true); ascendantBox:SetPoint("TOPLEFT", 126, -164)
+-- everything on `personal` is only for a single rare or better item
+local personal = CreateFrame("Frame", nil, q); personal:SetPoint("TOPLEFT", 0, -192); personal:SetSize(340, 236)
+local function PersonalLine(y, text) local l = Label(personal, text); l:SetPoint("TOPLEFT", 16, y - 5); return l end
+PersonalLine(0, "Item name")
+local nameBox = Input(personal, "EsteriaHousingRequestName", 190, 32); nameBox:SetPoint("TOPLEFT", 126, 0)
+PersonalLine(-28, "Description")
+local textBox = Input(personal, "EsteriaHousingRequestText", 190, 120); textBox:SetPoint("TOPLEFT", 126, -28)
+PersonalLine(-56, "Find a look")
+local lookBox = Input(personal, "EsteriaHousingRequestLook", 126, 60); lookBox:SetPoint("TOPLEFT", 126, -56)
+local lookFind = H.Button(personal, "Find", 60, 20); lookFind:SetPoint("LEFT", lookBox, "RIGHT", 4, 0)
+local lookText = PersonalLine(-82, ""); lookText:SetWidth(300)
+local lookRows = {}
+for i = 1, LOOK_ROWS do
+  local row = CreateFrame("Button", nil, personal)
+  row:SetSize(306, 18); row:SetPoint("TOPLEFT", 16, -104 - (i - 1) * 18)
+  row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+  row.label = Label(row); row.label:SetPoint("LEFT", 4, 0); row.label:SetSize(298, 16)
+  row:SetScript("OnClick", function(self) q.look = self.look; q.Redraw() end)
+  row:SetScript("OnEnter", function(self) GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetHyperlink("item:" .. self.look.item); GameTooltip:Show() end)
+  row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  lookRows[i] = row
+end
+q.status = Label(q, "", "GameFontNormalSmall"); q.status:SetPoint("BOTTOMLEFT", 16, 42); q.status:SetSize(308, 24)
+local post = H.Button(q, "Post Commission", 150, 24); post:SetPoint("BOTTOM", 0, 12)
+
+function q.Redraw()
+  audience:SetText(AUDIENCE[q.audience])
+  if q.audience == 2 then crafterLabel:Show(); crafterBox:Show() else crafterLabel:Hide(); crafterBox:Hide() end
+  if q.recipe.personal and q.quantity == 1 then personal:Show() else personal:Hide() end
+  lookText:SetText(q.look and ("Look: " .. q.look.name) or "Look: its own")
+  for i, row in ipairs(lookRows) do
+    row.look = q.looks[i]
+    if row.look then row.label:SetText(row.look.name); row:Show() else row:Hide() end
+  end
+end
+
+local function OpenRequest(recipe)
+  q.recipe, q.quantity, q.audience, q.look, q.looks = recipe, math.max(tonumber(qty:GetText()) or 1, 1), 0, nil, {}
+  q.title:SetText(recipe.name .. " x" .. q.quantity)
+  for _, box in ipairs({ crafterBox, skillBox, ascendantBox, nameBox, textBox, lookBox }) do box:SetText("") end
+  MoneyInputFrame_ResetMoney(fee)
+  q.status:SetText(recipe.personal and (q.quantity > 1 and "Only a single item can get a name, description or look."
+    or recipe.dust > 0 and "A name, description or look costs " .. recipe.dust .. " Relic Dust, held with your materials.") or "")
+  q:Show(); q.Redraw()
+end
+audience:SetScript("OnClick", function() q.audience = (q.audience + 1) % 3; q.Redraw() end)
+local function FindLooks() Send("looks", q.recipe.spell, lookBox:GetText()) end
+lookFind:SetScript("OnClick", FindLooks)
+lookBox:SetScript("OnEnterPressed", function(self) self:ClearFocus(); FindLooks() end)
+post:SetScript("OnClick", function()
+  local own = q.recipe.personal and q.quantity == 1
+  q.posting = true
+  Send("post", q.recipe.spell, q.quantity, MoneyInputFrame_GetCopper(fee), q.audience, q.audience == 2 and strtrim(crafterBox:GetText()) or "",
+    tonumber(skillBox:GetText()) or 0, tonumber(ascendantBox:GetText()) or 0, own and strtrim(nameBox:GetText()) or "",
+    own and strtrim(textBox:GetText()) or "", own and q.look and q.look.item or 0)
+end)
+b:SetScript("OnHide", function() q:Hide() end)
+
+-- The crafter reads what they are asked to put their name to before they take the order.
+StaticPopupDialogs["ESTERIA_HOUSING_ACCEPT"] = {
+  text = "Take this commission? The customer wants this on it:\n\n%s", button1 = ACCEPT, button2 = CANCEL, timeout = 0, hideOnEscape = 1,
+  OnAccept = function(self, id) Send("accept", id) end,
 }
+local rateMenu = CreateFrame("Frame", "EsteriaHousingRateMenu", UIParent, "UIDropDownMenuTemplate")
+local function Rate(o)
+  local menu = { { text = "Rate " .. o.crafter, isTitle = true, notCheckable = true } }
+  for stars = 5, 1, -1 do
+    menu[#menu + 1] = { text = stars .. (stars == 1 and " star" or " stars"), notCheckable = true, func = function() Send("rate", o.id, stars) end }
+  end
+  EasyMenu(menu, rateMenu, "cursor", 0, 0, "MENU")
+end
+
+local function Request(o) -- the customer's own words, one per line
+  local out = {}
+  if o.itemName ~= "" then out[#out + 1] = "Name: " .. o.itemName end
+  if o.itemText ~= "" then out[#out + 1] = "Description: " .. o.itemText end
+  if o.look ~= "" then out[#out + 1] = "Look: " .. o.look end
+  return out
+end
+
+local function Record(finished, stars)
+  return finished .. " finished" .. (stars ~= "" and (", " .. stars .. " of 5 stars") or ", not rated yet")
+end
+
+local function OrderTip(o)
+  local tip = { " ", "Customer: " .. o.customer }
+  if o.crafter ~= "" then tip[#tip + 1] = "Crafter: " .. o.crafter .. " (" .. Record(o.finished, o.stars) .. ")" end
+  if o.audience > 0 then tip[#tip + 1] = "Only for " .. (o.target ~= "" and o.target or "someone who is gone") end
+  if o.minSkill > 0 then tip[#tip + 1] = "Needs " .. o.skill .. " " .. o.minSkill end
+  if o.minAscendant > 0 then tip[#tip + 1] = "Needs Ascendant level " .. o.minAscendant end
+  for _, line in ipairs(Request(o)) do tip[#tip + 1] = line end
+  if o.rating > 0 then tip[#tip + 1] = "Rated " .. o.rating .. " of 5 stars" end
+  if o.whyNot ~= "" then tip[#tip + 1] = "|cffff6060" .. o.whyNot .. "|r" end
+  return tip
+end
 
 function b.Redraw()
   local posting = b.tab == "post"
@@ -401,7 +509,11 @@ function b.Redraw()
   if posting then
     for _, r in ipairs(recipes) do
       rows[#rows + 1] = { GetItemIcon(r.item), r.name .. " |cffa0a0a0" .. r.skill .. "|r\n" .. r.materials, "item:" .. r.item,
-        { { "Pick", function() pendingOrder = r.spell; StaticPopup_Show("ESTERIA_HOUSING_FEE") end } } }
+        { { "Pick", function() OpenRequest(r) end } } }
+    end
+  elseif b.tab == "crafters" then
+    for _, k in ipairs(crafters) do
+      rows[#rows + 1] = { "Interface\\Icons\\INV_Hammer_20", k.name .. "\n|cffa0a0a0" .. Record(k.finished, k.stars) .. "|r" }
     end
   else
     for _, o in ipairs(orders) do
@@ -409,10 +521,18 @@ function b.Redraw()
       if (b.tab == "mine") == mine then
         local text = o.name .. " x" .. o.quantity .. "  " .. Money(o.fee) .. " |cffa0a0a0" .. STATES[o.state] .. (o.crafter ~= "" and (", " .. o.crafter) or "") .. "|r\n" .. o.skill .. ": " .. o.materials
         local buttons
-        if o.role == 0 and o.state == 0 and o.knows then buttons = { { "Accept", function() Send("accept", o.id) end } }
+        local request = Request(o)
+        if #request > 0 then text = "|cffffd100Personal|r " .. text end
+        if o.role == 0 and o.state == 0 and o.knows then
+          buttons = { { "Accept", function()
+            if #request == 0 then return Send("accept", o.id) end
+            local popup = StaticPopup_Show("ESTERIA_HOUSING_ACCEPT", table.concat(request, "\n"))
+            if popup then popup.data = o.id end
+          end } }
+        elseif o.role == 1 and o.state == 2 and o.rating == 0 then buttons = { { "Rate", function() Rate(o) end } }
         elseif o.role == 1 and o.state < 2 then buttons = { { "Cancel", function() Send("cancel", o.id) end } }
         elseif o.role == 2 and o.state == 1 then buttons = { { "Finish", function() Send("complete", o.id) end }, { "Drop", function() Send("drop", o.id) end } } end
-        rows[#rows + 1] = { GetItemIcon(o.item), text, "item:" .. o.item, buttons }
+        rows[#rows + 1] = { GetItemIcon(o.item), text, "item:" .. o.item, buttons, OrderTip(o) }
       end
     end
   end
@@ -421,15 +541,23 @@ end
 
 local function ReadBoard(lines)
   local a = Fields(lines[1])
-  orders = {}
+  orders, crafters = {}, {}
   for i = 2, #lines do
     local f = Fields(lines[i])
-    if f[1] == "O" then
+    if f[1] == "C" then crafters[#crafters + 1] = { name = f[2], finished = f[3], stars = f[4] }
+    elseif f[1] == "O" then
       orders[#orders + 1] = { id = f[2], state = tonumber(f[3]), item = tonumber(f[4]), name = f[5], quantity = f[6], fee = tonumber(f[7]), customer = f[8],
-        crafter = f[9], role = tonumber(f[10]), knows = f[11] == "1", skill = f[12], materials = (f[13] or ""):gsub(", $", "") }
+        crafter = f[9], role = tonumber(f[10]), knows = f[11] == "1", skill = f[12], audience = tonumber(f[14]) or 0, target = f[15] or "", minSkill = tonumber(f[16]) or 0,
+        minAscendant = tonumber(f[17]) or 0, itemName = f[18] or "", itemText = f[19] or "", look = f[20] or "", rating = tonumber(f[21]) or 0,
+        finished = f[22] or "0", stars = f[23] or "", whyNot = f[24] or "", materials = (f[13] or ""):gsub(", $", "") }
     end
   end
   b.status:SetText(a[2] or "")
+  if q.posting then -- what was typed stays when the server refuses it
+    q.posting = nil
+    q.status:SetText(a[2] or "")
+    if (a[2] or "") == "" then q:Hide() end
+  end
   b:Show()
   b.Redraw()
 end
@@ -438,10 +566,21 @@ local function ReadRecipes(lines)
   recipes = {}
   for i = 2, #lines do
     local f = Fields(lines[i])
-    if f[1] == "R" then recipes[#recipes + 1] = { spell = f[2], item = tonumber(f[3]), name = f[4], skill = f[5], materials = (f[6] or ""):gsub(", $", "") } end
+    if f[1] == "R" then recipes[#recipes + 1] = { spell = f[2], item = tonumber(f[3]), name = f[4], skill = f[5], personal = f[7] == "1", dust = tonumber(f[8]) or 0,
+      materials = (f[6] or ""):gsub(", $", "") } end
   end
   b.status:SetText(#recipes == 0 and "No recipe makes that." or "")
   b.Redraw()
+end
+
+local function ReadLooks(lines)
+  q.looks = {}
+  for i = 2, #lines do
+    local f = Fields(lines[i])
+    if f[1] == "K" then q.looks[#q.looks + 1] = { item = tonumber(f[2]), name = f[3] } end
+  end
+  q.status:SetText(#q.looks == 0 and "You have no look like that for this item." or #q.looks > LOOK_ROWS and "More looks match. Type more of the name to narrow it down." or "")
+  if q.recipe then q.Redraw() end
 end
 
 -- ------------------------------------------------------------------------------------------------ the merchant customizer
@@ -669,5 +808,6 @@ listener:SetScript("OnEvent", function()
   elseif kind == "ledger" then ReadLedger(lines)
   elseif kind == "board" then ReadBoard(lines)
   elseif kind == "recipes" then ReadRecipes(lines)
+  elseif kind == "looks" then ReadLooks(lines)
   elseif kind == "note" then UIErrorsFrame:AddMessage(lines[1]:sub(6), 1, 0.82, 0) end
 end)

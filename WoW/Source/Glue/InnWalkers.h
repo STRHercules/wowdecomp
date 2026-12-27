@@ -77,7 +77,6 @@ struct Walker {
     float fx = 0.0f, fy = 0.0f, fz = 0.0f;
     float sx = 0.0f, sy = 0.0f, sz = 0.0f, tx = 0.0f, ty = 0.0f, tz = 0.0f, segLen = 0.0f, segDone = 0.0f;
     bool haveSeg = false;
-    float blocked = 0.0f;
     float chatTimer = 0.0f;
     bool selected = false;
     float crowd = 0.0f;                 // seconds spent standing close to another idle character
@@ -85,6 +84,8 @@ struct Walker {
     bool leaving = false, leaveDone = false;   // v45: walking out through a door
     bool coming = false;                // v45: walking in as a clicked character (no greeting until it arrived)
     float comeT = 0.0f;                 // seconds spent walking in
+    float ox = 0.0f, oy = 0.0f;         // sidestep around others, added to the place on the path
+    float tilt = 0.0f;                  // heading change that goes with the sidestep
 };
 
 struct State {
@@ -185,7 +186,34 @@ inline void Release(State& s, int32_t who) {
     w.reserved = -1;
 }
 
-inline void StopWalking(Walker& w) { w.path.clear(); w.hasFinal = false; w.haveSeg = false; w.blocked = 0.0f; }
+inline void StopWalking(Walker& w) { w.path.clear(); w.hasFinal = false; w.haveSeg = false; }
+
+// Walkers step around whoever is in their way instead of walking through them (two that meet both pass on their right).
+inline void Sidestep(State& s, int32_t who, float dt) {
+    constexpr float kGap = 1.0f, kAhead = 3.0f, kSpeed = 2.4f;     // yards, yards, yards per second
+    Walker& w = s.walkers[who];
+    float wantX = 0.0f, wantY = 0.0f, rightX = 0.0f, rightY = 0.0f;
+    if (w.mode == M_Walk && w.haveSeg) {
+        const float dirX = (w.tx - w.sx) / w.segLen, dirY = (w.ty - w.sy) / w.segLen;
+        rightX = dirY; rightY = -dirX;
+        float nearest = kAhead;
+        for (int32_t j = 0; j < static_cast<int32_t>(s.walkers.size()); j++) {
+            const Walker& o = s.walkers[j];
+            if (j == who || !o.placed || (j == w.partner && w.path.empty()) || std::fabs(o.z - w.z) > 1.5f) continue;
+            const float rx = o.x + o.ox - w.x, ry = o.y + o.oy - w.y;
+            const float along = rx * dirX + ry * dirY, side = rx * rightX + ry * rightY;
+            if (along < -kGap || std::fabs(side) >= kGap || std::fabs(along) >= nearest) continue;
+            nearest = std::fabs(along);
+            const float shift = side <= 0.1f ? side + kGap : side - kGap;
+            wantX = rightX * shift; wantY = rightY * shift;
+        }
+    }
+    const float dx = wantX - w.ox, dy = wantY - w.oy, len = std::hypot(dx, dy), step = kSpeed * dt;
+    const float k = len > step ? step / len : 1.0f;
+    w.ox += dx * k; w.oy += dy * k;
+    const float turn = len > step ? -0.6f * (dx * rightX + dy * rightY) / len : 0.0f;
+    w.tilt += (turn - w.tilt) * std::min(1.0f, dt * 8.0f);
+}
 
 inline void GoIdle(State& s, int32_t who, float delay) {
     Walker& w = s.walkers[who];
@@ -204,7 +232,7 @@ inline bool StartWalk(State& s, int32_t who, const std::vector<int32_t>& path, b
     Walker& w = s.walkers[who];
     if (path.empty() && !hasFinal) return false;
     w.path = path; w.hasFinal = hasFinal; w.fx = fx; w.fy = fy; w.fz = fz; w.arrive = arrive;
-    w.mode = M_Walk; w.haveSeg = false; w.blocked = 0.0f; w.emote = -1;
+    w.mode = M_Walk; w.haveSeg = false; w.emote = -1;
     return true;
 }
 
@@ -483,6 +511,7 @@ inline void Update(float dt, const Config& cfg, const InnWalk::State& graph, con
                 if (nn >= 0 && NodeFree(s, nn, i)) { w.reserved = nn; s.nodes[nn].reservedBy = i; w.node = nn; }
             }
             StopWalking(w);
+            w.x += w.ox; w.y += w.oy; w.ox = w.oy = 0.0f;     // stays where it was drawn
             w.leaving = false; w.leaveDone = false;
             w.mode = M_Selected; w.partner = -1; w.emote = -1; w.selected = true;
             w.anim = -1;                 // forces an animation (stand) to be sent once
@@ -643,32 +672,15 @@ inline void Update(float dt, const Config& cfg, const InnWalk::State& graph, con
             w.wantHeading = std::atan2(w.ty - w.y, w.tx - w.x);
             const float err = std::fabs(NormAngle(w.wantHeading - w.heading));
             if (err < 0.6f) {
-                // keep clear of others
-                bool blockedNow = false;
                 const float speed = std::max(0.2f, cfg.speed) * (running ? std::max(1.0f, cfg.runSpeedMult) : 1.0f);
                 const float step = speed * dt;
-                const float nx = w.x + std::cos(w.heading) * step, ny = w.y + std::sin(w.heading) * step;
-                for (int32_t j = 0; j < static_cast<int32_t>(s.walkers.size()); j++) {
-                    if (j == i || !s.walkers[j].placed) continue;
-                    const Walker& o = s.walkers[j];
-                    if (w.partner == j && w.path.empty() && !w.hasFinal) continue;
-                    if (Dist(nx, ny, o.x, o.y) < 0.85f && Dist(nx, ny, o.x, o.y) < Dist(w.x, w.y, o.x, o.y) + 0.001f) {
-                        if (w.partner == j) continue;                      // walking up to the chat partner is fine
-                        if (o.mode != M_Walk || i > j) blockedNow = true;  // the lower index of two walkers keeps going
-                    }
+                w.segDone = std::min(w.segLen, w.segDone + step);
+                const float t = w.segDone / w.segLen;
+                w.x = w.sx + (w.tx - w.sx) * t; w.y = w.sy + (w.ty - w.sy) * t; w.z = w.sz + (w.tz - w.sz) * t;
+                if (w.segDone >= w.segLen - 0.0001f) {
+                    w.haveSeg = false;
+                    if (!w.path.empty()) { w.node = w.path.front(); w.path.erase(w.path.begin()); }
                 }
-                if (blockedNow && w.blocked < 6.0f) { w.blocked += dt; wantAnim = kAnimStand; }
-                else {
-                    w.blocked = 0.0f;
-                    w.segDone = std::min(w.segLen, w.segDone + step);
-                    const float t = w.segDone / w.segLen;
-                    w.x = w.sx + (w.tx - w.sx) * t; w.y = w.sy + (w.ty - w.sy) * t; w.z = w.sz + (w.tz - w.sz) * t;
-                    if (w.segDone >= w.segLen - 0.0001f) {
-                        w.haveSeg = false;
-                        if (!w.path.empty()) { w.node = w.path.front(); w.path.erase(w.path.begin()); }
-                    }
-                }
-                if (w.blocked > 3.0f && w.partner < 0 && !w.leaving) { GoIdle(s, i, RandRange(s, 0.5f, 2.0f)); wantAnim = kAnimStand; }
             } else {
                 wantAnim = kAnimStand;       // turning on the spot first
             }
@@ -688,7 +700,8 @@ inline void Update(float dt, const Config& cfg, const InnWalk::State& graph, con
         if (wantAnim == kAnimStand && w.emote >= 0 && (w.mode == M_Long || w.mode == M_Chat)) anim = w.emote;
         CharOut& o = out[i];
         if (w.leaving && w.leaveDone) { Release(s, i); o.gone = true; w = Walker(); continue; }
-        o.valid = true; o.x = w.x; o.y = w.y; o.z = w.z; o.heading = w.heading;
+        Sidestep(s, i, dt);
+        o.valid = true; o.x = w.x + w.ox; o.y = w.y + w.oy; o.z = w.z; o.heading = NormAngle(w.heading + w.tilt);
         if (anim == -2) { o.anim = w.anim; o.animChanged = false; }
         else if (anim != w.anim) { w.anim = anim; o.anim = anim; o.animChanged = true; }
         else { o.anim = anim; o.animChanged = false; }
