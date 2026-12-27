@@ -521,9 +521,9 @@ void Lumenveil::LiquidEnd() {
         }
     }
     s_passes.waterBeforeFresh = false;
-    // The spell lights need the scene as it stands here, before the glowing effects draw.
+    // The spell lights and the wet ground's reflections need the scene as it stands here, before the glowing effects and names.
     D3DVIEWPORT9 viewport = {};
-    if (device && look.effectLight > 0.0f && engine::OpaqueViewport(viewport)) {
+    if (device && (look.effectLight > 0.0f || WetSurfacesWanted(look)) && engine::OpaqueViewport(viewport)) {
         s_renderer.CaptureEffectBaseline(device, viewport);
     }
 }

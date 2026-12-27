@@ -41,6 +41,7 @@ sampler2D sDepthBeforeLateDraws : register(s10);
 sampler2D sSunAndMoon : register(s11);
 sampler2D sScreenShadow : register(s13);
 sampler2D sWetSurfaces : register(s12);
+sampler2D sSmoothNormals : register(s14);
 
 static const float kHighlightKnee = 0.8;
 static const float kSunMarkerRadius = 6;
@@ -595,7 +596,8 @@ float4 main(float2 pixelIndex : VPOS) : COLOR0
     float sunFacing = lampLight.a * kFacingCodeScale;
     lampLight.a = SceneLightFacingNothing() + SceneLightPerFacing() * (thin ? kAverageSunFacing : sunFacing);
     float3 sceneShade =
-        SurfaceShadowShade(depth, viewZ, fromCamera, cross(ddx(fromCamera), ddy(fromCamera)), thin ? -1 : sunFacing);
+        SurfaceShadowShade(depth, viewZ, fromCamera, ViewToWorldDirection(tex2Dlod(sSmoothNormals, float4(viewportUv, 0, 0)).xyz),
+                           thin ? -1 : sunFacing);
     // Not in Lumenveil: the screen-space sun or moon shadow (vf_light_shadow.hlsl); w is on when it is bound.
     // It darkens the surface itself, as the client's own shadows do, so the lamp light on it (scaled by its colour) dims too.
     float3 screenShadow = 1;

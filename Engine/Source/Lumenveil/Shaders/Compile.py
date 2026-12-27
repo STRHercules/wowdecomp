@@ -65,6 +65,7 @@ HLSL = [
     ("vf_sky_reference.hlsl", "kPsSkyReference", "frag", {"PASS": 2}),
     ("vf_lamp_visibility.hlsl", "kPsLampVisibility", "frag", {}),
     ("vf_lamps.hlsl", "kPsLamps", "frag", {}),
+    ("vf_smooth_normals.hlsl", "kPsSmoothNormals", "frag", {}),
     ("vf_lamp_surfaces.hlsl", "kPsLampSurfaces", "frag", {}),
     ("vf_lamp_blur.hlsl", "kPsLampBlur", "frag", {}),
     ("vf_light_shadow.hlsl", "kPsLightShadow", "frag", {}),
@@ -72,6 +73,8 @@ HLSL = [
     ("vf_water_reflect.hlsl", "kPsWaterReflect", "frag", {}),
     ("vf_water_memory.hlsl", "kPsWaterMemory", "frag", {}),
     ("vf_water_lamps.hlsl", "kPsWaterLamps", "frag", {}),
+    ("vf_wet_surfaces.hlsl", "kPsWetReflection", "frag", {"REFLECTION_PASS": 1}),
+    ("vf_reflection_blur.hlsl", "kPsReflectionBlur", "frag", {}),
     ("vf_wet_surfaces.hlsl", "kPsWetSurfaces", "frag", {}),
     # The wave pass writes three targets (COLOR0..2); GxEffects has one, so it runs once for each.
     ("vf_water_waves.hlsl", "kPsWaterWaves0", "frag", {"WAVE_OUTPUT": 0}),

@@ -12,6 +12,7 @@ float4 cLampTiles : register(c13);
 sampler2D sLampTable : register(s1);
 sampler2D sOccluderDepth : register(s2);
 sampler2D sLampTiles : register(s3);
+sampler2D sSmoothNormals : register(s4);
 
 static const int kShadowSteps = 16;
 static const float kNearYards = 0.5;
@@ -42,7 +43,7 @@ float4 main(float2 targetPixel : VPOS) : COLOR0
     [branch] if (BeyondFarClip(depth))
         return float4(0, 0, 0, 1);
     float3 surface = ViewRayAtUnitDepth(pixel) * LinearDepth(depth);
-    float4 normal = SurfaceNormal(pixel, surface);
+    float4 normal = tex2Dlod(sSmoothNormals, float4((targetPixel + 0.5) / ViewportSize(), 0, 0));
     float jitter = InterleavedGradientNoise(pixel);
 
     float2 tile = LampTileOf(cLampTiles, pixel);

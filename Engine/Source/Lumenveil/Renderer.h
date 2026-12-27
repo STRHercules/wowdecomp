@@ -66,7 +66,7 @@ class LumenveilRenderer {
     bool UpdateFineShadowMemory(const FrameInputs& in, const struct CarrierBody& body);
     bool EnsureWetTarget(uint32_t w, uint32_t h);
     bool RenderWetSurfaces(GxEffects::Texture* fogTexture, const FrameInputs& in, const Config& cfg, const FogParams& fog, const TerrainShadowConstants& terrain,
-                           const float* cloudMap, const float* cloudShape, float exposure, bool sceneBlend);
+                           const float* cloudMap, const float* cloudShape, float exposure, bool sceneBlend, bool lateDrawsKnown);
     bool EnsureWaterWaves();
     bool DrawWaterWaves(const WaterWaveField& field);
     bool EnsureWaterSlopeTarget(uint32_t w, uint32_t h);
@@ -110,6 +110,7 @@ class LumenveilRenderer {
     void AdvanceDrift(const FrameInputs& in, const FogParams& fog, const Config& cfg);
     void AdvanceClouds(const FrameInputs& in, const FogParams& fog);
     bool RenderLightGlow(const D3DVIEWPORT9& vp, const Config& cfg);
+    bool RenderSmoothNormals(const D3DVIEWPORT9& vp);
     void RenderEdgeOccluders(const D3DVIEWPORT9& vp, const struct CarrierBody& body);
     bool EnsureShaftMemory(const D3DVIEWPORT9& vp);
     bool UpdateShaftMemory(const FrameInputs& in, const struct CarrierBody& body);
@@ -272,6 +273,9 @@ class LumenveilRenderer {
     GxEffects::Program* m_waterSlopeProgram = nullptr;
     GxEffects::Program* m_waterMemoryProgram = nullptr;
     GxEffects::Program* m_wetProgram = nullptr;
+    GxEffects::Program* m_wetReflectionProgram = nullptr;
+    GxEffects::Program* m_reflectionBlurProgram = nullptr;
+    GxEffects::Program* m_smoothNormalProgram = nullptr;
     GxEffects::Texture* m_wetTarget = nullptr;    // viewport-sized RGBA16F: wet sheen, puddles and reflections the composite adds
     uint32_t m_wetW = 0;
     uint32_t m_wetH = 0;
@@ -337,6 +341,8 @@ class LumenveilRenderer {
     GxEffects::Texture* m_lampHalos = nullptr;
     GxEffects::Texture* m_lampSurfaces = nullptr;
     GxEffects::Texture* m_lampSurfacesBlur = nullptr;
+    GxEffects::Texture* m_wetReflections[2] = {};    // what the wet ground reflects, and the copy its blur swaps with
+    GxEffects::Texture* m_smoothNormals[2] = {};     // view-space directions, thin things in w; [0] is the finished one
     GxEffects::Texture* m_lampTileTexture = nullptr;
     std::vector<uint8_t> m_lampTileBytes;
     uint32_t m_lampW = 0;

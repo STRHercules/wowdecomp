@@ -79,6 +79,9 @@ namespace {
     constexpr uint32_t kWaterRippleStage = 3;
     constexpr uint32_t kWaterRainStage = 4;
     constexpr uint32_t kCompositeWetStage = 12;
+    constexpr uint32_t kCompositeNormalStage = 14;
+    constexpr float kReflectionSpreads[] = { 0.5f, 0.25f, 0.125f, 0.0625f, 0.03125f };   // of the spread each pixel asks for
+    constexpr float kSmoothNormalYards[] = { 0.0f, 2.0f, 1.0f, 0.5f, 0.25f, 0.125f, 0.0625f, 0.03125f, 0.015625f };   // 0 reads the depth
     constexpr uint32_t kWetRegister = 9;
     constexpr uint32_t kWetConstants = 20;
     constexpr float kMaterialTagShare = 0.01f;
@@ -95,6 +98,7 @@ namespace {
     constexpr uint32_t kLampSurfaceTableStage = 1;
     constexpr uint32_t kLampSurfaceOccluderStage = 2;
     constexpr uint32_t kLampSurfaceTileStage = 3;
+    constexpr uint32_t kLampSurfaceNormalStage = 4;
     constexpr uint32_t kLampSurfaceConstants = 5;
     constexpr uint32_t kLampBlurSourceStage = 1;
     constexpr uint32_t kLampPassRegister = 9;
@@ -434,7 +438,7 @@ void LumenveilRenderer::Release() {
                                                  m_edgeOccluders, m_skyGatherTarget, m_skyColumns, m_skyReference[0], m_skyReference[1],
                                                  m_occluderDepth, m_memory[0], m_memory[1], m_memoryBefore, m_lampTable, m_lampVisibility[0],
                                                  m_lampVisibility[1], m_lampHalos, m_lampSurfaces, m_lampSurfacesBlur, m_lampTileTexture, m_effectBaseline, m_effectGather[0], m_effectGather[1], m_lightShadow[0], m_lightShadow[1], m_fine.tex[0], m_fine.tex[1], m_fine.before, m_waterScene[0], m_waterScene[1], m_waterSlopes, m_waterWaveTable, m_waterWaves[0], m_waterWaves[1],
-                                                 m_waterWaves[2], m_waterSlopeTarget, m_waterMemory[0], m_waterMemory[1], m_waterRainTable, m_waterRippleTable, m_waterLampTable, m_wetTarget };
+                                                 m_waterWaves[2], m_waterSlopeTarget, m_waterMemory[0], m_waterMemory[1], m_waterRainTable, m_waterRippleTable, m_waterLampTable, m_wetTarget, m_wetReflections[0], m_wetReflections[1], m_smoothNormals[0], m_smoothNormals[1] };
         for (GxEffects::Texture* t : textures) {
             m_device->Destroy(t);
         }
@@ -501,8 +505,12 @@ bool LumenveilRenderer::EnsurePrograms() {
         m_waterMemoryFailed = true;
         VF_LOG_ERROR("water memory shader creation failed; reflections use the screen alone");
     }
+    m_smoothNormalProgram = program(kPsSmoothNormals, sizeof kPsSmoothNormals, "Lumenveil smooth normals");
+    m_wetReflectionProgram = program(kPsWetReflection, sizeof kPsWetReflection, "Lumenveil wet reflection");
+    m_reflectionBlurProgram = program(kPsReflectionBlur, sizeof kPsReflectionBlur, "Lumenveil reflection blur");
     m_wetProgram = program(kPsWetSurfaces, sizeof kPsWetSurfaces, "Lumenveil wet surfaces");
-    if (!m_wetProgram) {
+    if (!m_wetReflectionProgram || !m_reflectionBlurProgram || !m_wetProgram) {
+        m_wetProgram = nullptr;
         VF_LOG_ERROR("wet surface shader creation failed; no wet or shiny surfaces");
     }
     m_waterLampProgram = program(kPsWaterLamps, sizeof kPsWaterLamps, "Lumenveil water lamps");
@@ -517,7 +525,7 @@ bool LumenveilRenderer::EnsurePrograms() {
     GxEffects::Program* composite = program(kPsComposite, sizeof kPsComposite, "Lumenveil composite");
     const bool ok = m_march[0] && m_march[1] && m_march[2] && m_temporal && m_rayMask && m_rayBlur && m_glowMask && m_glowBlur && m_edgeOccluder
         && m_skyGather && m_skyColumn && m_skyReferenceProgram && m_marchMemory[0] && m_marchMemory[1] && m_marchMemory[2] && m_waterDepth
-        && m_memoryScatterVs && m_memoryScatterPs && m_memoryRealignVs && m_memoryKeep && m_memoryFill && composite;
+        && m_memoryScatterVs && m_memoryScatterPs && m_memoryRealignVs && m_memoryKeep && m_memoryFill && m_smoothNormalProgram && composite;
     if (!ok) {
         VF_LOG_ERROR("shader creation failed; fog disabled for this device");
         m_failed = true;
@@ -1444,7 +1452,11 @@ bool LumenveilRenderer::EnsureWetTarget(uint32_t w, uint32_t h) {
     m_device->Destroy(m_wetTarget);
     m_wetW = m_wetH = 0;
     m_wetTarget = m_device->CreateTexture(w, h, GxEffects::Format::RGBA16F, true);
-    if (!m_wetTarget) {
+    for (GxEffects::Texture*& target : m_wetReflections) {
+        m_device->Destroy(target);
+        target = m_device->CreateTexture(w, h, GxEffects::Format::RGBA16F, true);
+    }
+    if (!m_wetTarget || !m_wetReflections[0] || !m_wetReflections[1]) {
         m_wetFailed = true;
         VF_LOG_ERROR("wet surface target creation failed (%ux%u); no wet or shiny surfaces", w, h);
         return false;
@@ -1459,7 +1471,7 @@ bool LumenveilRenderer::EnsureWetTarget(uint32_t w, uint32_t h) {
 // does with them off) and the scene before the late draws (not captured).
 bool LumenveilRenderer::RenderWetSurfaces(GxEffects::Texture* fogTexture, const FrameInputs& in, const Config& cfg, const FogParams& fog,
                                           const TerrainShadowConstants& terrain, const float* cloudMap, const float* cloudShape, float exposure,
-                                          bool sceneBlend) {
+                                          bool sceneBlend, bool lateDrawsKnown) {
     const bool waterKnown = m_waterKnown && m_waterDepthBefore;
     m_waterKnown = false;
     if (!WetSurfacesWanted(cfg) || !m_wetProgram) {
@@ -1476,10 +1488,10 @@ bool LumenveilRenderer::RenderWetSurfaces(GxEffects::Texture* fogTexture, const 
     const bool noise = puddles || cloudy;
     const bool lampsUsable = m_lampSurfacesDrawn && m_wetLampSlots > 0.0f;
 
-    SetTarget(m_wetTarget);
+    SetTarget(m_wetReflections[0]);
     m_state.blend = GxEffects::Blend::Opaque;
     m_state.writeMask = 0xF;
-    m_state.program = m_wetProgram;
+    m_state.program = m_wetReflectionProgram;
 
     const SunFacing facing = DaylightFacing(in);
     const double tile = kPuddleTileYards;
@@ -1524,7 +1536,8 @@ bool LumenveilRenderer::RenderWetSurfaces(GxEffects::Texture* fogTexture, const 
         { 0.3f, 0.0f, 0.0f, 0.0f },
         { 1.0f, 0.45f, 0.6f, 1.0f },
         { 1.0f, 0.05f, 1.0f, 1.0f },
-        { 1.0f, 0.0f, 0.0f, kGlintCellShare },
+        // No droplet glints (the mod gives grass 1): one-pixel sparks that every lamp lit across roads, fences and leaves.
+        { 0.0f, 0.0f, 0.0f, kGlintCellShare },
     };
     SetConstants(kWetRegister, &constants[0].x, kWetConstants);
     Float4 exclusions[17] = {};
@@ -1549,6 +1562,28 @@ bool LumenveilRenderer::RenderWetSurfaces(GxEffects::Texture* fogTexture, const 
     }
     Bind(7, waterKnown ? m_waterDepthBefore : nullptr, false);
     Bind(8, fogTexture, true);
+    Bind(11, lateDrawsKnown ? m_effectBaseline : m_sceneCopy, true);
+    Bind(12, lateDrawsKnown ? m_occluderSource : m_depth, false);
+    Bind(13, m_smoothNormals[0], false);
+    DrawFullscreen();
+
+    const State wetState = m_state;
+    Bind(2, m_smoothNormals[0], false);
+    m_state.program = m_reflectionBlurProgram;
+    int reflection = 0;
+    for (const float spread : kReflectionSpreads) {
+        const Float4 blur = { spread, focalPixels, 0.0f, 0.0f };
+        SetConstants(9, &blur.x, 1);
+        Bind(1, m_wetReflections[reflection], false);
+        reflection ^= 1;
+        SetTarget(m_wetReflections[reflection]);
+        DrawFullscreen();
+    }
+
+    m_state = wetState;
+    SetTarget(m_wetTarget);
+    m_state.program = m_wetProgram;
+    Bind(14, m_wetReflections[reflection], false);
     const bool drawn = DrawFullscreen();
     for (uint32_t stage = 0; stage < GxEffects::kMaxTextures; ++stage) {
         Bind(stage, nullptr, false);
@@ -2343,6 +2378,40 @@ void LumenveilRenderer::BlurLampLight(GxEffects::Texture* source, GxEffects::Tex
     DrawFullscreen();
 }
 
+// Which way every surface faces, smooth across its triangles (vf_smooth_normals.hlsl).
+bool LumenveilRenderer::RenderSmoothNormals(const D3DVIEWPORT9& vp) {
+    uint32_t w = 0;
+    uint32_t h = 0;
+    if (m_smoothNormals[0]) {
+        m_device->Size(m_smoothNormals[0], w, h);
+    }
+    if (w != vp.Width || h != vp.Height) {
+        for (GxEffects::Texture*& target : m_smoothNormals) {
+            m_device->Destroy(target);
+            target = m_device->CreateTexture(vp.Width, vp.Height, GxEffects::Format::RGBA16F, true);
+        }
+    }
+    if (!m_smoothNormals[0] || !m_smoothNormals[1]) {
+        return false;
+    }
+    m_state.blend = GxEffects::Blend::Opaque;
+    m_state.writeMask = 0xF;
+    m_state.program = m_smoothNormalProgram;
+    Bind(0, m_depth, false);
+    int target = 0;
+    for (const float yards : kSmoothNormalYards) {
+        const Float4 step = { yards, 0.0f, 0.0f, 0.0f };
+        SetConstants(9, &step.x, 1);
+        Bind(1, yards > 0.0f ? m_smoothNormals[target ^ 1] : nullptr, false);
+        SetTarget(m_smoothNormals[target]);
+        DrawFullscreen();
+        target ^= 1;
+    }
+    static_assert(std::size(kSmoothNormalYards) % 2 == 1, "the last pass must write m_smoothNormals[0]");
+    Bind(1, nullptr, false);
+    return true;
+}
+
 // The mod's RenderLamps without the water lamp records.
 void LumenveilRenderer::RenderLamps(GxEffects::Texture* fogTexture, const FrameInputs& in, const Config& cfg, const FogParams& fog) {
     // The spell lights compare this scene (the client's glowing effects drawn) with the baseline from the liquid pass.
@@ -2415,6 +2484,7 @@ void LumenveilRenderer::RenderLamps(GxEffects::Texture* fogTexture, const FrameI
         Bind(kLampSurfaceTableStage, lamps ? m_lampTable : nullptr, false);
         Bind(kLampSurfaceOccluderStage, m_occluderSource, false);
         Bind(kLampSurfaceTileStage, tiled ? m_lampTileTexture : nullptr, false);
+        Bind(kLampSurfaceNormalStage, m_smoothNormals[0], false);
         DrawFullscreen();
         if (lamps && m_lampSurfacesBlur) {
             m_state.program = m_lampBlurProgram;
@@ -2667,6 +2737,10 @@ bool LumenveilRenderer::Render(GxEffects::Device* device, GxEffects::Texture* de
     Bind(2, m_depth, false);
     DrawFullscreen();
 
+    if (!RenderSmoothNormals(vp)) {
+        return Skip("smooth normal targets failed", skip);
+    }
+    const bool lateDrawsKnown = m_effectBaselineFresh && m_occluderSource != m_depth;  // RenderLamps clears the first
     RenderLamps(m_history[write], in, cfg, fog);
 
     if (rays) {
@@ -2719,7 +2793,7 @@ bool LumenveilRenderer::Render(GxEffects::Device* device, GxEffects::Texture* de
     }
 
     m_wetDrawn = RenderWetSurfaces(m_history[write], in, cfg, fog, terrain, &clouds.map.x, &clouds.shape.x,
-                                   fog.authored ? cfg.classicExposure : cfg.exposure, sceneBlend);
+                                   fog.authored ? cfg.classicExposure : cfg.exposure, sceneBlend, lateDrawsKnown);
     SetWorldTarget(vp);
     m_state.blend = sceneBlend ? GxEffects::Blend::Opaque : GxEffects::Blend::Premultiplied;
     m_state.writeMask = kColourChannels;
@@ -2803,6 +2877,7 @@ bool LumenveilRenderer::Render(GxEffects::Device* device, GxEffects::Texture* de
     Bind(3, sceneBlend ? m_sceneCopy : nullptr, false);
     Bind(kLightGlowStage, lightGlow ? m_glow[0] : nullptr, true);
     Bind(kCompositeWetStage, m_wetDrawn ? m_wetTarget : nullptr, false);
+    Bind(kCompositeNormalStage, m_smoothNormals[0], false);
     Bind(kCompositeScreenShadowStage, screenShadow ? m_lightShadow[0] : nullptr, true);
     Bind(kCompositeLampHaloStage, m_lampsDrawn ? m_lampHalos : nullptr, false);
     Bind(kCompositeLampSurfaceStage, m_lampSurfacesDrawn ? m_lampSurfaces : nullptr, false);

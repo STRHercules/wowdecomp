@@ -35,10 +35,20 @@ sampler2D sDepthBeforeWater : register(s7);
 sampler2D sFog : register(s8);
 sampler2D sMaterial : register(s9);
 sampler2D sMaterialTag : register(s10);
+// Not in Lumenveil: the scene and its depth before the late draws. The names over heads write depth, so they reflected as objects.
+sampler2D sSurfaceBeforeLateDraws : register(s11);
+sampler2D sDepthBeforeLateDraws : register(s12);
+sampler2D sSmoothNormals : register(s13);
+// The pass runs twice: REFLECTION_PASS writes what the ground reflects, vf_reflection_blur.hlsl spreads it, the second run lays it on.
+sampler2D sReflection : register(s14);
 float4 cWetExclusionCount : register(c29);
 float4 cWetExclusionBounds[16] : register(c30);
 
+#ifdef REFLECTION_PASS
+static const float4 kUnchanged = float4(0, 0, 0, 0);
+#else
 static const float4 kUnchanged = float4(0, 0, 0, 1);
+#endif
 static const float kPi = 3.14159265;
 static const float3 kLuminanceWeights = float3(0.2126, 0.7152, 0.0722);
 
@@ -46,6 +56,10 @@ static const float kMinAlbedo = 1e-3;
 static const float kStoneChroma = 0.12;
 static const float kDirtChroma = 0.45;
 static const float kGreenSlope = 4;
+static const int kGroundColourTaps = 16;
+static const float kGroundColourYards = 0.08;
+static const float kGroundColourPixels = 3;
+static const float kGroundColourPlaneYards = 0.1;
 static const float kGlossFromAlbedo = 0.04;
 static const float kGlossFullAlbedo = 0.3;
 static const float kSheenPores = 0.25;
@@ -113,6 +127,8 @@ static const float kEdgeFadePixels = 32;
 static const float kReachFadeShare = 0.25;
 static const float kConeYardsPerYard = 1;
 static const float kMaxBlurPixels = 24;
+static const float kSpreadPerAlpha = 3;
+static const float kMaxSpreadYards = 4;
 static const float kSkyFromRise = -0.05;
 static const float kSkyFullRise = 0.1;
 static const float kSelfLitFrom = 0.9;
@@ -376,20 +392,26 @@ float3 AsShown(float3 colour, float2 pixel, bool sky)
     return fog.rgb * Exposure() + (1 - fog.a) * under;
 }
 
+float3 SurfaceTap(float2 uv)
+{
+    float2 pixel = ViewportOrigin() + uv * ViewportSize();
+    bool drawnOver = SampleDepth(sDepth, pixel) != SampleDepth(sDepthBeforeLateDraws, pixel);
+    return drawnOver ? tex2Dlod(sSurfaceBeforeLateDraws, float4(uv, 0, 0)).rgb : tex2Dlod(sSurface, float4(uv, 0, 0)).rgb;
+}
+
 float3 SurfaceAt(float2 pixel, float radius)
 {
     float2 uvPerPixel = 1 / ViewportSize();
     float2 uv = (pixel - ViewportOrigin()) * uvPerPixel;
     float2 offset = 0.5 * radius * uvPerPixel;
-    float3 sum = tex2Dlod(sSurface, float4(uv + float2(offset.x, offset.y), 0, 0)).rgb +
-                 tex2Dlod(sSurface, float4(uv + float2(-offset.x, offset.y), 0, 0)).rgb +
-                 tex2Dlod(sSurface, float4(uv + float2(offset.x, -offset.y), 0, 0)).rgb +
-                 tex2Dlod(sSurface, float4(uv + float2(-offset.x, -offset.y), 0, 0)).rgb;
+    float3 sum = SurfaceTap(uv + float2(offset.x, offset.y)) + SurfaceTap(uv + float2(-offset.x, offset.y)) +
+                 SurfaceTap(uv + float2(offset.x, -offset.y)) + SurfaceTap(uv + float2(-offset.x, -offset.y));
     return GammaToLinear(0.25 * sum);
 }
 
-float3 ReflectedLight(float3 surface, float3 reflected, float alpha, float2 pixel)
+float3 ReflectedLight(float3 surface, float3 reflected, float alpha, float2 pixel, out float hitYards)
 {
+    hitYards = kMaxReflectionYards;
     float jitter = InterleavedGradientNoise(pixel);
     float reach = kMaxReflectionYards;
     [flatten] if (reflected.z < 0)
@@ -403,7 +425,7 @@ float3 ReflectedLight(float3 surface, float3 reflected, float alpha, float2 pixe
         float3 probe = surface + reflected * travel;
         float2 probePixel = ViewToPixel(probe);
         bool gone = travel > reach || probe.z < kNearViewZ || OutsideViewport(probePixel);
-        float sceneZ = LinearDepth(SampleDepth(sDepth, probePixel));
+        float sceneZ = LinearDepth(SampleDepth(sDepthBeforeLateDraws, probePixel));
         float behind = probe.z - sceneZ;
         float thickness = max(kMinThickness + kThicknessPerViewZ * sceneZ,
                               (travel - previous) * abs(reflected.z) * kThicknessPerStep);
@@ -418,7 +440,7 @@ float3 ReflectedLight(float3 surface, float3 reflected, float alpha, float2 pixe
     float3 gradient = lerp(cSkyHorizon.rgb, cSkyAbove.rgb, sqrt(saturate(reflectedWorld.z)));
     float3 fallback = lerp(gradient, cOvercastSky.rgb * Exposure(), cOvercastSky.w) * skyShare;
     float2 source = clamp(ViewToPixel(reflected), ViewportOrigin() + 0.5, ViewportLastPixelCentre());
-    float weight = reflected.z > 0 && IsSky(SampleDepth(sDepth, source)) ? 1 : 0;
+    float weight = reflected.z > 0 && IsSky(SampleDepth(sDepthBeforeLateDraws, source)) ? 1 : 0;
     bool fromSky = true;
     float radius = 0;
     [branch] if (found > 0)
@@ -429,13 +451,14 @@ float3 ReflectedLight(float3 surface, float3 reflected, float alpha, float2 pixe
         {
             float middle = 0.5 * (low + high);
             float3 probe = surface + reflected * middle;
-            bool beyond = probe.z > LinearDepth(SampleDepth(sDepth, ViewToPixel(probe)));
+            bool beyond = probe.z > LinearDepth(SampleDepth(sDepthBeforeLateDraws, ViewToPixel(probe)));
             high = beyond ? middle : high;
             low = beyond ? low : middle;
         }
         float3 hitView = surface + reflected * high;
+        hitYards = high;
         source = ViewToPixel(hitView);
-        fromSky = BeyondFarClip(SampleDepth(sDepth, source));
+        fromSky = BeyondFarClip(SampleDepth(sDepthBeforeLateDraws, source));
         radius = min(high * alpha * kConeYardsPerYard * FocalPixels() / max(hitView.z, kNearViewZ), kMaxBlurPixels);
         float2 edge = min(source - ViewportOrigin(), ViewportOrigin() + ViewportSize() - source);
         weight = saturate(min(edge.x, edge.y) / kEdgeFadePixels) *
@@ -447,6 +470,30 @@ float3 ReflectedLight(float3 surface, float3 reflected, float alpha, float2 pixe
     return lerp(fallback, sampled, weight);
 }
 
+// Not in Lumenveil: the colour that tells grass, soil and stone apart, averaged over a small patch of the same surface.
+// At night one pixel is a few 8-bit steps from black, so its own hue is rounding noise and tore the reflections apart.
+float3 GroundColour(float3 surface, float3 normal, float3 own, float yards)
+{
+    float reach = max(kGroundColourYards, kGroundColourPixels * yards / max(FocalPixels(), 1));
+    float3 side = normalize(cross(normal, abs(normal.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0)));
+    float3 ahead = cross(normal, side);
+    float3 sum = own;
+    float count = 1;
+    [loop] for (int i = 0; i < kGroundColourTaps; i++)
+    {
+        float angle = 2.39996323 * i;
+        float2 disc = reach * sqrt((i + 0.5) / kGroundColourTaps) * float2(cos(angle), sin(angle));
+        float2 pixel = ViewToPixel(surface + side * disc.x + ahead * disc.y);
+        [branch] if (!OutsideViewport(pixel) &&
+                     abs(dot(ViewPositionAt(pixel) - surface, normal)) < kGroundColourPlaneYards + 0.5 * reach)
+        {
+            sum += GammaToLinear(tex2Dlod(sSurface, float4((pixel - ViewportOrigin()) / ViewportSize(), 0, 0)).rgb);
+            count += 1;
+        }
+    }
+    return sum / count;
+}
+
 float4 main(float2 targetPixel : VPOS) : COLOR0
 {
     float2 pixel = ViewportOrigin() + targetPixel + 0.5;
@@ -456,7 +503,7 @@ float4 main(float2 targetPixel : VPOS) : COLOR0
     float3 surface = ViewRayAtUnitDepth(pixel) * LinearDepth(depth);
     float yards = length(surface);
     float3 toEye = -surface / yards;
-    float4 normal = SurfaceNormal(pixel, surface);
+    float4 normal = tex2Dlod(sSmoothNormals, float4((targetPixel + 0.5) / ViewportSize(), 0, 0));
     bool thin = normal.w > 0;
     float3 fromCamera = ViewToWorldDirection(surface);
     [unroll] for (int excluded=0;excluded<8;++excluded)
@@ -467,10 +514,16 @@ float4 main(float2 targetPixel : VPOS) : COLOR0
     float3 worldNormal = ViewToWorldDirection(normal.xyz);
     float2 viewportUv = (pixel - ViewportOrigin()) / ViewportSize();
 
-    float3 albedo = GammaToLinear(tex2Dlod(sSurface, float4(viewportUv, 0, 0)).rgb) * cSceneLight.rgb;
-    float brightest = max(albedo.r, max(albedo.g, albedo.b));
-    float chroma = (brightest - min(albedo.r, min(albedo.g, albedo.b))) / max(brightest, kMinAlbedo);
-    float green = saturate((albedo.g - max(albedo.r, albedo.b)) / max(brightest, kMinAlbedo) * kGreenSlope);
+    float3 own = GammaToLinear(tex2Dlod(sSurface, float4(viewportUv, 0, 0)).rgb);
+    float3 albedo = own * cSceneLight.rgb;
+    float3 ground = thin ? own : GroundColour(surface, normal.xyz, own, yards);
+    // Half an 8-bit step either way: a green that rounding alone could make is not grass.
+    float3 rounding = 0.5 * 2.2 / 255 * pow(ground, 1.2 / 2.2) * cSceneLight.rgb;
+    ground *= cSceneLight.rgb;
+    float brightest = max(ground.r, max(ground.g, ground.b));
+    float chroma = (brightest - min(ground.r, min(ground.g, ground.b))) / max(brightest, kMinAlbedo);
+    float green = saturate((ground.g - rounding.g - max(ground.r + rounding.r, ground.b + rounding.b)) /
+                           max(brightest, kMinAlbedo) * kGreenSlope);
     float stone = (1 - smoothstep(kStoneChroma, kDirtChroma, chroma)) * (1 - green);
     float luminance = dot(albedo, kLuminanceWeights);
     Material m = GroundMaterial(pixel, yards, green, stone, thin);
@@ -489,7 +542,11 @@ float4 main(float2 targetPixel : VPOS) : COLOR0
     float glintShine = m.glint * (wet * kDropCover +
                                   DrySheen() * saturate(1 - darkens / kSparkleBelowDarkening) * kSparkleCover);
     float wetRatio = kWetTransmission / (1 - kWaterInternalReflectance * saturate(luminance));
+#ifdef REFLECTION_PASS
+    float darkening = 0;
+#else
     float darkening = lerp(1, wetRatio, saturate(darkens * wet + puddle));
+#endif
     [branch] if (max(filmShine, glintShine) < kMinShine)
         return float4(0, 0, 0, darkening);
 
@@ -508,6 +565,15 @@ float4 main(float2 targetPixel : VPOS) : COLOR0
     [branch] if (shine < kMinShine)
         return float4(0, 0, 0, darkening);
 
+    float reflectivity = glinting ? 0 : max(film, puddle) * (1 - smoothstep(kReflectFadeFrom, kReflectFadeTo, yards));
+    bool reflects = reflectivity > kMinReflectivity && !thin;
+#ifdef REFLECTION_PASS
+    [branch] if (!reflects)
+        return kUnchanged;
+    float hitYards;
+    float3 light = ReflectedLight(surface + specNormal * kStartLift, reflect(-toEye, specNormal), alpha, pixel, hitYards);
+    return float4(light, 1 + min(hitYards * alpha * kSpreadPerAlpha, kMaxSpreadYards));
+#else
     float clouded = 0;
     [branch] if (CloudStrength(cCloudShape) > 0)
         clouded = CloudStrength(cCloudShape) *
@@ -519,13 +585,9 @@ float4 main(float2 targetPixel : VPOS) : COLOR0
         highlights += LampHighlights(pixel, viewportUv, surface, normal, specNormal, toEye, alpha, f0);
 
     float3 reflection = 0;
-    float reflectivity = glinting ? 0 : max(film, puddle) * (1 - smoothstep(kReflectFadeFrom, kReflectFadeTo, yards));
-    [branch] if (reflectivity > kMinReflectivity && !thin)
-    {
-        float3 reflected = reflect(-toEye, specNormal);
-        float3 start = surface + specNormal * kStartLift;
-        reflection = ReflectedLight(start, reflected, alpha, pixel) * reflectivity *
+    [branch] if (reflects)
+        reflection = tex2Dlod(sReflection, float4(viewportUv, 0, 0)).rgb * reflectivity *
                      EnvironmentSpecular(f0, roughness, max(dot(specNormal, toEye), kMinCosine));
-    }
     return float4(highlights * shine + reflection, darkening);
+#endif
 }

@@ -285,13 +285,22 @@ Changed: `CMakeLists.txt`, `Tools/WowClient/CMakeLists.txt`, `WoW/Source/CMakeLi
 
 ## Phase 5 (wet surfaces), slice 1: the wet surface pass
 
-- `vf_wet_surfaces.hlsl` (the mod's, unchanged) draws into a viewport-sized RGBA16F target (`LumenveilRenderer::RenderWetSurfaces`, just
+- `vf_wet_surfaces.hlsl` (the mod's, but for the ground colour, see below) draws into a viewport-sized RGBA16F target (`LumenveilRenderer::RenderWetSurfaces`, just
   before the composite, only with the linear scene copy): sheen toward the sun or moon, wetness and puddles from rain or snow
   (`SurfaceWetness`, `Core/wet_surfaces.cpp`), screen-space reflections, lamp light on wet ground, with the stages and the 20 constant
   rows c9-c28 as the mod sets them. The composite adds it (stage 12, `lamps.w` on). Water pixels are skipped through the depth before
   the water (`m_waterKnown`).
 - Left out: the ground material tags (grass, soil, stone: they come from the relief and terrain material passes, slices 2 and 3, so the
   pass runs as the mod does with them off) and the scene before the late draws.
+- Changed from the mod (2026-12-26), as without the material tags the ground type is guessed from the scene colour: the guess uses
+  an average over a small patch (one pixel at night is 8-bit rounding noise), no droplet glints, no sun glare on wet ground in rain.
+  Reflections trace the depth from the end of the liquid pass, and take that colour where a late draw wrote depth: the names over
+  heads do, and showed on wet ground.
+- Changed from the mod (2026-12-26): surface directions are smoothed (vf_smooth_normals.hlsl). The mod reads one direction per triangle
+  from the depth, which drew the triangles of the ground and of models in lamp light, wetness and hill shade. Bends above about 49 degrees
+  stay sharp. Used by the lamp surfaces, the wet surfaces and the composite.
+- Changed from the mod (2026-12-26): what wet ground reflects is drawn on its own (kPsWetReflection) and spread by roughness and distance
+  (vf_reflection_blur.hlsl) before the wet pass lays it on. The mod mirrors it sharply, which left outlines of walls and trunks on soil.
 - Settings: `SurfaceSheen`, `WetSurfaces`, `Puddles` in the ini. Wetness builds only in rain or snow; the sheen works dry.
 - Left of Phase 5: relief (parallax, `terrain_relief.cpp`, `shader_splice.cpp`: they rewrite the client's D3D9 pixel shaders, so this
   client's offline-translated Vulkan shaders need a new design) and the terrain materials; both ship off in the mod.

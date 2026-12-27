@@ -91,7 +91,7 @@ WetSurfaceParams BuildWetSurfaceParams(const FrameInputs& in, const Config& cfg,
                                  kMaxPuddleShare) *
                         shown;
     }
-    p.light = SmoothStep(0.0f, kWetLightRiseFull, in.toLight[2]) * (1.0f - kWetWeatherSunLoss * Intensity(in));
+    p.light = SmoothStep(0.0f, kWetLightRiseFull, in.toLight[2]) * (1.0f - SmoothStep(0.0f, kFallForNoSun, Intensity(in)));
     UnpackColor(in.directColor, p.lightColor);
     for (float& c : p.lightColor)
         c = std::pow(std::max(c, 0.0f), 2.2f);

@@ -16,7 +16,8 @@ constexpr float kSnowWetness = 0.3f;
 constexpr double kWetnessResyncSeconds = 30.0;
 constexpr float kPuddleShareAtFullFill = 0.3f;
 constexpr float kMaxPuddleShare = 0.8f;
-constexpr float kWetWeatherSunLoss = 0.8f;
+// Not in Lumenveil (it kept a fifth or more): under rain clouds the sun lit wet slopes up as flat orange triangles.
+constexpr float kFallForNoSun = 0.4f;
 constexpr float kWetLightRiseFull = 0.05f;
 constexpr float kPuddleTileYards = 20.0f;
 constexpr float kPuddleSecondTileYards = 31.0f;
