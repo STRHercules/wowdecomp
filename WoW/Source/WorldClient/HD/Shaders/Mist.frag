@@ -5,7 +5,7 @@ layout(set = 0, binding = 0) uniform sampler2D Noise;
 layout(set = 0, binding = 1) uniform sampler2D DepthTex;
 layout(set = 0, binding = 2) uniform sampler2D Land;       // HdLand.h
 layout(std140, set = 0, binding = 16) uniform Constants { vec4 c[17]; };
-layout(location = 0) out vec4 result;       // premultiplied
+layout(location = 0) out vec4 result;       // premultiplied; MistBlur.frag smooths it
 
 #define cFog c[6].rgb
 #define cMist c[6].w
@@ -101,5 +101,5 @@ void main()
         left *= keep;
     }
     if (left > 0.998) discard;
-    result = vec4(max(light + (grain - 0.5) / 255.0, 0.0), 1.0 - left);
+    result = vec4(light, 1.0 - left);
 }

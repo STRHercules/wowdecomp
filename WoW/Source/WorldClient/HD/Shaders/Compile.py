@@ -65,6 +65,7 @@ OUTPUTS = [
     ]),
     ("MistSpirv.inc", [
         ("Mist.frag", "kMistFrag"),
+        ("MistBlur.frag", "kMistBlurFrag"),
     ]),
 ]
 

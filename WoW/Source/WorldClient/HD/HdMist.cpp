@@ -27,9 +27,11 @@ namespace {
     struct State {
         GxEffects::Device* device = nullptr;
         const GxEffects::Program* program = nullptr;
+        const GxEffects::Program* blur = nullptr;
         GxEffects::Texture* noise = nullptr;
         GxEffects::Texture* land = nullptr;
         GxEffects::Texture* depth = nullptr;
+        GxEffects::Texture* air = nullptr;      // the march, before it is smoothed
         uint32_t version = 0;       // of the land's map
         uint32_t width = 0;
         uint32_t height = 0;
@@ -73,21 +75,24 @@ namespace {
             const std::vector<uint32_t> texels = StormView::NoiseTexels();
             const void* levels[] = { texels.data() };
             st.program = device->CreateProgram(kMistFrag, sizeof kMistFrag, "Mist");
+            st.blur = device->CreateProgram(kMistBlurFrag, sizeof kMistBlurFrag, "Mist blur");
             st.noise = device->CreateFilled(StormView::kNoiseSize, StormView::kNoiseSize, 1, GxEffects::Format::BGRA8, levels);
             st.land = device->CreateTexture(HD::Land::kSide, HD::Land::kSide, GxEffects::Format::RGBA32F, false);
-            if (!st.program || !st.noise || !st.land) {
+            if (!st.program || !st.blur || !st.noise || !st.land) {
                 st.failed = true;
                 return false;
             }
         }
         if (st.width != width || st.height != height) {
             device->Destroy(st.depth);
+            device->Destroy(st.air);
             st.depth = device->CreateTexture(width, height, GxEffects::Format::Depth, false);
+            st.air = device->CreateTexture(width, height, GxEffects::Format::RGBA16F, true);
             st.width = width;
             st.height = height;
         }
         if (st.version != HD::Land::Version() && device->Upload(st.land, HD::Land::Texels())) st.version = HD::Land::Version();
-        return st.depth && st.version;
+        return st.depth && st.air && st.version;
     }
 
     void Colour(float to[3], const CImVector& from) {
@@ -194,6 +199,8 @@ void HD::Mist::World(Visuals::Mode pack) {
     const HD::Camera& camera = HD::CurrentCamera();
     if (!MistView::Fill(look, s_banks, rows) || !device || !device->TargetSize(width, height) || !HD::RayRows(camera, static_cast<float>(std::fmod(now, 3600.0)), rows) || !Ready(device, width, height)) return;
     GxEffects::Pass pass;
+    pass.target = s_state.air;
+    pass.clear = true;
     pass.x = static_cast<int32_t>(camera.x);
     pass.y = static_cast<int32_t>(camera.y);
     pass.width = static_cast<uint32_t>(camera.width);
@@ -204,7 +211,13 @@ void HD::Mist::World(Visuals::Mode pack) {
     pass.textures[2] = { s_state.land, nullptr, true, true };
     pass.constants = rows;
     pass.constantRows = MistView::kRows;
+    if (!device->CopyDepth(s_state.depth) || !device->Draw(pass)) return;
+    pass.target = nullptr;
+    pass.clear = false;
+    pass.program = s_state.blur;
+    pass.textures[0] = { s_state.air };
+    pass.textures[2] = {};
     pass.blend = GxEffects::Blend::Premultiplied;
     pass.writeMask = 0x7;
-    if (device->CopyDepth(s_state.depth)) device->Draw(pass);
+    device->Draw(pass);
 }

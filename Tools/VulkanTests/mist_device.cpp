@@ -71,13 +71,15 @@ int main(int argc, char** argv) {
     GxEffects::Device* device = GxEffects::Get();
     Check(device, "GxEffects device");
     auto* mist = device->CreateProgram(kMistFrag, sizeof kMistFrag, "mist");
+    auto* blur = device->CreateProgram(kMistBlurFrag, sizeof kMistBlurFrag, "mist blur");
     auto* copy = device->CreateProgram(other::kCopyFrag, sizeof other::kCopyFrag, "copy");
     auto* target = device->CreateTexture(W, H, GxEffects::Format::BGRA8, true);
+    auto* air = device->CreateTexture(W, H, GxEffects::Format::RGBA16F, true);
     const auto texels = StormView::NoiseTexels();
     const void* levels[] = { texels.data() };
     auto* noise = device->CreateFilled(StormView::kNoiseSize, StormView::kNoiseSize, 1, GxEffects::Format::BGRA8, levels);
     auto* land = device->CreateTexture(kSide, kSide, GxEffects::Format::RGBA32F, false);
-    Check(mist && copy && target && noise && land, "programs and textures");
+    Check(mist && blur && copy && target && air && noise && land, "programs and textures");
 
     // The land's map as HdLand.cpp makes it: height or water, hollow, near water, known.
     std::vector<float> map(kSide * kSide * 4);
@@ -182,15 +184,23 @@ int main(int argc, char** argv) {
         Check(device->Draw(pass), "ground");
         if (!on) return;
         Check(any, "something to draw");
+        pass.target = air;
+        pass.clear = true;
         pass.program = mist;
         pass.textures[0] = { noise, nullptr, true, true };
         pass.textures[1] = { depthTexture };
         pass.textures[2] = { land, nullptr, true, true };
         pass.constants = rows;
         pass.constantRows = MistView::kRows;
+        Check(device->Draw(pass), "mist");
+        pass.target = target;
+        pass.clear = false;
+        pass.program = blur;
+        pass.textures[0] = { air };
+        pass.textures[2] = {};
         pass.blend = GxEffects::Blend::Premultiplied;
         pass.writeMask = 7;
-        Check(device->Draw(pass), "mist");
+        Check(device->Draw(pass), "mist blur");
     };
     // The share of the pixels between two distances it changed, and by how much on the mean.
     auto shoot = [&](const char* name) {
@@ -214,6 +224,20 @@ int main(int argc, char** argv) {
         return all ? float(changed) / all : 0;
     };
 
+    // How much far mist differs from one pixel to the next: high where the march's few samples show as a screen of dots.
+    auto dots = [&]() {
+        double sum = 0;
+        size_t all = 0;
+        for (size_t n = 0; n + 1 < out.size(); ++n) {
+            const float a = perInverse / (std::min(depth[n], .99999f) - 1), b = perInverse / (std::min(depth[n + 1], .99999f) - 1);
+            if (a < 150 || std::fabs(a - b) > a * .02f) continue;
+            const auto change = [&](size_t at) { return int(out[at] >> 8 & 255) - int(ground[at] >> 8 & 255); };
+            sum += std::abs(change(n) - change(n + 1));
+            ++all;
+        }
+        return all ? sum / all : 0;
+    };
+
     // From a hillside over the valley and its lake.
     scene(330, 760, 3, .10f, 0);
     look.mist = 1;
@@ -221,6 +245,8 @@ int main(int argc, char** argv) {
     shoot("morning");
     std::printf("morning mist on %.0f%% of the land, %.1f%% of the sky\n", 100 * share(0, 1e8f), 100 * share(1e8f, 2e9f));
     Check(share(0, 1e8f) > .15f && share(0, 1e8f) < .9f && share(0, 4) == 0, "it lies in the hollows, not on the lens");
+    std::printf("far mist differs by %.2f of 255 from one pixel to the next\n", dots());
+    Check(dots() < 0.3, "far mist is smooth, not a screen of dots");
     // By the water, at a player's height.
     scene(600, 768, 2, .02f, 0);
     look.mist = 1;
