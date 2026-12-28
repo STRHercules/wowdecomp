@@ -1265,7 +1265,7 @@ static int32_t Script_GetSpellInfo(lua_State* L) {
     float maxRange = 0.0f;
     Spell_C_GetMinMaxRange(caster, &spell, &minRange, &maxRange, nullptr);
 
-    if (SpellRec::IsMinimumRange(&spell)) {
+    if (SpellRec::IsMinimumRange(&spell) && minRange != 0.0f) { // 0: Ravager took the minimum away
         SpellRec::GetMinRange(&spell, &minRange);
     }
 

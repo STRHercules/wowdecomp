@@ -2713,7 +2713,7 @@ static void AddSpellRangeLines(CGTooltip* tooltip, const SpellRec* spell, CGUnit
             Spell_C_GetMinMaxRange(caster, spell, &enemyMin, &enemyMax, 0, nullptr);
             Spell_C_GetMinMaxRange(caster, spell, &friendlyMin, &friendlyMax, 1, nullptr);
 
-            if (SpellRec::IsMinimumRange(spell)) {
+            if (SpellRec::IsMinimumRange(spell) && enemyMin != 0.0f) { // 0: Ravager took the minimum away
                 SpellRec::GetMinRange(spell, &enemyMin);
                 SpellRec::GetMinRange(spell, &friendlyMin);
             }
