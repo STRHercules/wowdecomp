@@ -713,6 +713,11 @@ local function build()
         local bespoke = button(frame, 100, "Bespoke items", false, 22); bespoke:SetPoint("LEFT", title, "RIGHT", 16, 0)
         bespoke:SetScript("OnClick", EsteriaItems_Open)
     end
+    if EsteriaCurator_Open then     -- Addons/EsteriaCurator: break gear down for Relic Dust
+        local salvage = button(frame, 70, "Salvage", false, 22)
+        salvage:SetPoint("LEFT", title, "RIGHT", EsteriaItems_Open and 122 or 16, 0)
+        salvage:SetScript("OnClick", EsteriaCurator_Open)
+    end
     local close = CreateFrame("Button", "EsteriaProfessionsClose", frame, "SecureHandlerClickTemplate")
     close:SetSize(32, 32); close:SetPoint("TOPRIGHT", 2, 2)
     close:SetNormalTexture("Interface\\Buttons\\UI-Panel-MinimizeButton-Up")

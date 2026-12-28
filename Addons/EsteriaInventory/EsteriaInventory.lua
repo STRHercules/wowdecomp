@@ -688,6 +688,11 @@ function Inv:OpenMenu(tile)
             if equipment and row.quality >= 2 and row.quality <= 4 then
                 entry(level, "Disenchant") -- disenchantOver
             end
+            -- The server decides what can be; its answer opens the question (Addons/EsteriaCurator).
+            if EsteriaCurator_Ask and row.quality <= 4 and
+                (equipment or select(7, GetItemInfo(row.link)) == "Devices") then
+                entry(level, "Salvage...", function() EsteriaCurator_Ask(row.guid) end)
+            end
             if equipment then
                 entry(level, "Socket gems...", function()
                     I:Physical(row, function(bag, slot)
@@ -1364,6 +1369,12 @@ function Inv:Create()
         if panel then if panel:IsShown() then panel:Hide() else panel:Show(); panel:Raise() end end
     end)
     options:SetHeight(20)
+    if self.scope == 0 then
+        -- Addons/EsteriaCurator; looked up on the click, since it loads after this.
+        button(frame, nil, "Salvage", 66, "TOPLEFT", 95, -18, function()
+            if EsteriaCurator_Open then EsteriaCurator_Open() end
+        end):SetHeight(20)
+    end
     local search = CreateFrame("EditBox", self.prefix .. "Search", frame, "InputBoxTemplate")
     search:SetPoint("TOPLEFT", 26, -52); search:SetPoint("TOPRIGHT", -26, -52); search:SetHeight(24)
     search:SetAutoFocus(false); search:SetMaxLetters(80)

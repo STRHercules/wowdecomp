@@ -1,0 +1,6 @@
+## Interface: 30300
+## Title: Esteria Curator
+## Notes: Salvage gear for Relic Dust, and give to or visit the museum at the Curator in Stormwind. Needs mod-item-upgrade on the server.
+## SavedVariables: EsteriaWindowScales
+esteria_style.lua
+EsteriaCurator.lua
