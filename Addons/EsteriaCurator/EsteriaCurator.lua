@@ -131,7 +131,7 @@ local function paint()
     end
     frame.title:SetText(curator and "The Curator" or "Salvage")
     frame.sub:SetText(kind == "S" and (curator and "He gets 10% more Relic Dust out of everything you bring him."
-        or "Bring gear to the Curator in Stormwind for 10% more Relic Dust, and to see the museum.")
+        or "Visit the Curator in Stormwind, Orgrimmar or Dalaran for 10% more Relic Dust, and to see the museum.")
         or kind == "D" and "Signed work and gear with a history. Gifts are for good."
         or "Given by the people of Esteria, newest first.")
 
