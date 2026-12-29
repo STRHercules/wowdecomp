@@ -2,6 +2,11 @@
 #include "Engine/Source/FrameScript/FrameScript.h"
 #include "Engine/Source/lua-5.1/src/lauxlib.h"
 #include "WoW/Source/Extension/ExtensionMgr.h"
+#include "WoW/Source/Magic/MagicClient/Spell_C.h"
+#include "WoW/Source/Object/ObjectClient/Bag_C.h"
+#include "WoW/Source/Object/ObjectClient/Item_C.h"
+#include "WoW/Source/Ui/ContainerFrame.h"
+#include "WoW/Source/Ui/GameUI.h"
 #include "WoW/Source/Ui/DigitalInventoryCounts.h"
 #include "WoW/Source/Ui/TradeSkillFrame.h"
 #include "WoW/Source/UIUtil/ItemQuality.h"
@@ -234,6 +239,23 @@ int32_t GetSnapshot(lua_State* L) {
     return 1;
 }
 
+// EsteriaInventory_TargetItem(bag, slot): points the spell already on the cursor (Disenchant, Pick Lock, a key, an
+// enchant) at a carried item. Starting the spell stays protected; only this last click is allowed from the window.
+int32_t TargetItem(lua_State* L) {
+    CGBag_C* bag;
+    int32_t slot, bank;
+    if (!lua_isnumber(L, 1) || !lua_isnumber(L, 2) || !Spell_C_IsTargeting() || !Spell_C_CanTargetItems() ||
+        !CGContainerInfo::GetLuaBagAndSlot(L, &bag, &slot, &bank))
+        return 0;
+    CGItem_C* item = bag->GetItemPointer(slot);
+    if (!item || (item->m_itemFlags & 1)) return 0;
+    char const* taint = lua_tainted;
+    lua_tainted = nullptr;
+    CGGameUI::CastItemSpell(item->m_obj->m_guid, 0);
+    lua_tainted = taint;
+    return 0;
+}
+
 class Lifecycle : public ClientScript {
 public:
     Lifecycle() : ClientScript("DigitalInventoryLifecycle") { }
@@ -250,6 +272,7 @@ public:
 void AddDigitalInventoryExtension() {
     sExtensionMgr->RegisterMessageHandler(SMSG_ESTERIA_INVENTORY, Receive, nullptr);
     sExtensionMgr->RegisterLuaFunction("EsteriaInventory_Request", Request, FRAMESCRIPT_CONTEXTS_GAME);
+    sExtensionMgr->RegisterLuaFunction("EsteriaInventory_TargetItem", TargetItem, FRAMESCRIPT_CONTEXTS_GAME);
     sExtensionMgr->RegisterLuaFunction("EsteriaInventory_Log", Log, FRAMESCRIPT_CONTEXTS_GAME);
     sExtensionMgr->RegisterLuaFunction("EsteriaInventory_GetSnapshot", GetSnapshot, FRAMESCRIPT_CONTEXTS_GAME);
     sExtensionMgr->RegisterFrameScriptEvent("ESTERIA_INVENTORY_UPDATE", FRAMESCRIPT_CONTEXTS_GAME);

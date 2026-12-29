@@ -174,10 +174,12 @@ assert(hasText("Total Arrests") and hasText("Most Served Time"))
 assert(hasText("Fines Paid") and hasText("160000c"))
 local function pick(s) commerce = "pick\t" .. s; fire("ESTERIA_HOUSING_COMMERCE") end
 pick("open\t731\t12\t60"); tick(0.1)
-assert(hasText("Lockpicks in bags: 12     /     60s remaining"))
+assert(hasText("Lockpicks: 12     /     60s remaining"))
 local dial
 for _, f in ipairs(frames) do if f.width == 256 and f.scripts.OnMouseDown then dial = f end end
 assert(dial and hasText("BREAKING & ENTERING"))
+pick("open\t731\t12\t45\t1"); assert(hasText("PRISON BREAK") and not hasText("BREAKING & ENTERING"))
+pick("open\t731\t12\t60\t0"); assert(hasText("BREAKING & ENTERING"))
 dial.scripts.OnMouseDown(dial, "LeftButton")
 assert(pickSent == "pick\tpress\t731\t91")
 pick("turn\t731\t35"); tick(0.5)

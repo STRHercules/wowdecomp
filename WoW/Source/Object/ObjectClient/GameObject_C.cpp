@@ -33,6 +33,7 @@
 #include "WoW/Source/Object/GameObjectDef.h"
 #include "WoW/Source/Object/GameObjectStats.h"
 #include "WoW/Source/Object/MovementShared.h"
+#include "WoW/Source/Object/ObjectClient/HiddenObjects.h"
 #include "WoW/Source/Object/ObjectClient/CGGameObject_C_Type_AreaDamage.h"
 #include "WoW/Source/Object/ObjectClient/CGGameObject_C_Type_AuraGenerator.h"
 #include "WoW/Source/Object/ObjectClient/CGGameObject_C_Type_BarberChair.h"
@@ -760,6 +761,10 @@ void CGGameObject_C::StartInteraction() {
 // VERIFY: ac212d62 auto
 // OFFSET: 0x0070F550
 int32_t CGGameObject_C::IsCollidable(int32_t flags) const {
+    if (HiddenGameObject(this->m_obj->m_entryID)) {
+        return 0;
+    }
+
     if ((flags & 0x8000) && !this->m_gameObject->m_typeID) {
         return 0;
     }
@@ -3804,7 +3809,7 @@ bool CGGameObject_C::IsLocked(int32_t* spellId, int32_t* skillValue, int32_t* re
 // VERIFY: a7ddafb5 manual
 // OFFSET: 0x0070F580
 int32_t CGGameObject_C::CanHighlight() const {
-    if (!this->m_typeData->CanHighlight()) {
+    if (HiddenGameObject(this->m_obj->m_entryID) || !this->m_typeData->CanHighlight()) {
         return 0;
     }
 

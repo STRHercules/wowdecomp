@@ -15,6 +15,9 @@ inline int ShipIndex(uint32_t entry) {
 
 inline ShipRig g_shipRigs[30];
 
+// Set by the Foundation extension: is this point (hull space, yards) over the hull's deck? Keeps a jump aboard.
+inline bool (*g_overDeck)(uint32_t entry, float x, float y, float z) = nullptr;
+
 inline ShipRig* HelmRig(uint64_t guid, uint8_t seat) {
     int index = ShipIndex(uint32_t((guid >> 24) & 0xffffff));
     if (seat || index < 0 || (guid >> 48 & 0xf0f0) != 0xf050 || !g_shipRigs[index].active)

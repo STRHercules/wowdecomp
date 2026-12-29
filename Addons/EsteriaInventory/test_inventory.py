@@ -214,6 +214,7 @@ assert(used[2] == 99 and tile:GetParent():GetID() == 2 and tile.count == 3, "con
 do
   local did, useItem = {}, UseContainerItem
   UseContainerItem = function(bag, slot) did[#did + 1] = "use" .. bag .. ":" .. slot end
+  EsteriaInventory_TargetItem = function(bag, slot) did[#did + 1] = "target" .. bag .. ":" .. slot end
   CastSpellByName = function(name) did[#did + 1] = name; targeting = true end
   local function over(label)
     for _, f in ipairs(frames) do
@@ -231,7 +232,7 @@ do
   local row = tile.row
   tile.row = setmetatable({ inventoryType = 13, quality = 3 }, { __index = row })
   did = {}; choose("Disenchant")
-  assert(did[1] == "Disenchant" and did[2] == "use2:5", "menu Disenchant should cast, then pick the item")
+  assert(did[1] == "Disenchant" and did[2] == "target2:5", "menu Disenchant should cast, then pick the item")
   tile.row = setmetatable({ digital = true }, { __index = row }); inv:OpenMenu(tile)
   assert(not over("Use"), "a stored item is used by the server")
   CloseDropDownMenus(); tile.row, UseContainerItem = row, useItem
@@ -240,13 +241,13 @@ IsControlKeyDown = function() return true end; press("RightButton"); IsControlKe
 assert(used[3] == 99 and #handled == 0, "ctrl-click should stay with the addon (dress up)")
 -- A spell waiting for an item (Disenchant) takes a stored item out and is then pointed at it in the bag.
 do
-  local physical, useItem, spent = inv.Physical, UseContainerItem
+  local physical, target, spent = inv.Physical, EsteriaInventory_TargetItem
   inv.Physical = function(_, row, fn) spent = row.guid; fn(1, 4) end
-  UseContainerItem = function(bag, slot) spent = spent .. ":" .. bag .. ":" .. slot end
+  EsteriaInventory_TargetItem = function(bag, slot) spent = spent .. ":" .. bag .. ":" .. slot end
   local row = tile.row; tile.row = setmetatable({ guid = 9, digital = true }, { __index = row })
   targeting = true; press("LeftButton"); targeting = false
   assert(spent == "9:1:4", "a targeting spell should reach the withdrawn item")
-  tile.row, inv.Physical, UseContainerItem = row, physical, useItem
+  tile.row, inv.Physical, EsteriaInventory_TargetItem = row, physical, target
 end
 -- Dragging. A stored item has no cursor item: it leaves storage only for a frame that accepts it, then lands there.
 local sent, put = {}, {}

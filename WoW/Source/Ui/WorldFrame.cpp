@@ -56,6 +56,7 @@
 #include "WoW/Source/Object/ObjectClient/DynamicObject_C.h"
 #include "WoW/Source/Object/ObjectClient/Effect_C.h"
 #include "WoW/Source/Object/ObjectClient/GameObject_C.h"
+#include "WoW/Source/Object/ObjectClient/HiddenObjects.h"
 #include "WoW/Source/Object/ObjectClient/Missile_C.h"
 #include "WoW/Source/Object/ObjectClient/Player_C.h"
 #include "WoW/Source/Object/ObjectClient/Unit_C.h"
@@ -1654,6 +1655,12 @@ void CGWorldFrame::UpdateObject(CGObject_C* object, uint32_t flags) {
     int32_t a3 = 0;
     object->ShouldRender(flags, render, a3);
     int32_t visible = render || a3 ? 0 : 1;
+
+    // Not in the original: Battlemon switched off.
+    if (((object->m_obj->m_type & TYPEMASK_UNIT) && HiddenCreature(object->m_obj->m_entryID))
+        || ((object->m_obj->m_type & TYPEMASK_GAMEOBJECT) && HiddenGameObject(object->m_obj->m_entryID))) {
+        visible = 0;
+    }
 
     object->PreAnimate(this);
 

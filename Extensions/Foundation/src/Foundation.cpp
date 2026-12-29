@@ -573,4 +573,5 @@ class FoundationRender : public RenderScript {
 void AddFoundationExtension() {
     new FoundationRender();
     CMap::s_extraFacets = ExtraFacets;
+    g_overDeck = OverDeck;
 }

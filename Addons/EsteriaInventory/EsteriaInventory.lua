@@ -715,7 +715,7 @@ function Inv:OpenMenu(tile)
     if bank then return end
     if not row.digital then placeOver(useOver, row.inventoryType > 0 and "Equip" or "Use", row.bag, row.slot) end
     placeOver(disenchantOver, "Disenchant", 0, 0, function()
-        if SpellIsTargeting() then I:Physical(row, function(bag, slot) UseContainerItem(bag, slot) end) end
+        if SpellIsTargeting() then I:Physical(row, EsteriaInventory_TargetItem) end
     end)
 end
 
@@ -740,7 +740,7 @@ local function click(self, mouse)
     if I.scope == 2 then return guildClick(self, mouse) end
     -- A spell waiting for an item (Disenchant, an enchant, a sharpening stone) needs a carried one.
     if row and I.view ~= 1 and SpellIsTargeting() and SpellCanTargetItem() then
-        I:Physical(row, function(bag, slot) UseContainerItem(bag, slot) end)
+        I:Physical(row, EsteriaInventory_TargetItem)
         return
     end
     if CursorHasItem() and (not row or row.digital or I.dragFrom) then I:DropCursor(self); return end

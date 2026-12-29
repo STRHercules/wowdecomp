@@ -7,6 +7,7 @@
 #include "WoW/Source/Object/CMoveSpline.h"
 #include "WoW/Source/Object/Movement.h"
 #include "WoW/Source/Object/ObjectClient/GameObject_C.h"
+#include "WoW/Source/Object/ObjectClient/ShipRig.h"
 #include "WoW/Source/Object/ObjectClient/Unit_C.h"
 #include "WoW/Source/Object/ObjectClient/Vehicle_C.h"
 #include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
@@ -124,6 +125,11 @@ int32_t MovementInsideTransport(WOWGUID transport, const C3Vector& point) {
 
     if (!object) {
         return 0;
+    }
+
+    // Not in the original (Esteria): a player ship is a unit, which never contains a point, so a jump left the ship.
+    if ((object->m_obj->m_type & TYPEMASK_UNIT) && g_overDeck) {
+        return g_overDeck(object->m_obj->m_entryID, point.x, point.y, point.z);
     }
 
     return object->IsPointInside(point);

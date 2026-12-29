@@ -151,6 +151,11 @@ function GetFactionInfo(i)
 end
 function ExpandFactionHeader(i) assert(visibleReps()[i][1] == "Wrath"); expandedWrath = true end
 function IsFactionInactive() return false end
+sent = {}
+function SendAddonMessage(prefix, msg, kind, to) assert(kind == "WHISPER" and to == UnitName("player")); sent[#sent + 1] = prefix .. ":" .. msg end
+function EasyMenu(m) menu = m end
+function strsplit(sep, s) local out = {}; for v in (s .. sep):gmatch("(.-)" .. sep) do out[#out + 1] = v end; return unpack(out) end
+UIErrorsFrame = { AddMessage = function(_, t) uiError = t end }
 
 -- Skills and currency.
 function ExpandSkillHeader() end
@@ -216,7 +221,21 @@ assert(#cur == 1 and cur[1].icon == "badge-icon" and cur[1].count == 34, "curren
 
 -- Paint every tab and side panel.
 for _, side in ipairs({ "Stats", "Titles", "Gear sets" }) do T.selected.side = side; T.refresh() end
-T.selected.faction = "Kirin Tor"; EsteriaCharacter_Toggle("Reputation")
+T.selected.faction = "Kirin Tor"; EsteriaCharacter_Toggle("Reputation"); T.refresh(); T.refresh()
+assert(#sent == 1 and sent[1] == "ESTREP:info\tKirin Tor", "asks the server once per selected faction")
+local function named(text)
+  for _, f in ipairs(frames) do
+    local l = rawget(f, "label")
+    if l and rawget(l, "text") == text and f:IsShown() then return f end
+  end
+end
+local event = frame:GetScript("OnEvent")
+event(frame, "CHAT_MSG_ADDON", "OTHER", "info\tKirin Tor\t9\t9"); event(frame, "CHAT_MSG_ADDON", "ESTREP", "info\tKirin Tor\t600\t50")
+T.refresh(); named("Make token").scripts.OnClick()
+assert(#menu == 6 and not menu[3].disabled and menu[4].disabled, "only amounts the account can spare")
+menu[3].func(); assert(sent[2] == "ESTREP:make\tKirin Tor\t500")
+event(frame, "CHAT_MSG_ADDON", "ESTREP", "err\tNo room"); assert(uiError == "No room")
+event(frame, "UPDATE_FACTION"); T.refresh(); assert(sent[3] == sent[1], "asks again when reputation changes")
 -- A capped skill links to the Ascendant window, when that addon is there; other skills never do.
 local function ascendantButton()
   for _, f in ipairs(frames) do

@@ -917,6 +917,28 @@ local function paintRail(p, groups, total, allLabel)
     end
 end
 
+-- Reputation tokens (EsteriaWoW mod-esteria-reputation): the server says how much can be taken out and banks what is
+-- earned past Exalted.
+local TOKENS = { 100, 500, 1000, 5000, 10000 }
+local tokens = { info = {} }
+
+local function askTokens(...) SendAddonMessage("ESTREP", table.concat({ ... }, "\t"), "WHISPER", UnitName("player")) end
+
+local function tokenMenu(name)
+    local menu = { { text = name .. " token", isTitle = true, notCheckable = true } }
+    for _, amount in ipairs(TOKENS) do
+        menu[#menu + 1] = { text = ("%d reputation"):format(amount), notCheckable = true,
+                            disabled = amount > tokens.info[name].free, func = function() askTokens("make", name, amount) end }
+    end
+    return menu
+end
+
+function tokens.Receive(msg)
+    local kind, a, free, banked = strsplit("\t", msg)
+    if kind == "info" then tokens.info[a] = { free = tonumber(free) or 0, banked = tonumber(banked) or 0 }; dirty = true
+    elseif kind == "err" then UIErrorsFrame:AddMessage(a, 1, 0.1, 0.1) end
+end
+
 local function buildReputation(p)
     local middle = buildList(p, "Search factions")
     p.railHead:SetText("GROUPS")
@@ -945,7 +967,11 @@ local function paintReputation(p)
     d:Begin()
     d.icon.tex:SetTexture("Interface\\Icons\\INV_Misc_Tournaments_Banner_Human")
     ES.Tint(d.icon.lines, standingColor(e.standing), 1)
-    d.title:SetText(e.name); d.sub:SetText(e.group)
+    if tokens.asked ~= e.name then tokens.asked = e.name; askTokens("info", e.name) end
+    local token = tokens.info[e.name] or { free = 0, banked = 0 }
+    d.title:SetText(e.name)
+    d.sub:SetText(e.group .. (token.free > 0 and ("  ·  %d can go into tokens"):format(token.free) or "") ..
+        (token.banked > 0 and ("  ·  %d banked past Exalted"):format(token.banked) or ""))
     d.pill:Set(_G["FACTION_STANDING_LABEL" .. (e.standing or 4)] or "", standingColor(e.standing))
     local span = math.max(1, (e.high or 1) - (e.low or 0))
     d:Bar(((e.value or 0) - (e.low or 0)) / span, standingColor(e.standing),
@@ -960,6 +986,10 @@ local function paintReputation(p)
             if IsFactionInactive(e.index) then SetFactionActive(e.index) else SetFactionInactive(e.index) end
             dirty = true
         end, IsFactionInactive ~= nil },
+        { "Make token", function()
+            tokens.frame = tokens.frame or CreateFrame("Frame", "EsteriaCharacterTokenMenu", UIParent, "UIDropDownMenuTemplate")
+            EasyMenu(tokenMenu(e.name), tokens.frame, "cursor", 0, 0, "MENU")
+        end, token.free >= TOKENS[1] },
     })
 end
 
@@ -1432,10 +1462,16 @@ local function build()
                           "UNIT_ATTACK_POWER", "UNIT_RANGED_ATTACK_POWER", "UNIT_ATTACK", "UNIT_ATTACK_SPEED", "UNIT_DAMAGE",
                           "COMBAT_RATING_UPDATE", "PLAYER_DAMAGE_DONE_MODS", "UPDATE_INVENTORY_DURABILITY", "UNIT_MODEL_CHANGED",
                           "SKILL_LINES_CHANGED", "UPDATE_FACTION", "CURRENCY_DISPLAY_UPDATE", "KNOWN_TITLES_UPDATE",
-                          "EQUIPMENT_SETS_CHANGED", "PLAYER_LEVEL_UP", "PLAYER_MONEY", "UNIT_NAME_UPDATE", "GET_ITEM_INFO_RECEIVED" }) do
+                          "EQUIPMENT_SETS_CHANGED", "PLAYER_LEVEL_UP", "PLAYER_MONEY", "UNIT_NAME_UPDATE", "GET_ITEM_INFO_RECEIVED",
+                          "CHAT_MSG_ADDON" }) do
         frame:RegisterEvent(ev)
     end
-    frame:SetScript("OnEvent", function(_, event, unit)
+    frame:SetScript("OnEvent", function(_, event, unit, msg)
+        if event == "CHAT_MSG_ADDON" then
+            if unit == "ESTREP" then tokens.Receive(msg) end
+            return
+        end
+        if event == "UPDATE_FACTION" then tokens.asked = nil end
         if event == "UNIT_MODEL_CHANGED" and unit == "player" and panes.Character then panes.Character.model:SetUnit("player") end
         dirty = true
     end)

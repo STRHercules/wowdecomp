@@ -194,10 +194,8 @@ local function buildLock()
     local box = panel(UIParent, 448, 416)
     box:SetFrameStrata("DIALOG"); box:SetPoint("CENTER"); box:EnableMouse(true)
     band(box, 92, 0.65, 0.28, 0.08)
-    heading(box, "Breaking & Entering", 18):SetPoint("TOP", 0, -16)
-    local warning = ES.Text(box, 12, ES.TEXT)
-    warning:SetPoint("TOP", 0, -44)
-    warning:SetText("Opening this private home adds 12 city points.")
+    box.title = heading(box, "", 18); box.title:SetPoint("TOP", 0, -16)
+    box.warning = ES.Text(box, 12, ES.TEXT); box.warning:SetPoint("TOP", 0, -44)
     local dial = CreateFrame("Button", nil, box)
     dial:SetSize(256, 256); dial:SetPoint("TOP", 0, -62)
     local function layer(name, level)
@@ -225,7 +223,7 @@ local function buildLock()
         local left = math.ceil(self.expires - now)
         if left ~= self.left then
             self.left = left
-            self.info:SetText(string.format("Lockpicks in bags: %d     /     %ds remaining", self.picks, left))
+            self.info:SetText(string.format("Lockpicks: %d     /     %ds remaining", self.picks, left))
         end
         if self.held then
             if not IsMouseButtonDown("LeftButton") then releasePick(); return end
@@ -267,13 +265,16 @@ if EsteriaHousing_GetCommerce and EsteriaHousing_Commerce then
             if lock then lock:Hide() end
             return
         end
-        local kind, verb, nonce, value, seconds = strsplit("\t", EsteriaHousing_GetCommerce())
+        local kind, verb, nonce, value, seconds, prison = strsplit("\t", EsteriaHousing_GetCommerce())
         if kind ~= "pick" then return end
         if verb == "open" then
             lock = lock or buildLock()
             lock.nonce, lock.picks, lock.angle = nonce, tonumber(value), 90
             lock.held, lock.waiting, lock.left = false, false, nil
             lock.expires = GetTime() + tonumber(seconds)
+            lock.title:SetText(prison == "1" and "PRISON BREAK" or "BREAKING & ENTERING")
+            lock.warning:SetText(prison == "1" and "Six tries. Escaping adds 30 city points to your open charges."
+                or "Opening this private home adds 12 city points.")
             lock.hint:SetText("Aim above the keyhole. Hold left click. Release if it binds.")
             lock:Show()
         elseif lock and verb == "close" then

@@ -66,6 +66,7 @@ const Retail::MountSkin* EsteriaMountSkin(uint32_t display); // CharacterCompone
 #include "WoW/Source/Object/ObjectClient/Corpse_C.h"
 #include "WoW/Source/Object/ObjectClient/Effect_C.h"
 #include "WoW/Source/Object/ObjectClient/GameObject_C.h"
+#include "WoW/Source/Object/ObjectClient/HiddenObjects.h"
 #include "WoW/Source/Object/ObjectClient/Item_C.h"
 #include "WoW/Source/Object/ObjectClient/Missile_C.h"
 #include "WoW/Source/Object/ObjectClient/Movement_C.h"
@@ -3655,6 +3656,11 @@ void CGUnit_C::ObjectNameVisibilityChanged() {
 // VERIFY: 928c5d8c manual
 // OFFSET: 0x0071A390
 int32_t CGUnit_C::CanHighlight() const {
+    // Not in the original: Battlemon switched off.
+    if (HiddenCreature(this->m_obj->m_entryID)) {
+        return 0;
+    }
+
     CGUnitData* data = this->m_unit;
 
     if (data->m_unitFieldFlags & 0x2000000) {
@@ -10033,6 +10039,11 @@ bool CGUnit_C::IsDeadOrGhost() const {
 // VERIFY: 32c13bf7 auto
 // OFFSET: 0x0071A3F0
 CreatureSoundDataRec* CGUnit_C::GetSoundData() const {
+    // Not in the original: Battlemon switched off.
+    if (HiddenCreature(this->m_obj->m_entryID)) {
+        return nullptr;
+    }
+
     if (this->m_soundDataOverride) {
         return this->m_soundDataOverride;
     }
@@ -11444,7 +11455,7 @@ void CGUnit_C::PostInit(uint32_t time, const CClientObjCreate& create, bool reen
         }
     }
 
-    this->m_mountDisplayId = this->m_unit->m_unitFieldMountdisplayid;
+    this->m_mountDisplayId = ShownMountDisplay(this->m_unit->m_unitFieldMountdisplayid);
 
     CreatureModelDataRec* modelData = this->m_modelData;
     this->m_footprintTextureId = modelData->m_footprintTextureID;
@@ -22118,7 +22129,7 @@ void CGUnit_C::SetNamePlateFocus(const C2Vector& position) {
 // VERIFY: 5739ef94 manual
 // OFFSET: 0x0072B060
 int32_t CGUnit_C::ShouldShowNamePlate(CGWorldFrame* worldFrame, C3Vector* position) {
-    if (this->m_unit->m_unitFieldHealth <= 0) {
+    if (this->m_unit->m_unitFieldHealth <= 0 || HiddenCreature(this->m_obj->m_entryID)) {
         return 0;
     }
 
@@ -23393,6 +23404,10 @@ void CGUnit_C::PostShutdown() {
 // VERIFY: dc577adb manual
 // OFFSET: 0x00723A50
 void CGUnit_C::FootstepAnimEventHit(const C3Vector* position, int32_t left) {
+    if (HiddenCreature(this->m_obj->m_entryID)) {
+        return;
+    }
+
     if (this->m_unit->m_unitFieldPetnumber || (this->m_movement->m_flags & 0x40000000) || (this->m_unit->m_unitFieldBytes1[2] & 0x2) || this->GetTransportGUID()) {
         return;
     }
@@ -24070,6 +24085,7 @@ void CGUnit_C::NPCFlagChanged(uint32_t oldFlags) {
 // VERIFY: dacfedb2 manual
 // OFFSET: 0x00740450
 void CGUnit_C::OnMountDisplayChanged(int32_t displayId) {
+    displayId = ShownMountDisplay(displayId);
     int32_t current = this->m_mountDisplayId;
 
     if (displayId == current) {
