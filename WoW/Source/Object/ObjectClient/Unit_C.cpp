@@ -15348,13 +15348,21 @@ void CGUnit_C::OnAuraUpdate(CDataStore* msg, bool updateAll) {
     Script_SendUniqueSignal(this->m_obj->m_guid, SCRIPT_EVENT_UNIT_AURA);
 }
 
-static bool UsesEtherealSheatheSync(const CGUnit_C* unit) {
+// Weapons change sockets on the sheathe animation's $SHL/$SHR events. Ethereals miss them, and some converted bodies
+// (Mechagnome, Venthyr, Vrykul female) have none, which left weapons and shields on the back.
+static bool UsesSheatheSync(const CGUnit_C* unit) {
 #if defined(WOWDECOMP_RETAIL_ASSETS)
-    return (unit->m_obj->m_type & TYPEMASK_PLAYER)
-        && Retail::Ethereal::Race(unit->m_unit->m_unitFieldBytes0[0])
-        && unit->m_characterComponent && unit->m_worldModel
-        && unit->m_worldModel == unit->m_characterComponent->m_data.m_model
-        && RetailRaceActive(unit->m_characterComponent);
+    if (!(unit->m_obj->m_type & TYPEMASK_PLAYER) || !unit->m_characterComponent || !unit->m_worldModel
+        || unit->m_worldModel != unit->m_characterComponent->m_data.m_model) {
+        return false;
+    }
+
+    if (Retail::Ethereal::Race(unit->m_unit->m_unitFieldBytes0[0])) {
+        return RetailRaceActive(unit->m_characterComponent);
+    }
+
+    return unit->m_worldModel->IsLoaded(0, 0)
+        && !(unit->m_worldModel->SequenceFiresEvent(89, 0x4C485324) && unit->m_worldModel->SequenceFiresEvent(90, 0x4C485324));
 #else
     return false;
 #endif
@@ -15363,7 +15371,7 @@ static bool UsesEtherealSheatheSync(const CGUnit_C* unit) {
 // VERIFY: 80b6ec9d manual
 // OFFSET: 0x00736D30
 void CGUnit_C::SetSheatheState(uint32_t showWeapons, int32_t instant, int32_t noSend) {
-    const bool syncAttachments = UsesEtherealSheatheSync(this);
+    const bool syncAttachments = UsesSheatheSync(this);
     if (this->IsPlayingWeaponAnim()) {
         showWeapons = CGUnit_C::ResolveSheathState(showWeapons, this->GetAppearanceItem(0, false), this->GetAppearanceItem(1, false));
     }
@@ -15390,6 +15398,11 @@ void CGUnit_C::SetSheatheState(uint32_t showWeapons, int32_t instant, int32_t no
 
     if (!this->m_worldModel) {
         return;
+    }
+
+    // Venthyr and Vrykul female lack a sheathe animation: swap at once instead of playing a fallback.
+    if (syncAttachments && (!this->m_worldModel->HasSequence(89) || !this->m_worldModel->HasSequence(90))) {
+        instant = 1;
     }
 
     if (instant) {
@@ -16657,8 +16670,8 @@ void CGUnit_C::ExchangeSheathedWeapon(const C3Vector* position, uint32_t hand, u
     uint32_t state;
     bool sheathe;
 
-    // An old callback must not reverse a completed Ethereal draw after its transient animation flags change.
-    if (UsesEtherealSheatheSync(this) && this->m_sheatheState <= 1) {
+    // An old callback must not reverse a completed synchronized draw after its transient animation flags change.
+    if (UsesSheatheSync(this) && this->m_sheatheState <= 1) {
         state = this->m_sheatheState;
         sheathe = state == 0;
     } else if ((flag & this->m_animationState) && (state = this->m_sheatheState) != 0) {

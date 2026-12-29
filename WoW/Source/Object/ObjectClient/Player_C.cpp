@@ -8249,7 +8249,10 @@ void CGPlayer_C::ToggleSheathe() {
         int32_t hasSheathe = model->HasSequence(90);
         int32_t hasUnsheathe = model->HasSequence(89);
 
-        if (!hasSheathe || !hasUnsheathe || !model->HasBone(3) || !model->HasBone(2)) {
+        // A player body without the animations still swaps, instantly (see SetSheatheState).
+        bool playerBody = this->m_characterComponent && this->m_characterComponent->m_data.m_model == model;
+
+        if (((!hasSheathe || !hasUnsheathe) && !playerBody) || !model->HasBone(3) || !model->HasBone(2)) {
             return;
         }
 

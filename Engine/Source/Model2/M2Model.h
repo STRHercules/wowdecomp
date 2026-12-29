@@ -259,6 +259,7 @@ class CM2Model {
     uint32_t GetEventSequenceTime(uint32_t sequenceId, uint32_t eventId);
     int32_t HasAttachment(uint32_t id);
     int32_t HasEvent(uint32_t id);
+    bool SequenceFiresEvent(uint32_t sequenceId, uint32_t eventId);
     void LoadSequence(uint32_t id);
     void PickRandomSequenceVariation(uint32_t* variation, uint16_t* sequenceIndex);
     M2SequenceFallback* SequenceFallbackById(M2SequenceFallback* result, uint32_t id);

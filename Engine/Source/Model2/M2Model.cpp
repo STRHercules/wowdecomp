@@ -2223,6 +2223,30 @@ int32_t CM2Model::HasEvent(uint32_t id) {
     return 0;
 }
 
+// NOT IN BINARY. Whether playing a sequence (or the fallback SetBoneSequence picks for it) reaches a key of the event.
+bool CM2Model::SequenceFiresEvent(uint32_t sequenceId, uint32_t eventId) {
+    if (!(this->m_fFlags & 1)) {
+        this->WaitForLoad(nullptr);
+    }
+
+    M2Data* data = this->m_shared->m_data;
+    M2SequenceFallback fallback;
+    this->SequenceFallbackById(&fallback, sequenceId);
+    uint32_t index = ProbeSequenceIndex(data, fallback.m_id);
+
+    for (uint32_t i = 0; i < data->m_events.m_count; i++) {
+        if (data->m_events[i].m_eventId == eventId) {
+            M2Array<uint32_t>* times = data->m_events[i].TimesForSequence(index);
+
+            if (times && times->m_count) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 // VERIFY: 9984810c manual
 // OFFSET: 0x00827670
 int32_t CM2Model::FindEvent(uint32_t id, C3Vector** position, uint16_t* bone) {
