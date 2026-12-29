@@ -824,9 +824,12 @@ void CGlueMgr::SetScreen(const char* screen) {
     FrameScript_SignalEvent(GLUE_EVENT_SET_GLUE_SCREEN, "%s", screen);
 }
 
+int32_t InnWarmIdle(const void* data, void* param);     // CharacterSelection.cpp: loads the inn ahead
+
 // VERIFY: d3e9c694 manual
 // OFFSET: 0x004D82C0
 void CGlueMgr::UpdateCurrentScreen(const char* screen) {
+    EventUnregister(EVENT_ID_IDLE, InnWarmIdle);
     if (!SStrCmpI(CGlueMgr::m_currentScreen, "charselect", STORM_MAX_STR)) {
         CCharacterSelection::OnHide();
     } else if (!SStrCmpI(CGlueMgr::m_currentScreen, "charcreate", STORM_MAX_STR)) {
@@ -839,6 +842,8 @@ void CGlueMgr::UpdateCurrentScreen(const char* screen) {
         EventRegisterEx(EVENT_ID_IDLE, CCharacterSelection::Idle, nullptr, 0.0f);
     } else if (!SStrCmpI(CGlueMgr::m_currentScreen, "charcreate", STORM_MAX_STR)) {
         EventRegisterEx(EVENT_ID_IDLE, CCharacterCreation::Idle, nullptr, 0.0f);
+    } else if (!SStrCmpI(CGlueMgr::m_currentScreen, "login", STORM_MAX_STR)) {
+        EventRegisterEx(EVENT_ID_IDLE, InnWarmIdle, nullptr, 0.0f);
     }
 }
 

@@ -1,6 +1,7 @@
 """Appends the character select skin (select_skin.lua) and the Legacy window (Addons/EsteriaLegacy, with the style
 kit) to the client's GlueXML CharacterSelect.lua. The Legacy window needs a Wow.exe with GetLegacyGlueData /
-LegacyGlueLearn; on an older exe it stays off (no button).
+LegacyGlueLearn, the Living Inn window (inn_window.lua) one with InnGetSetting / InnSetSetting / InnCamera; on an older
+exe they stay off (no button).
 
 Default is a dry run that writes the patched files to --stage. With --apply it rewrites Data\\patch-Z.MPQ and
 Data\\enUS\\patch-enUS-Z.MPQ (close the game first). --restore puts the stock files saved in
@@ -23,6 +24,7 @@ ARCHIVES = (Path("Data") / "patch-Z.MPQ", Path("Data") / "Patch-ZzzzzzzzEthereal
 MARKER = "-- Character select skin (wowdecomp)"
 SKIN = HERE / "select_skin.lua"
 STYLE = HERE / "esteria_style.lua"
+INN = HERE / "inn_window.lua"
 LEGACY = HERE.parents[2] / "Addons" / "EsteriaLegacy" / "EsteriaLegacy.lua"
 STOCK = HERE / "backup" / "charselect-stock"
 
@@ -37,7 +39,10 @@ def patch(text):
     legacy = ("\n-- Esteria Legacy (wowdecomp Addons/EsteriaLegacy)\n"
               + STYLE.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip() + "\n"
               + "if type(GetLegacyGlueData) == \"function\" then (function()\n"
-              + LEGACY.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip() + "\nend)(); end\n")
+              + LEGACY.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip() + "\nend)(); end\n"
+              + "\n-- Living Inn window (wowdecomp Tools/RetailAssets/glue/inn_window.lua)\n"
+              + "if type(InnGetSetting) == \"function\" then (function()\n"
+              + INN.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip() + "\nend)(); end\n")
     return (text + "\n" + skin.rstrip("\n") + "\n" + legacy).replace("\n", nl)
 
 

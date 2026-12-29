@@ -15,12 +15,14 @@
 #include <algorithm>
 #include <atomic>
 #include <charconv>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <thread>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -1125,6 +1127,85 @@ bool CascSource::MatchesBuild(const std::string& product, const std::string& bui
 {
     std::lock_guard<std::mutex> lock(m_impl->mutex);
     return m_impl->configured && m_impl->product == product && m_impl->build == build && m_impl->locale == locale;
+}
+
+namespace {
+struct Ahead {
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::vector<std::string> queue;
+    std::string current;      // being read now
+    bool drop = false;        // nobody wants `current` any more
+    std::map<std::string, std::vector<uint8_t>> done;
+    std::thread thread;
+    bool running = false;
+};
+Ahead& AheadState() { static auto* state = new Ahead; return *state; }     // never destroyed: the thread may outlive the statics
+
+void AheadRun() {
+    auto& a = AheadState();
+    std::unique_lock<std::mutex> lock(a.mutex);
+    while (!a.queue.empty()) {
+        a.current = a.queue.front();
+        a.queue.erase(a.queue.begin());
+        a.drop = false;
+        lock.unlock();
+        std::vector<uint8_t> bytes;
+        std::string error;
+        const bool read = SourceForPath(a.current.c_str()).Read(a.current.c_str(), bytes, error);     // a failure is reported when it is opened
+        lock.lock();
+        if (read && a.drop) SourceForPath(a.current.c_str()).ReleaseModel(a.current.c_str());
+        else if (read) a.done[a.current] = std::move(bytes);
+        a.current.clear();
+        a.changed.notify_all();
+    }
+    a.running = false;
+}
+}
+
+void ReadAhead(const std::string& name) {
+    auto& a = AheadState();
+    const std::string key = Normalize(name);
+    std::lock_guard<std::mutex> lock(a.mutex);
+    if (key == a.current || a.done.count(key) || std::find(a.queue.begin(), a.queue.end(), key) != a.queue.end()) return;
+    a.queue.push_back(key);
+    if (a.running) return;
+    if (a.thread.joinable()) a.thread.join();     // it has left its loop
+    a.running = true;
+    a.thread = std::thread(AheadRun);
+}
+
+bool ReadingAhead(const std::string& name) {
+    auto& a = AheadState();
+    const std::string key = Normalize(name);
+    std::lock_guard<std::mutex> lock(a.mutex);
+    return key == a.current || std::find(a.queue.begin(), a.queue.end(), key) != a.queue.end();
+}
+
+bool TakeReadAhead(const char* name, std::vector<uint8_t>& bytes) {
+    auto& a = AheadState();
+    const std::string key = Normalize(name ? name : "");
+    std::unique_lock<std::mutex> lock(a.mutex);
+    const auto queued = std::find(a.queue.begin(), a.queue.end(), key);
+    if (queued != a.queue.end()) a.queue.erase(queued);
+    a.changed.wait(lock, [&] { return a.current != key || key.empty(); });
+    const auto found = a.done.find(key);
+    if (found == a.done.end()) return false;
+    bytes = std::move(found->second);
+    a.done.erase(found);
+    return true;
+}
+
+void ReadAheadStop(bool wait) {
+    auto& a = AheadState();
+    std::unique_lock<std::mutex> lock(a.mutex);
+    a.queue.clear();
+    a.drop = true;
+    for (const auto& left : a.done) SourceForPath(left.first.c_str()).ReleaseModel(left.first.c_str());
+    a.done.clear();
+    if (!wait || !a.thread.joinable()) return;
+    lock.unlock();
+    a.thread.join();
 }
 
 void SetPackedAssetReader(PackedAssetReader reader)

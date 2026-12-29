@@ -3,6 +3,8 @@
 #include "WoW/Common/ComponentCore/UprightUndead.h"
 #include "WoW/Common/ComponentCore/EsteriaAppearance.h"
 #include "CharacterSelection.h"
+#include "InnCollide.h"
+#include "Engine/Source/Frame/CSimpleEditBox.h"
 #include <cmath>
 #include <algorithm>
 #include <cstdlib>
@@ -12,9 +14,12 @@
 #include <chrono>
 #include <thread>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <sys/stat.h>
+#include "Engine/Source/Model2/M2Cache.h"
+#include "Engine/Source/Retail/CascSource.h"
 #include "Engine/Source/Base/Handle.h"
 #include "Engine/Source/Services/Camera.h"
 #include "Engine/Source/Services/CameraInt.h"
@@ -96,10 +101,13 @@ float s_selectZoom = 0.0f;
 float s_selectPanX = 0.0f;
 float s_selectPanY = 0.0f;
 CCamera* s_selectCamera = nullptr;
+// While the inn is on, right-drag looks around and the wheel moves its camera; false = inn off, use the old zoom and pan.
+bool InnCameraInput(float turn, float tilt, float wheel);
 }
 
 void CCharacterSelection::ZoomCamera(float delta) {
     if (std::isfinite(delta)) {
+        if (InnCameraInput(0.0f, 0.0f, delta)) return;
         s_selectZoom = std::clamp(s_selectZoom + delta / 12.0f, 0.0f, 1.0f);
         if (s_selectZoom < 0.0001f) s_selectZoom = 0.0f;
     }
@@ -107,6 +115,7 @@ void CCharacterSelection::ZoomCamera(float delta) {
 
 void CCharacterSelection::PanCamera(float dx, float dy) {
     if (!std::isfinite(dx) || !std::isfinite(dy)) return;
+    if (InnCameraInput(dx, dy, 0.0f)) return;
     s_selectPanX = std::clamp(s_selectPanX - dx, -1.0f, 1.0f);
     s_selectPanY = std::clamp(s_selectPanY - dy, -1.0f, 1.0f);
 }
@@ -616,21 +625,13 @@ std::map<std::string, std::string>& InnCastFileSettings() {
     return settings;
 }
 
-void InnCastReloadFile() {
-    static uint32_t lastCheck = 0;
-    static long long lastStamp = -2;
-    const uint32_t now = OsGetAsyncTimeMs();
-    if (lastCheck && now - lastCheck < 500) return;
-    lastCheck = now;
+// The player's own choices (the Living Inn window) win over InnCast.cfg. In WTF, because the launcher publishes and replaces files outside it.
+const char* const s_innPlayerFile = "WTF/InnPlayer.cfg";
+std::map<std::string, std::string> s_innPlayer;
+bool s_innReloadNow = false;
 
-    struct _stat64 info;
-    const long long stamp = _stat64("InnCast.cfg", &info) == 0 ? static_cast<long long>(info.st_mtime) * 1000003LL + static_cast<long long>(info.st_size) : -1;
-    if (stamp == lastStamp) return;
-    lastStamp = stamp;
-    InnCastFileSettings().clear();
-    if (stamp < 0) return;
-
-    std::ifstream file("InnCast.cfg");
+void InnCastReadFile(const char* path, std::map<std::string, std::string>& settings) {
+    std::ifstream file(path);
     std::string line;
     while (std::getline(file, line)) {
         const size_t hash = line.find('#');
@@ -645,9 +646,33 @@ void InnCastReloadFile() {
         };
         const std::string key = trim(line.substr(0, eq));
         const std::string value = trim(line.substr(eq + 1));
-        if (!key.empty() && !value.empty()) InnCastFileSettings()[key] = value;
+        if (!key.empty() && !value.empty()) settings[key] = value;
     }
-    sExtensionMgr->Log("InnCast settings file read: %u entries", static_cast<uint32_t>(InnCastFileSettings().size()));
+}
+
+void InnCastReloadFile() {
+    static uint32_t lastCheck = 0;
+    static long long lastStamp[2] = { -2, -2 };
+    const uint32_t now = OsGetAsyncTimeMs();
+    if (!s_innReloadNow && lastCheck && now - lastCheck < 500) return;
+    lastCheck = now;
+
+    static const char* const files[2] = { "InnCast.cfg", s_innPlayerFile };
+    bool changed = s_innReloadNow;
+    s_innReloadNow = false;
+    for (int32_t i = 0; i < 2; i++) {
+        struct _stat64 info;
+        const long long stamp = _stat64(files[i], &info) == 0 ? static_cast<long long>(info.st_mtime) * 1000003LL + static_cast<long long>(info.st_size) : -1;
+        if (stamp != lastStamp[i]) changed = true;
+        lastStamp[i] = stamp;
+    }
+    if (!changed) return;
+    InnCastFileSettings().clear();
+    s_innPlayer.clear();
+    InnCastReadFile(files[0], InnCastFileSettings());
+    InnCastReadFile(files[1], s_innPlayer);
+    for (const auto& own : s_innPlayer) InnCastFileSettings()[own.first] = own.second;
+    sExtensionMgr->Log("InnCast settings files read: %u entries, %u of them the player's", static_cast<uint32_t>(InnCastFileSettings().size()), static_cast<uint32_t>(s_innPlayer.size()));
 }
 
 float InnCastEnvFloat(const char* name, float fallback) {
@@ -691,13 +716,9 @@ int32_t InnCastShown() {
     return listed < kInnMax ? listed : kInnMax;
 }
 
-// Entrance plan (cold-start crash mitigation + life in the room): only the first WOW_INN_CAST_START (15) characters are built when the select opens;
-// the rest are built ONE at a time, WOW_INN_CAST_TRICKLE_MS (4000) apart, and each enters through an entrance spot (see InnWalk.cfg SPOT=<id> entrance).
-// WOW_INN_CAST_START=0 builds everything at once as before.
-int32_t InnCastStartCount(int32_t shown) {
-    const int32_t start = static_cast<int32_t>(InnCastEnvFloat("WOW_INN_CAST_START", 15.0f));
-    return (start > 0 && start < shown) ? start : shown;
-}
+// Until the room, its furniture and everybody who starts in it can be drawn, the interface keeps a cover over the 3D view (inn_window.lua asks InnReady).
+bool s_innSetUp = false;
+uint32_t s_innSetUpStart = 0, s_innSetUpChanged = 0, s_innSetUpLeft = 0;
 
 // WMO backdrop (see InnWmoBackdrop.h). WOW_INN_WMO=<path of the .wmo root> turns it on while the cast is on; the per-race backdrop model is then
 // pinned to the first one requested (so every character stands in the same place) and hidden, and the WMO is drawn in its space.
@@ -754,7 +775,7 @@ void InnWmoHook(CSimpleModel* simple) {
         InnWmo::Load(cfg, simple->GetScene());
     }
     const C44Matrix placement = InnWmo::Placement(cfg, anchor->m_worldTransform);
-    InnWmo::PlaceDoodads(cfg, placement, simple->GetScene(), CCharacterSelection::m_modelFrame->m_lightArray1, &CCharacterSelection::GenericLightingCallback);
+    InnWmo::PlaceDoodads(cfg, placement, simple->GetScene(), s_innSetUp ? 8 : 1000, CCharacterSelection::m_modelFrame->m_lightArray1, &CCharacterSelection::GenericLightingCallback);
     C3Vector cameraPos(0.0f, 0.0f, 0.0f);
     if (simple->m_camera) DataMgrGetCoord(simple->m_camera, 7, &cameraPos);   // same source RenderModelImpl hands to the scene's Animate
     const InnWmo::FadeSettings fade = InnFadeSettings();
@@ -890,28 +911,45 @@ uint32_t s_innComeStart = 0;
 int32_t s_innRotSeenSel = -2;
 bool InnComing(int32_t i) { return i >= 0 && i < kInnMax && s_innComing[i]; }
 
+// The player picked who lives in the inn (WOW_INN_STAY_NAMES) and wants nobody else (WOW_INN_CAST_ONLY=1). The selected character always comes in.
+bool InnCastOnlyChosen() { return InnCastEnvFloat("WOW_INN_CAST_ONLY", 0.0f) > 0.5f && !InnCastEnvString("WOW_INN_STAY_NAMES").empty(); }
+
 // Who never rotates out: the selected, the last played, the first WOW_INN_STAY_FIRST of the list, the names in WOW_INN_STAY_NAMES. Recomputed when the list order changes.
 void InnCastComputeStay(int32_t listed) {
     for (int32_t k = 0; k < kInnMax; k++) s_innStay[k] = false;
     auto stay = [&](int32_t i) { if (i >= 0 && i < listed) s_innStay[i] = true; };
-    stay(CCharacterSelection::s_selectionIndex);
-    if (g_lastCharacterIndexVar) stay(g_lastCharacterIndexVar->m_intValue);
-    const int32_t first = static_cast<int32_t>(InnCastEnvFloat("WOW_INN_STAY_FIRST", 6.0f));
-    for (int32_t i = 0; i < first; i++) stay(i);
     std::string names = InnCastEnvString("WOW_INN_STAY_NAMES");
+    if (!InnCastOnlyChosen()) stay(CCharacterSelection::s_selectionIndex);
+    if (names.empty()) {     // picked names replace the automatic choice
+        if (g_lastCharacterIndexVar) stay(g_lastCharacterIndexVar->m_intValue);
+        const int32_t first = static_cast<int32_t>(InnCastEnvFloat("WOW_INN_STAY_FIRST", 6.0f));
+        for (int32_t i = 0; i < first; i++) stay(i);
+    }
     if (!names.empty()) {
         std::string clean;
         for (char ch : names) if (ch != ' ') clean += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         const std::string wrapped = "," + clean + ",";
-        for (int32_t i = 0; i < listed; i++) {
+        int32_t room = InnCastLimit();     // more names than the inn holds: the first ones of the list
+        for (int32_t i = 0; i < listed && room > 0; i++) {
             std::string mine;
-            for (const char* p = CCharacterSelection::s_characterList[i].m_characterInfo.m_name; *p; p++) mine += static_cast<char>(std::tolower(static_cast<unsigned char>(*p)));
-            if (!mine.empty() && wrapped.find("," + mine + ",") != std::string::npos) stay(i);
+            for (const char* p = CCharacterSelection::s_characterList[i].m_characterInfo.m_name; *p; p++) if (*p != ' ') mine += static_cast<char>(std::tolower(static_cast<unsigned char>(*p)));
+            if (!mine.empty() && wrapped.find("," + mine + ",") != std::string::npos) { stay(i); room--; }
         }
     }
 }
 
-// Decides once per visit to the select who is in the hall: the stay group first, then the lowest list entries, up to the capacity.
+// Who should be in the hall: the selected one, the stay group, then the lowest list entries, up to the capacity.
+void InnCastChoose(int32_t listed, bool* want) {
+    const int32_t capacity = std::min(listed, InnCastLimit());
+    InnCastComputeStay(listed);
+    int32_t count = 0;
+    auto add = [&](int32_t i) { if (i >= 0 && i < listed && !want[i] && count < capacity) { want[i] = true; count++; } };
+    add(CCharacterSelection::s_selectionIndex);
+    for (int32_t i = 0; i < listed; i++) if (s_innStay[i]) add(i);
+    if (!InnCastOnlyChosen()) for (int32_t i = 0; i < listed; i++) add(i);
+}
+
+// Decides once per visit to the select who is in the hall.
 void InnCastPlan() {
     if (s_innPlanned) return;
     const int32_t listed = InnCastShown();
@@ -921,16 +959,30 @@ void InnCastPlan() {
         s_innWanted[k] = s_innInitial[k] = s_innStay[k] = s_innLeaving[k] = s_innComing[k] = s_innPresent[k] = false;
         s_innLastLeft[k] = 0; s_innLeaveStart[k] = 0; s_innSince[k] = 0;
     }
-    const int32_t capacity = std::min(listed, InnCastLimit());
-    InnCastComputeStay(listed);
-    int32_t count = 0, stayCount = 0;
-    for (int32_t i = 0; i < listed && count < capacity; i++) if (s_innStay[i]) { s_innWanted[i] = true; count++; stayCount++; }
-    for (int32_t i = 0; i < listed && count < capacity; i++) if (!s_innWanted[i]) { s_innWanted[i] = true; count++; }
-    const int32_t start = static_cast<int32_t>(InnCastEnvFloat("WOW_INN_CAST_START", 15.0f));
-    int32_t made = 0;
-    for (int32_t i = 0; i < listed; i++) if (s_innWanted[i] && (start <= 0 || made < start)) { s_innInitial[i] = true; made++; }
+    InnCastChoose(listed, s_innWanted);
+    int32_t count = 0;
+    for (int32_t i = 0; i < listed; i++) if (s_innWanted[i]) count++;
+    for (int32_t i = 0; i < listed; i++) s_innInitial[i] = s_innWanted[i];
     s_innNextRotate = OsGetAsyncTimeMs() + static_cast<uint32_t>(std::max(0.0f, InnCastEnvFloat("WOW_INN_ROTATE_FIRST", 30.0f)) * 1000.0f);
-    sExtensionMgr->Log("InnCast plan: listed=%d capacity=%d stay=%d inHall=%d builtAtOpen=%d", listed, capacity, stayCount, count, made);
+    sExtensionMgr->Log("InnCast plan: listed=%d capacity=%d inHall=%d", listed, InnCastLimit(), count);
+}
+
+// The next characters of the hall: their models are requested first and each is dressed once its files are in, so the screen does not wait for them.
+struct InnPending { int32_t index = -1; WOWGUID guid = { 0 }; CM2Model* model = nullptr; bool retail = false; uint32_t started = 0; };
+std::vector<InnPending> s_innPending;     // all of them at once behind the cover, else one at a time
+void InnPendingDrop() {
+    for (InnPending& p : s_innPending) p.model->Release();
+    s_innPending.clear();
+}
+
+// The first characters fade in where they stand (the later ones walk in through a door).
+uint32_t s_innFadeStart[kInnMax] = {};
+float s_innFadeAlpha[kInnMax] = {};
+void InnFadeDone(int32_t i) {
+    if (i < 0 || i >= kInnMax || !s_innFadeStart[i]) return;
+    s_innFadeStart[i] = 0;
+    CCharacterComponent* component = i < static_cast<int32_t>(CCharacterSelection::s_characterList.Count()) ? CCharacterSelection::s_characterList[i].m_component : nullptr;
+    if (component && component->m_data.m_model) component->m_data.m_model->m_fadeAlpha = s_innFadeAlpha[i];
 }
 
 // A character that walked out of a door: free its model (it is built again when it comes back in).
@@ -944,10 +996,31 @@ void InnCastRemove(int32_t i, uint32_t now) {
         entry.m_component = nullptr;
     }
     s_innLeaving[i] = false; s_innArrive[i] = false; s_innPresent[i] = false; s_innComing[i] = false;
+    s_innFadeStart[i] = 0;
     s_innDropCache[i] = true;
     s_innLastLeft[i] = now ? now : 1;
     s_innSince[i] = 0;
     sExtensionMgr->Log("InnCast left: index=%d walked out through a door", i);
+}
+
+// The player changed who lives in the inn: the ones no longer wanted walk out, the new ones come in.
+void InnCastReplan() {
+    if (!s_innPlanned) return;
+    const int32_t listed = InnCastShown();
+    const uint32_t now = OsGetAsyncTimeMs();
+    bool want[kInnMax] = {};
+    InnCastChoose(listed, want);
+    for (int32_t i = 0; i < listed; i++) {
+        if (want[i]) {
+            if (!s_innWanted[i] && !s_innLeaving[i]) { s_innInitial[i] = false; s_innTrickleFailed[i] = false; }
+            s_innLeaving[i] = false;
+            s_innWanted[i] = true;
+        } else if (s_innWanted[i]) {
+            s_innWanted[i] = s_innInitial[i] = false;
+            if (s_innPresent[i]) { s_innLeaving[i] = true; s_innLeaveStart[i] = now ? now : 1; }
+            else InnCastRemove(i, now);
+        }
+    }
 }
 void InnCastAnimInventory() {
     const int32_t shown = InnCastShown();
@@ -998,14 +1071,24 @@ bool s_innZoomed = false;       // false = overview of the whole room (on enteri
 int32_t s_innSeenSel = -2;      // selection last seen by the camera (-2 = none yet)
 uint32_t s_innCamEnter = 0;     // when the camera first ran on this visit to the select screen
 bool s_innZKeyDown = false;
-int32_t s_innReleasedSel = -3;   // Z releases the selected character: it walks about again until another one is clicked (selection index it was released at)
-// Explore camera (right mouse button): hold the right button and drag to look around from the current view; W/A/S/D move, Q/E down/up, Shift faster.
-// Z (back to the room view) or choosing a character (zoom) ends it. Settings: WOW_INN_EXPLORE (1), _LOOK (0.004 rad per pixel), _SPEED (2.0 scene units/s).
-bool s_innExplore = false, s_innRmbDown = false;
+// A chosen character stands still for WOW_INN_HOLD_MS (4000), or while the mouse turns it, and then goes back to its evening.
+uint32_t s_innHoldUntil = 0;
+int32_t s_innHoldSel = -2;
+bool s_innHeld = false;
+bool s_innKeepHeading = false;   // turned by the mouse: it no longer faces the camera
+bool InnHeld(uint32_t now) { return static_cast<int32_t>(s_innHoldUntil - now) > 0; }
+// View of the chosen character: worked out when it is chosen and kept, so the camera does not chase it when it walks off.
+bool s_innFocusAsk = false, s_innHomeAsk = false;
+uint32_t s_innFocusStart = 0;    // 0 = not worked out yet
+C3Vector s_innFocusPos, s_innFocusTgt, s_innFocusAt;     // camera, look-at point, and where the character stood
+// Free camera: W/A/S/D move, Q/E down/up, Shift faster, right-drag looks around, the wheel moves along the view. It takes over from the current view;
+// Z (back to the starting view) or choosing a character ends it. Settings: WOW_INN_EXPLORE (1), _LOOK (0.004 rad per pixel at 1080 lines),
+// _SPEED (3.0 scene units/s), _RADIUS (0.25 yards kept from walls and furniture).
+bool s_innExplore = false;
+float s_innTurn = 0.0f, s_innTilt = 0.0f, s_innWheel = 0.0f;     // mouse input since the last frame
+C3Vector s_innExVel(0.0f, 0.0f, 0.0f);
 float s_innExYaw = 0.0f, s_innExPitch = 0.0f;
 C3Vector s_innExPos(0.0f, 0.0f, 0.0f);
-int32_t s_innLastMx = 0, s_innLastMy = 0;
-uint32_t s_innExLog = 0;
 uint32_t s_innLastTick = 0;
 int32_t s_innEmoteIndex = -1;
 uint32_t s_innEmoteStart = 0;
@@ -1020,22 +1103,62 @@ void InnCastIdlePose(CCharacterComponent* component) {
     }
 }
 
-// Builds the component of list entry `index` the way ShowCharacter does (same dressing and saved Retail appearance), but without
+// Model file of list entry `index`; empty when there is none.
+std::string InnCastModelFile(uint32_t index, bool& retail) {
+    const CHARACTER_INFO& info = CCharacterSelection::s_characterList[index].m_characterInfo;
+    CreatureModelDataRec* playerRec = GetModelDataRec(info.m_raceID, info.m_sexID);
+    if (!playerRec || !playerRec->m_modelName) return std::string();
+    char retailPath[260];
+    const char* uprightPath = Upright::ModelFor(info.m_raceID, info.m_sexID, info.m_skinColorID);
+    retail = !uprightPath && RetailRaceModelPath(info.m_raceID, info.m_sexID, retailPath, sizeof(retailPath), RetailRaceLookForm(info.m_guid.m_guid));
+    return uprightPath ? uprightPath : retail ? retailPath : playerRec->m_modelName;
+}
+
+// First half of a build: asks for the model of list entry `index`. The files load in the background.
+CM2Model* InnCastRequest(uint32_t index, bool& retail) {
+    if (!CCharacterSelection::m_modelFrame || !CCharacterSelection::m_modelFrame->GetScene()) return nullptr;
+    const std::string file = InnCastModelFile(index, retail);
+    return file.empty() ? nullptr : CCharacterSelection::m_modelFrame->GetScene()->CreateModel(file.c_str(), 0);
+}
+
+// Head start at the login screen: the room, its furniture and the bodies of the characters seen in it last time (s_innWarmList) are loaded there and
+// held until the inn is set up, so the character select finds them in memory. Nothing of it is drawn.
+static const char* const s_innWarmList = "Cache/InnCast.txt";
+CM2Scene* s_innWarm = nullptr;
+std::vector<std::string> s_innWarmFiles, s_innWarmRetail;     // still to be asked for
+std::vector<CM2Model*> s_innWarmModels;      // owned by the scene; those that cannot be drawn yet
+std::vector<std::string> s_innWarmHeld;      // bodies in memory (or being loaded)
+bool InnWarmHolds(const std::string& file) { return std::find(s_innWarmHeld.begin(), s_innWarmHeld.end(), file) != s_innWarmHeld.end(); }
+void InnWarmDrop(bool wait) {
+    Retail::ReadAheadStop(wait);
+    delete s_innWarm;
+    s_innWarm = nullptr;
+    s_innWarmFiles.clear();
+    s_innWarmRetail.clear();
+    s_innWarmModels.clear();
+    s_innWarmHeld.clear();
+}
+
+void InnWarmRemember() {
+    std::ofstream file(s_innWarmList, std::ios::trunc);
+    for (int32_t i = 0; i < InnCastShown(); i++) {
+        bool retail = false;
+        if (s_innInitial[i] || i == CCharacterSelection::s_selectionIndex) file << InnCastModelFile(static_cast<uint32_t>(i), retail) << "\n";
+    }
+}
+
+// Second half: builds the component of list entry `index` the way ShowCharacter does (same dressing and saved Retail appearance), but without
 // touching the pet, the loading state or the selection. Owned by the list entry, so ShowCharacter reuses it later.
 // Inn cast members keep their weapons sheathed (hip / back / shield) while they walk about; WOW_INN_SHEATHE=0 puts them back in the hands.
 bool s_innDressSheathed = false;
-bool InnCastBuild(uint32_t index) {
+// Takes over the caller's reference to `requested`.
+bool InnCastBuild(uint32_t index, CM2Model* requested, bool retailModel) {
     CharacterSelectionDisplay& entry = CCharacterSelection::s_characterList[index];
-    if (entry.m_component) return true;
-    if (!CCharacterSelection::m_modelFrame || !CCharacterSelection::m_modelFrame->GetScene()) return false;
-
     CHARACTER_INFO& info = entry.m_characterInfo;
-    CreatureModelDataRec* playerRec = GetModelDataRec(info.m_raceID, info.m_sexID);
-    if (!playerRec || !playerRec->m_modelName) return false;
 
     const uint32_t started = OsGetAsyncTimeMs();
     // Logged BEFORE the build, so a crash while building this character names it (the v23 test crashed twice right after index 13, i.e. while building index 14).
-    sExtensionMgr->Log("InnCast building index=%u race=%u sex=%u model=%s", index, static_cast<uint32_t>(info.m_raceID), static_cast<uint32_t>(info.m_sexID), playerRec->m_modelName);
+    sExtensionMgr->Log("InnCast building index=%u race=%u sex=%u", index, static_cast<uint32_t>(info.m_raceID), static_cast<uint32_t>(info.m_sexID));
     ComponentData data;
     data.m_preferences.m_raceID = info.m_raceID;
     data.m_preferences.m_sexID = info.m_sexID;
@@ -1045,11 +1168,7 @@ bool InnCastBuild(uint32_t index) {
     data.m_preferences.m_hairStyleId = info.m_hairStyleID;
     data.m_preferences.m_hairColorId = info.m_hairColorID;
     data.m_preferences.m_facialHairId = info.m_facialHairStyleID;
-    char retailPath[260];
-    const char* uprightPath = Upright::ModelFor(info.m_raceID, info.m_sexID, info.m_skinColorID);
-    const bool retailModel = !uprightPath && RetailRaceModelPath(info.m_raceID, info.m_sexID, retailPath, sizeof(retailPath), RetailRaceLookForm(info.m_guid.m_guid));
-    data.m_model = CCharacterSelection::m_modelFrame->GetScene()->CreateModel(uprightPath ? uprightPath : retailModel ? retailPath : playerRec->m_modelName, 0);
-    if (!data.m_model) return false;
+    data.m_model = requested;
 
     CCharacterComponent* component = CCharacterComponent::AllocComponent();
     if (!component) {
@@ -1088,12 +1207,69 @@ bool InnCastBuild(uint32_t index) {
         CCharacterSelection::InnCastSlot(index, position);
         model->SetWorldTransform(position, 0.0f, InnCastScale(info.m_raceID, info.m_sexID));
         component->RenderPrep(1);
-        model->IsDrawable(1, 1);
+        model->IsDrawable(s_innSetUp ? 1 : 0, 1);     // behind the cover the textures may take their time
     }
 
     sExtensionMgr->Log("InnCast built index=%u race=%u elapsed=%u ms", index, info.m_raceID, OsGetAsyncTimeMs() - started);
     return true;
 }
+
+// The inn as the free camera feels it: the walls first (s_innWallCount of them), then the furniture that has a collision shape, in WMO-local yards.
+InnCollide::World s_innWorld;
+size_t s_innWallCount = 0;
+const InnCollide::World& InnCollisionWorld(uint32_t now) {
+    static uint32_t builtDoodads = 0, builtAt = 0;
+    const InnWmo::State& room = InnWmo::S();
+    if (!room.ok) { s_innWorld = InnCollide::World(); s_innWallCount = 0; return s_innWorld; }
+    auto solid = [](const InnWmo::Doodad& d) { return d.model && !d.hidden && (d.model->m_fFlags & 1) && d.model->m_shared && d.model->m_shared->m_data; };
+    uint32_t loaded = 0;
+    for (const InnWmo::Doodad& d : room.doodads) if (solid(d)) loaded++;
+    // The furniture streams in: gather again at most once a second while more of it arrives.
+    if (s_innWallCount && (loaded == builtDoodads || now - builtAt < 1000)) return s_innWorld;
+    builtDoodads = loaded;
+    builtAt = now;
+    s_innWorld = InnCollide::World();
+    auto add = [](const C3Vector& a, const C3Vector& b, const C3Vector& c) {
+        s_innWorld.tris.push_back(InnCollide::MakeTri({ a.x, a.y, a.z }, { b.x, b.y, b.z }, { c.x, c.y, c.z }));
+    };
+    for (const InnWmo::Group& g : room.groups) {
+        if (g.flags & 0x2000) s_innWorld.rooms.push_back({ { g.box[0], g.box[1], g.box[2] }, { g.box[3], g.box[4], g.box[5] } });
+        for (const InnWmo::Batch& b : g.batches) {
+            for (size_t at = b.start; at + 2 < static_cast<size_t>(b.start) + b.count && at + 2 < g.idx.size(); at += 3) {
+                const uint16_t i0 = g.idx[at], i1 = g.idx[at + 1], i2 = g.idx[at + 2];
+                if (i0 < g.pos.size() && i1 < g.pos.size() && i2 < g.pos.size()) add(g.pos[i0], g.pos[i1], g.pos[i2]);
+            }
+        }
+    }
+    s_innWallCount = s_innWorld.tris.size();
+    for (const InnWmo::Doodad& d : room.doodads) {
+        if (!solid(d)) continue;
+        const M2Data* data = d.model->m_shared->m_data;
+        C44Matrix m;     // as InnWmo::PlaceDoodads, without the room's own placement
+        m.Translate(d.pos);
+        m.Rotate(d.rot);
+        m.Scale(d.scale);
+        for (uint32_t at = 0; at + 2 < data->m_collisionIndices.m_count; at += 3) {
+            const uint16_t i0 = data->m_collisionIndices[at], i1 = data->m_collisionIndices[at + 1], i2 = data->m_collisionIndices[at + 2];
+            const uint32_t count = data->m_collisionPositions.m_count;
+            if (i0 < count && i1 < count && i2 < count) add(data->m_collisionPositions[i0] * m, data->m_collisionPositions[i1] * m, data->m_collisionPositions[i2] * m);
+        }
+    }
+    sExtensionMgr->Log("InnCast collision: %u wall and %u furniture triangles, %u rooms", static_cast<uint32_t>(s_innWallCount),
+        static_cast<uint32_t>(s_innWorld.tris.size() - s_innWallCount), static_cast<uint32_t>(s_innWorld.rooms.size()));
+    return s_innWorld;
+}
+
+bool InnCameraInput(float turn, float tilt, float wheel) {
+    if (InnCastShown() <= 0) return false;
+    s_innTurn += turn;
+    s_innTilt += tilt;
+    s_innWheel = std::clamp(s_innWheel + wheel, -10.0f, 10.0f);
+    return true;
+}
+
+// Field of view across the diagonal, in radians: WOW_INN_FOV in degrees (40 to 120), else the scene camera's own (65).
+float InnFov(CCamera* base) { return std::clamp(InnCastEnvFloat("WOW_INN_FOV", CameraGetFloat(base, 4) * 57.29578f), 40.0f, 120.0f) / 57.29578f; }
 
 // Camera field order used by the creator camera: 2, 4, 5 copy, 3 near plane, 7 position, 8 target.
 void InnCastCamera(float dtMs) {
@@ -1131,10 +1307,14 @@ void InnCastCamera(float dtMs) {
         goalTgt = C3Vector(InnCastEnvFloat("WOW_INN_CAM_TX", goalTgt.x), InnCastEnvFloat("WOW_INN_CAM_TY", goalTgt.y), InnCastEnvFloat("WOW_INN_CAM_TZ", goalTgt.z));
         roomCamera = goalPos;
     }
+    // The player's own starting view (saved in the Living Inn window).
+    if (!InnCastEnvString("WOW_INN_VIEW_X").empty()) {
+        goalPos = C3Vector(InnCastEnvFloat("WOW_INN_VIEW_X", goalPos.x), InnCastEnvFloat("WOW_INN_VIEW_Y", goalPos.y), InnCastEnvFloat("WOW_INN_VIEW_Z", goalPos.z));
+        goalTgt = C3Vector(InnCastEnvFloat("WOW_INN_VIEW_TX", goalTgt.x), InnCastEnvFloat("WOW_INN_VIEW_TY", goalTgt.y), InnCastEnvFloat("WOW_INN_VIEW_TZ", goalTgt.z));
+    }
     s_innBasePos = basePos;
     s_innBaseTgt = baseTgt;
     s_innOverviewPull = pull;
-    float nearScale = 1.0f;
 
     // Zoom in when the selected character CHANGES (a click in the list); the selection made on entering the screen stays an overview.
     // Press Z to pull back to the room view. WOW_INN_CAST_START_ZOOMED=1 restores the old behaviour (always zoomed on the selection).
@@ -1147,20 +1327,39 @@ void InnCastCamera(float dtMs) {
         s_innZoomed = InnCastEnvFloat("WOW_INN_CAST_START_ZOOMED", 0.0f) > 0.5f;
         s_innCamEnter = camNow;
     } else if (sel != s_innSeenSel && camNow - s_innCamEnter >= static_cast<uint32_t>(std::max(0.0f, InnCastEnvFloat("WOW_INN_CAST_GRACE_MS", 3000.0f)))) {
-        s_innZoomed = true;
+        s_innFocusAsk = true;
     }
     s_innSeenSel = sel;
-    const bool zDown = EventIsKeyDown(KEY_Z) != 0;
-    if (sel != s_innReleasedSel) s_innReleasedSel = -3;
-    if (zDown && !s_innZKeyDown) { s_innZoomed = false; s_innExplore = false; s_innReleasedSel = sel; }
-    if (s_innZoomed && !wasZoomed) s_innExplore = false;
+    const bool typing = CSimpleEditBox::s_currentFocus != nullptr;
+    const bool zDown = !typing && EventIsKeyDown(KEY_Z) != 0;
+    if (s_innFocusAsk) { s_innZoomed = true; s_innExplore = false; s_innFocusStart = 0; }
+    if ((zDown && !s_innZKeyDown) || s_innHomeAsk) { s_innZoomed = false; s_innExplore = false; s_innHoldUntil = camNow; }
+    s_innFocusAsk = s_innHomeAsk = false;
+    const InnCollide::World& world = InnCollisionWorld(camNow);
+    const InnWmo::Settings innCfg = InnWmoSettings();
+    const C44Matrix innPlacement = InnWmo::Placement(innCfg, frame->m_model->m_worldTransform);
+    const C44Matrix innInverse = innPlacement.Inverse(innPlacement.Determinant());
+    auto toInn = [&](const C3Vector& p) { const C3Vector l = p * innInverse; return InnCollide::V{ l.x, l.y, l.z }; };
+    auto wallFree = [&](const C3Vector& a, const C3Vector& b) { return InnCollide::FreePart(world, toInn(a), toInn(b), s_innWallCount); };
     if (s_innZoomed != wasZoomed) sExtensionMgr->Log("InnCast camera zoomed=%d selection=%d", s_innZoomed ? 1 : 0, sel);
     s_innZKeyDown = zDown;
 
     InnWmo::S().focusActive = false;     // v43: set again below while a character is zoomed on
     // Selected: its face, from a fraction of the base distance.
     const float zoom = InnCastEnvFloat("WOW_INN_CAST_ZOOM", 0.35f);
-    if (s_innZoomed && zoom > 0.0f && sel >= 0 && sel < static_cast<int32_t>(CCharacterSelection::s_characterList.Count()) && !InnComing(sel)) {
+    // The view is worked out again while the held character still changes place (it may just have walked in or stood up).
+    bool focusMoved = false;
+    // Not in the hall yet, or on its way in: the room view until it has arrived.
+    const bool focusWaits = sel >= 0 && sel < static_cast<int32_t>(InnWalkers::S().walkers.size()) && sel < kInnMax && (InnComing(sel) || !s_innPresent[sel]);
+    if (focusWaits) s_innFocusStart = 0;
+    if (s_innZoomed && s_innFocusStart && InnHeld(camNow) && sel >= 0 && sel < static_cast<int32_t>(CCharacterSelection::s_characterList.Count())) {
+        CCharacterComponent* component = CCharacterSelection::s_characterList[sel].m_component;
+        if (component && component->m_data.m_model) {
+            const C44Matrix& at = component->m_data.m_model->m_worldTransform;
+            focusMoved = std::fabs(at.d0 - s_innFocusAt.x) + std::fabs(at.d1 - s_innFocusAt.y) + std::fabs(at.d2 - s_innFocusAt.z) > 0.03f;
+        }
+    }
+    if (s_innZoomed && (!s_innFocusStart || camNow - s_innFocusStart < 500 || focusMoved) && zoom > 0.0f && sel >= 0 && sel < static_cast<int32_t>(CCharacterSelection::s_characterList.Count()) && !focusWaits) {
         CCharacterComponent* component = CCharacterSelection::s_characterList[sel].m_component;
         CM2Model* body = component ? component->m_data.m_model : nullptr;
         if (body && (body->m_fFlags & 1)) {
@@ -1170,7 +1369,6 @@ void InnCastCamera(float dtMs) {
             face.z += height * 0.035f;
             face = face * body->GetAnimatedWorldTransform();
             goalTgt = face;
-            InnWmo::S().focus = face; InnWmo::S().focusActive = true;
             goalPos = face + offset * zoom;
             if (manualCamera) {
                 // The base camera's direction (+x) can point out through the wall of the inn; with a manual room camera the zoom comes in from
@@ -1180,7 +1378,6 @@ void InnCastCamera(float dtMs) {
                 const float baseLen = std::sqrt(offset.x * offset.x + offset.y * offset.y + offset.z * offset.z);
                 if (toRoomLen > 0.01f) goalPos = face + toRoom * (baseLen * zoom / toRoomLen);
             }
-            nearScale = std::max(0.05f, zoom);
 
             // Whole body in frame (WOW_INN_CAST_FULLBODY=1, default): look at the middle of the body from far enough that its height fits the view.
             // WOW_INN_CAST_FRAME = margin (1.3 = 30% extra room), _FRAME_UP = raise the look-at point (fraction of the height), _FRAME_PITCH = how much of the
@@ -1225,7 +1422,7 @@ void InnCastCamera(float dtMs) {
                         if (frame->GetRect(&frameRect) && frameRect.maxY > frameRect.minY && frameRect.maxX > frameRect.minX) aspect = (frameRect.maxX - frameRect.minX) / (frameRect.maxY - frameRect.minY);
                     }
                     aspect = std::clamp(aspect > 0.0f ? aspect : 1.78f, 0.5f, 6.0f);
-                    const float tanVertical = std::tan(0.5f * CameraGetFloat(base, 4) / std::sqrt(1.0f + aspect * aspect));
+                    const float tanVertical = std::tan(0.5f * std::min(InnFov(base), CameraGetFloat(base, 4)) / std::sqrt(1.0f + aspect * aspect));     // a narrow view steps back to fit the body; a wide one does not come closer
                     char raceKey[48];
                     snprintf(raceKey, sizeof(raceKey), "WOW_INN_CAST_FRAME_RACE_%u", static_cast<uint32_t>(CCharacterSelection::s_characterList[sel].m_characterInfo.m_raceID));
                     const float distance = std::max(0.3f, 0.5f * sceneHeight * InnCastEnvFloat("WOW_INN_CAST_FRAME", 1.3f) * std::max(0.1f, InnCastEnvFloat(raceKey, 1.0f)) / std::max(0.05f, tanVertical));
@@ -1251,6 +1448,7 @@ void InnCastCamera(float dtMs) {
                             }
                             const float clearRadius = std::max(0.05f, InnCastEnvFloat("WOW_INN_ZOOM_CLEAR", 0.22f));
                             auto viewClear = [&](const C3Vector& cam) {
+                                if (wallFree(center, cam) < 1.0f) return false;
                                 const C3Vector ray = center - cam;
                                 const float rayLenSq = ray.x * ray.x + ray.y * ray.y + ray.z * ray.z;
                                 for (const C3Vector& other : others) {
@@ -1265,12 +1463,13 @@ void InnCastCamera(float dtMs) {
                             };
                             auto insideHall = [&](const C3Vector& cam) {
                                 const C3Vector local = cam * roomInverse;
+                                if (!world.rooms.empty()) return InnCollide::InRooms(world, { local.x, local.y, local.z });     // any room of the inn; the walls are tested on their own
                                 return local.x >= bx0 && local.x <= bx1 && local.y >= by0 && local.y <= by1;
                             };
-                            // First choice: inside the hall with a clear view; second: just inside the hall; else keep the direction to the room camera.
+                            // First choice: inside the hall with a clear view; second: inside, with the most room before a wall; else keep the direction to the room camera.
                             bool found = false;
                             C3Vector fallbackDirection = toCamera;
-                            bool haveFallback = false;
+                            float fallbackRoom = -1.0f;
                             float chosenAngle = 0.0f;
                             for (int32_t step = 0; step <= 18 && !found; step++) {
                                 for (int32_t side = 0; side < 2 && !found; side++) {
@@ -1280,87 +1479,95 @@ void InnCastCamera(float dtMs) {
                                     const C3Vector turned(toCamera.x * ca - toCamera.y * sa, toCamera.x * sa + toCamera.y * ca, toCamera.z);
                                     const C3Vector candidate = center + turned * distance;
                                     if (!insideHall(candidate)) continue;
-                                    if (viewClear(candidate)) { toCamera = turned; found = true; chosenAngle = angle; }
-                                    else if (!haveFallback) { fallbackDirection = turned; haveFallback = true; chosenAngle = angle; }
+                                    if (viewClear(candidate)) { toCamera = turned; found = true; chosenAngle = angle; continue; }
+                                    const float room = wallFree(center, candidate);
+                                    if (room > fallbackRoom + 0.01f) { fallbackDirection = turned; fallbackRoom = room; chosenAngle = angle; }
                                 }
                             }
-                            if (!found && haveFallback) toCamera = fallbackDirection;
+                            if (!found && fallbackRoom >= 0.0f) toCamera = fallbackDirection;
                             static int32_t loggedSel = -1;
                             static bool loggedZoom = false;
                             if (!loggedZoom || loggedSel != sel) {
                                 loggedZoom = true; loggedSel = sel;
-                                sExtensionMgr->Log("InnCast zoom race=%u aspect=%.2f tanV=%.3f height=%.2f (bounds %.2f, bone=%d) distance=%.2f angle=%.0f deg clearView=%d others=%u",
+                                sExtensionMgr->Log("InnCast zoom race=%u aspect=%.2f tanV=%.3f height=%.2f (bounds %.2f, bone=%d) distance=%.2f angle=%.0f deg clearView=%d room=%.2f others=%u",
                                     static_cast<uint32_t>(CCharacterSelection::s_characterList[sel].m_characterInfo.m_raceID), aspect, tanVertical, sceneHeight, height * bodyScale, boneFrame ? 1 : 0, distance,
-                                    chosenAngle * 57.29578f, found ? 1 : 0, static_cast<uint32_t>(others.size()));
+                                    chosenAngle * 57.29578f, found ? 1 : 0, fallbackRoom, static_cast<uint32_t>(others.size()));
                             }
                         }
                     }
                     goalTgt = center;
-                    InnWmo::S().focus = center; InnWmo::S().focusActive = true;
-                    goalPos = center + toCamera * distance;
-                    nearScale = 0.5f;
+                    // No clear direction at all: stop short of the wall.
+                    const float free = wallFree(center, center + toCamera * distance);
+                    goalPos = center + toCamera * (free < 1.0f ? distance * free * 0.9f : distance);
                 }
             }
+            if (!s_innFocusStart) s_innFocusStart = camNow ? camNow : 1;
+            s_innFocusAt = C3Vector(body->m_worldTransform.d0, body->m_worldTransform.d1, body->m_worldTransform.d2);
+            s_innFocusPos = goalPos;
+            s_innFocusTgt = goalTgt;
         }
     }
+    if (s_innZoomed && s_innFocusStart) {
+        goalPos = s_innFocusPos;
+        goalTgt = s_innFocusTgt;
+        InnWmo::S().focus = s_innFocusTgt;
+        InnWmo::S().focusActive = InnHeld(camNow);
+    }
 
-    // Explore camera: the right button takes over from wherever the camera is; the view direction follows the mouse while it is held.
-    if (InnCastEnvFloat("WOW_INN_EXPLORE", 1.0f) > 0.5f) {
-        const bool rmb = EventIsButtonDown(MOUSE_BUTTON_RIGHT) != 0;
-        int32_t mx = 0, my = 0;
-        OsInputGetMousePosition(&mx, &my);
-        if (rmb && !s_innRmbDown && s_innHaveCam) {
-            C3Vector dir = s_innTgt - s_innPos;
+    // Free camera: any movement or look input takes over from wherever the camera is.
+    if (InnCastEnvFloat("WOW_INN_EXPLORE", 1.0f) > 0.5f && s_innHaveCam) {
+        auto key = [&](KEY k) { return !typing && EventIsKeyDown(k) ? 1.0f : 0.0f; };
+        const float ahead = key(KEY_W) - key(KEY_S), side = key(KEY_D) - key(KEY_A), rise = key(KEY_E) - key(KEY_Q);
+        if (!s_innExplore && (ahead != 0.0f || side != 0.0f || rise != 0.0f || s_innTurn != 0.0f || s_innTilt != 0.0f || s_innWheel != 0.0f)) {
+            const C3Vector dir = s_innTgt - s_innPos;
             const float len = std::sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
             if (len > 0.001f && std::isfinite(len)) {
-                if (!s_innExplore) {
-                    s_innExPos = s_innPos;
-                    s_innExYaw = std::atan2(dir.y, dir.x);
-                    s_innExPitch = std::asin(std::clamp(dir.z / len, -1.0f, 1.0f));
-                    sExtensionMgr->Log("InnCast explore on");
-                }
+                s_innExPos = s_innPos;
+                s_innExVel = C3Vector(0.0f, 0.0f, 0.0f);
+                s_innExYaw = std::atan2(dir.y, dir.x);
+                s_innExPitch = std::asin(std::clamp(dir.z / len, -1.0f, 1.0f));
                 s_innExplore = true;
                 s_innZoomed = false;
+                sExtensionMgr->Log("InnCast free camera on");
             }
         }
         if (s_innExplore) {
-            if (rmb && s_innRmbDown) {
-                const float look = InnCastEnvFloat("WOW_INN_EXPLORE_LOOK", 0.004f);
-                s_innExYaw -= static_cast<float>(mx - s_innLastMx) * look;
-                s_innExPitch = std::clamp(s_innExPitch - static_cast<float>(my - s_innLastMy) * look, -1.45f, 1.45f);
-            }
+            const float look = InnCastEnvFloat("WOW_INN_EXPLORE_LOOK", 0.004f) * 1080.0f;
+            s_innExYaw -= s_innTurn * look;
+            s_innExPitch = std::clamp(s_innExPitch + s_innTilt * look, -1.45f, 1.45f);
             const float cp = std::cos(s_innExPitch), sp = std::sin(s_innExPitch), cy = std::cos(s_innExYaw), sy = std::sin(s_innExYaw);
             const C3Vector fwd(cp * cy, cp * sy, sp);
             const C3Vector right(sy, -cy, 0.0f);
-            const float speed = InnCastEnvFloat("WOW_INN_EXPLORE_SPEED", 2.0f) * (EventIsKeyDown(KEY_LSHIFT) ? 3.0f : 1.0f) * std::min(dtMs, 100.0f) * 0.001f;
-            C3Vector move(0.0f, 0.0f, 0.0f);
-            if (EventIsKeyDown(KEY_W)) move += fwd;
-            if (EventIsKeyDown(KEY_S)) move -= fwd;
-            if (EventIsKeyDown(KEY_D)) move += right;
-            if (EventIsKeyDown(KEY_A)) move -= right;
-            if (EventIsKeyDown(KEY_E)) move.z += 1.0f;
-            if (EventIsKeyDown(KEY_Q)) move.z -= 1.0f;
-            s_innExPos += move * speed;
-            goalPos = s_innExPos;
-            goalTgt = s_innExPos + fwd;
-            nearScale = 1.0f;
-            if (camNow - s_innExLog >= 1000 && (rmb || move.x != 0.0f || move.y != 0.0f || move.z != 0.0f)) {
-                s_innExLog = camNow;
-                sExtensionMgr->Log("InnCast explore cam=(%.2f %.2f %.2f) look=(%.2f %.2f %.2f)", s_innExPos.x, s_innExPos.y, s_innExPos.z, fwd.x, fwd.y, fwd.z);
+            C3Vector wish = fwd * ahead + right * side + C3Vector(0.0f, 0.0f, rise);
+            const float wishLen = std::sqrt(wish.x * wish.x + wish.y * wish.y + wish.z * wish.z);
+            const float speed = std::clamp(InnCastEnvFloat("WOW_INN_EXPLORE_SPEED", 3.0f), 0.1f, 30.0f) * (key(KEY_LSHIFT) > 0.0f ? 2.5f : 1.0f);
+            if (wishLen > 0.001f) wish = wish * (speed / wishLen);
+            s_innExVel += (wish - s_innExVel) * (1.0f - std::exp(-dtMs / 80.0f));     // short run-up and slow-down
+            const float notch = s_innWheel * (1.0f - std::exp(-dtMs / 100.0f));
+            s_innWheel = std::fabs(s_innWheel) < 0.01f ? 0.0f : s_innWheel - notch;
+            const C3Vector next = s_innExPos + s_innExVel * (dtMs * 0.001f) + fwd * (notch * 0.5f);
+            if (world.tris.empty()) {
+                s_innExPos = next;
+            } else {
+                const InnCollide::V from = toInn(s_innExPos);
+                const InnCollide::V to = InnCollide::Move(world, from, toInn(next) - from, std::clamp(InnCastEnvFloat("WOW_INN_EXPLORE_RADIUS", 0.25f), 0.12f, 1.0f));
+                s_innExPos = C3Vector(to.x, to.y, to.z) * innPlacement;
             }
+            s_innPos = s_innExPos;
+            s_innTgt = s_innExPos + fwd;
         }
-        s_innRmbDown = rmb;
-        s_innLastMx = mx;
-        s_innLastMy = my;
     }
+    s_innTurn = s_innTilt = 0.0f;
+    if (!s_innExplore) s_innWheel = 0.0f;
 
     const float tauMs = std::max(30.0f, InnCastEnvFloat("WOW_INN_CAST_TAU_MS", 180.0f));
     if (!s_innHaveCam) {
         s_innPos = goalPos;
         s_innTgt = goalTgt;
         s_innHaveCam = true;
-    } else {
-        const float s = 1.0f - std::exp(-dtMs / tauMs);
+    } else if (!s_innExplore) {
+        // Glide to the view, or cut to it when a wall is in the way.
+        const float s = wallFree(s_innPos, goalPos) < 1.0f ? 1.0f : 1.0f - std::exp(-dtMs / tauMs);
         s_innPos += (goalPos - s_innPos) * s;
         s_innTgt += (goalTgt - s_innTgt) * s;
     }
@@ -1370,8 +1577,9 @@ void InnCastCamera(float dtMs) {
     if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || !std::isfinite(t.x) || !std::isfinite(t.y) || !std::isfinite(t.z)) return;
     if (!s_innCamera) s_innCamera = CameraCreate();
     if (!s_innCamera) return;
-    for (uint32_t field : { 2u, 4u, 5u }) CameraSetFloat(s_innCamera, field, CameraGetFloat(base, field));
-    CameraSetFloat(s_innCamera, 3, std::max(0.01f, CameraGetFloat(base, 3) * nearScale));
+    for (uint32_t field : { 2u, 5u }) CameraSetFloat(s_innCamera, field, CameraGetFloat(base, field));
+    CameraSetFloat(s_innCamera, 4, InnFov(base));
+    CameraSetFloat(s_innCamera, 3, std::max(0.01f, CameraGetFloat(base, 3) * 0.25f));     // near enough not to cut into a wall the camera rests against
     CameraSetCoord(s_innCamera, 7, p);
     CameraSetCoord(s_innCamera, 8, t);
     if (frame->m_camera != s_innCamera) frame->SetCamera(s_innCamera);
@@ -1415,9 +1623,15 @@ void InnCastEmote(uint32_t now) {
         s_innEmoteMs = 0;
     }
 }
-// One late character per interval: builds the next list entry beyond the first WOW_INN_CAST_START, attaches it and flags it to enter through an entrance spot.
-// Waits until the selected character is loaded, so the first group is up before more work starts.
+// Builds the characters: those who start in the hall all together behind the cover, later ones one per interval, flagged to enter through an entrance spot.
+// Waits until the selected character is loaded.
 void InnCastTrickle(uint32_t now) {
+    for (int32_t i = 0; i < InnCastShown(); i++) {
+        CCharacterComponent* fading = s_innFadeStart[i] ? CCharacterSelection::s_characterList[i].m_component : nullptr;
+        if (!fading || !fading->m_data.m_model) continue;
+        const float t = static_cast<float>(now - s_innFadeStart[i]) / 500.0f;
+        if (t >= 1.0f) InnFadeDone(i); else fading->m_data.m_model->m_fadeAlpha = s_innFadeAlpha[i] * t;
+    }
     CSimpleModelFFX* frame = CCharacterSelection::m_modelFrame;
     if (!frame || !frame->m_model || !(frame->m_model->m_fFlags & 1)) return;
     const int32_t shown = InnCastShown();
@@ -1429,26 +1643,89 @@ void InnCastTrickle(uint32_t now) {
         CM2Model* selectedModel = selectedComponent ? selectedComponent->m_data.m_model : nullptr;
         if (!selectedModel || !(selectedModel->m_fFlags & 1)) return;
     }
-    const uint32_t interval = static_cast<uint32_t>(std::max(500.0f, InnCastEnvFloat("WOW_INN_CAST_TRICKLE_MS", 4000.0f)));
-    if (s_innLastTrickle && now - s_innLastTrickle < interval) return;
 
-    for (int32_t i = 0; i < shown && i < listed; i++) {
-        if (i == sel || s_innTrickleFailed[i] || !s_innWanted[i] || s_innInitial[i] || s_innLeaving[i]) continue;
-        CharacterSelectionDisplay& entry = CCharacterSelection::s_characterList[i];
-        if (entry.m_component) continue;
-        s_innLastTrickle = now;
-        if (!InnCastBuild(static_cast<uint32_t>(i))) { s_innTrickleFailed[i] = true; return; }
-        CM2Model* model = entry.m_component ? entry.m_component->m_data.m_model : nullptr;
-        if (model) {
-            if (model->m_attachParent != frame->m_model) model->AttachToParent(frame->m_model, 0, nullptr, 0);
-            C3Vector position(0.0f, 0.0f, 0.0f);
-            CCharacterSelection::InnCastSlot(static_cast<uint32_t>(i), position);
-            model->SetWorldTransform(position, 0.0f, InnCastScale(entry.m_characterInfo.m_raceID, entry.m_characterInfo.m_sexID));
-            s_innArrive[i] = true;
+    // The requested ones: dress each as soon as its files are in. Behind the cover as many as fit in 100 ms, so the list stays usable.
+    const uint32_t buildStart = OsGetAsyncTimeMs();
+    for (size_t k = 0; k < s_innPending.size();) {
+        const InnPending p = s_innPending[k];
+        const int32_t i = p.index;
+        const bool stale = i >= listed || !(CCharacterSelection::s_characterList[i].m_characterInfo.m_guid == p.guid) || CCharacterSelection::s_characterList[i].m_component || !s_innWanted[i];
+        const bool loaded = (p.model->m_fFlags & 1) != 0;
+        const bool late = !loaded && now - p.started > 20000u;
+        if (!stale && !loaded && !late) { k++; continue; }
+        s_innPending.erase(s_innPending.begin() + k);
+        if (stale || late) {     // stale: the list changed, or it was clicked and built meanwhile
+            p.model->Release();
+            if (!stale) s_innTrickleFailed[i] = true;
+            continue;
         }
-        sExtensionMgr->Log("InnCast trickle: built index=%d (late or rotating-in character)", i);
-        return;
+        s_innLastTrickle = now;
+        if (!InnCastBuild(static_cast<uint32_t>(i), p.model, p.retail)) { s_innTrickleFailed[i] = true; continue; }
+        sExtensionMgr->Log("InnCast ready: index=%d, files took %u ms in the background", i, now - p.started);
+        if (!s_innInitial[i]) {
+            s_innArrive[i] = true;
+        } else if (s_innSetUp) {
+            CM2Model* model = CCharacterSelection::s_characterList[i].m_component->m_data.m_model;
+            s_innFadeAlpha[i] = model->m_fadeAlpha;
+            s_innFadeStart[i] = now ? now : 1;
+            model->m_fadeAlpha = 0.0f;
+        }
+        if (s_innSetUp || OsGetAsyncTimeMs() - buildStart > 100u) return;
     }
+    if (s_innSetUp && !s_innPending.empty()) return;
+    const uint32_t gap = static_cast<uint32_t>(std::max(0.0f, InnCastEnvFloat("WOW_INN_CAST_GAP_MS", 50.0f)));
+    const uint32_t interval = static_cast<uint32_t>(std::max(500.0f, InnCastEnvFloat("WOW_INN_CAST_TRICKLE_MS", 4000.0f)));
+
+    for (int32_t pass = 0; pass < 3; pass++) {     // the first group, then the ones who always stay, then the others
+        if (s_innSetUp && s_innLastTrickle && now - s_innLastTrickle < (pass == 0 ? gap : pass == 1 ? std::min(interval, 1000u) : interval)) continue;
+        for (int32_t i = 0; i < shown && i < listed; i++) {
+            if (i == sel || s_innTrickleFailed[i] || !s_innWanted[i] || s_innInitial[i] != (pass == 0) || (pass == 1 && !s_innStay[i]) || s_innLeaving[i]) continue;
+            if (CCharacterSelection::s_characterList[i].m_component) continue;
+            if (std::any_of(s_innPending.begin(), s_innPending.end(), [&](const InnPending& p) { return p.index == i; })) continue;
+            InnPending p;
+            if (!s_innSetUp) {     // Retail bodies are converted on another thread first, so the list does not freeze
+                const std::string file = InnCastModelFile(static_cast<uint32_t>(i), p.retail);
+                if (p.retail && !InnWarmHolds(file)) {
+                    Retail::ReadAhead(file);
+                    if (Retail::ReadingAhead(file)) continue;
+                    s_innWarmHeld.push_back(file);
+                }
+            }
+            p.index = i;
+            p.guid = CCharacterSelection::s_characterList[i].m_characterInfo.m_guid;
+            p.started = now;
+            p.model = InnCastRequest(static_cast<uint32_t>(i), p.retail);
+            if (p.model) s_innPending.push_back(p); else s_innTrickleFailed[i] = true;
+            if (s_innSetUp) return;
+        }
+    }
+}
+
+// Counts what the first picture of the inn still waits for; at 0 the cover can go. A texture that never comes does not hold it: once everybody is
+// built, 1.5 s without progress is enough, and 15 s is the limit in any case.
+void InnSetUpTick(uint32_t now) {
+    if (s_innSetUp) return;
+    if (!s_innSetUpStart) s_innSetUpStart = s_innSetUpChanged = now ? now : 1;
+    uint32_t people = s_innPlanned ? 0u : 1u, things = 0;
+    const int32_t sel = CCharacterSelection::s_selectionIndex;
+    for (int32_t i = 0; i < InnCastShown(); i++) {
+        if (!(s_innInitial[i] || i == sel) || s_innTrickleFailed[i]) continue;
+        CCharacterComponent* component = CCharacterSelection::s_characterList[i].m_component;
+        CM2Model* model = component ? component->m_data.m_model : nullptr;
+        if (!model || !(model->m_fFlags & 1)) people++;
+        else if (!model->IsDrawable(0, 1)) things++;
+    }
+    if (!InnWmoSettings().path.empty()) {
+        const InnWmo::State& room = InnWmo::S();
+        things += room.attempted ? room.skippedBatches + room.waiting : 1u;
+    }
+    if (people + things != s_innSetUpLeft) { s_innSetUpLeft = people + things; s_innSetUpChanged = now; }
+    const uint32_t took = now - s_innSetUpStart;
+    if (people + things && !(people == 0 && now - s_innSetUpChanged > 1500u) && took < 15000u) return;
+    s_innSetUp = true;
+    InnWarmDrop(false);
+    InnWarmRemember();
+    sExtensionMgr->Log("InnCast set up in %u ms (still missing: %u characters, %u textures or models)", took, people, things);
 }
 
 // v45: who walks out and who walks in (see the comment at s_innWanted). Every frame, before the walkers.
@@ -1507,12 +1784,16 @@ void InnCastRotate(uint32_t now) {
     };
 
     if (leavingCount != 0) return;
+    if (InnCastOnlyChosen()) {                    // a clicked guest goes again when somebody else is selected
+        for (int32_t i = 0; i < listed; i++) if (s_innWanted[i] && !s_innStay[i] && i != sel && s_innPresent[i] && !s_innArrive[i] && !s_innComing[i]) { startLeave(i); return; }
+        return;
+    }
     if (wantedCount > capacity) {                 // somebody clicked came in: one of the others walks out
         const int32_t out = pickLeaver();
         if (out >= 0) startLeave(out);
         return;
     }
-    if (listed <= capacity || wantedCount != capacity || now < s_innNextRotate) return;
+    if (listed <= capacity || wantedCount != capacity || now < s_innNextRotate || InnCastEnvFloat("WOW_INN_ROTATE", 1.0f) < 0.5f) return;
 
     // everybody who should be in the hall is built (or failed) before the next swap
     for (int32_t i = 0; i < listed; i++) {
@@ -1584,6 +1865,29 @@ void InnCastWalkers(float dtMs) {
         in[i].emoteMask = cachedMask[i];
     }
 
+    // The selected character stands still for a moment only (see s_innHoldUntil).
+    const int32_t chosen = CCharacterSelection::s_selectionIndex;
+    const uint32_t holdMs = static_cast<uint32_t>(std::clamp(InnCastEnvFloat("WOW_INN_HOLD_MS", 4000.0f), 500.0f, 600000.0f));
+    if (chosen != s_innHoldSel) {
+        s_innHoldSel = chosen;
+        s_innKeepHeading = false;
+        s_innHoldUntil = now + holdMs;
+    }
+    if (chosen >= 0 && chosen < shown) {
+        if (s_innComing[chosen] || !s_innPresent[chosen]) s_innHoldUntil = now + holdMs;     // the moment starts when it has arrived
+        if (s_introSalute == 1 && s_introComponent == CCharacterSelection::s_characterList[chosen].m_component && !InnHeld(now)) s_innHoldUntil = now + 1;     // finishes its salute
+        in[chosen].keepHeading = s_innKeepHeading;
+    }
+    const bool held = InnHeld(now);
+    if (s_innHeld && !held && chosen >= 0 && chosen < static_cast<int32_t>(InnWalkers::S().walkers.size())) {
+        InnWalkers::Walker& w = InnWalkers::S().walkers[chosen];     // it walks on from the way the player turned it
+        w.heading = w.wantHeading = InnWalkers::NormAngle(w.heading + CCharacterSelection::s_charFacing);
+        CCharacterSelection::s_charFacing = 0.0f;
+        s_innKeepHeading = false;
+        s_innEmoteIdled = true;     // the walker owns the animation again
+    }
+    s_innHeld = held;
+
     // the camera in WMO-local yards (the selected character turns to it)
     const C44Matrix placement = InnWmo::Placement(cfg, frame->m_model->m_worldTransform);
     C44Matrix local;
@@ -1614,7 +1918,7 @@ void InnCastWalkers(float dtMs) {
     walkCfg.runSpeedMult = std::max(1.0f, InnCastEnvFloat("WOW_INN_RUN_MULT", 2.0f));
 
     static std::vector<InnWalkers::CharOut> out;
-    InnWalkers::Update(dtMs * 0.001f, walkCfg, graph, in, (CCharacterSelection::s_selectionIndex == s_innReleasedSel) ? -1 : static_cast<int32_t>(CCharacterSelection::s_selectionIndex), camX, camY, out);
+    InnWalkers::Update(dtMs * 0.001f, walkCfg, graph, in, held ? chosen : -1, camX, camY, out);
     for (int32_t i = 0; i < shown && i < static_cast<int32_t>(InnWalkers::S().walkers.size()); i++) {
         const InnWalkers::Walker& placedWalker = InnWalkers::S().walkers[i];
         { const bool wasPresent = s_innPresent[i]; s_innPresent[i] = placedWalker.placed; if (!wasPresent && placedWalker.placed && !s_innInitial[i]) s_innSince[i] = now ? now : 1; }     // v48: arrival time of late characters
@@ -1856,13 +2160,14 @@ static void InnCastSwapEntries(int32_t a, int32_t b) {
     if (g_lastCharacterIndexVar) g_lastCharacterIndexVar->m_intValue = map(g_lastCharacterIndexVar->m_intValue);
     s_innSeenSel = map(s_innSeenSel);
     s_innRotSeenSel = map(s_innRotSeenSel);
-    s_innReleasedSel = map(s_innReleasedSel);
+    s_innHoldSel = map(s_innHoldSel);
     s_innEmoteIndex = map(s_innEmoteIndex);
     if (a < kInnMax && b < kInnMax) {
         std::swap(s_innAnimLogged[a], s_innAnimLogged[b]); std::swap(s_innArrive[a], s_innArrive[b]); std::swap(s_innTrickleFailed[a], s_innTrickleFailed[b]);
         std::swap(s_innWanted[a], s_innWanted[b]); std::swap(s_innInitial[a], s_innInitial[b]); std::swap(s_innLeaving[a], s_innLeaving[b]);
         std::swap(s_innComing[a], s_innComing[b]); std::swap(s_innPresent[a], s_innPresent[b]); std::swap(s_innDropCache[a], s_innDropCache[b]);
         std::swap(s_innLastLeft[a], s_innLastLeft[b]); std::swap(s_innLeaveStart[a], s_innLeaveStart[b]); std::swap(s_innSince[a], s_innSince[b]);
+        std::swap(s_innFadeStart[a], s_innFadeStart[b]); std::swap(s_innFadeAlpha[a], s_innFadeAlpha[b]);
         s_innDropCache[a] = s_innDropCache[b] = true;
     }
     InnWalkers::SwapIndex(a, b);
@@ -1887,6 +2192,101 @@ bool InnCastMoveEntry(int32_t from, int32_t to, int32_t* selectedAfter) {
 bool CCharacterSelection::InnCastUserFacing(float angle) {
     if (InnCastShown() <= 0) return false;
     CCharacterSelection::s_charFacing = angle;
+    s_innKeepHeading = true;
+    const uint32_t now = OsGetAsyncTimeMs();
+    if (!InnHeld(now) && s_innZoomed) s_innFocusAsk = true;     // it had walked off: look at it where it is now
+    if (static_cast<int32_t>(s_innHoldUntil - now) < 1500) s_innHoldUntil = now + 1500;     // stands still while it is turned, and a moment longer
+    return true;
+}
+
+// The Living Inn window (InnSetSetting / InnCamera in CharacterSelection_Scripts.cpp). Only these settings can be changed from the interface.
+static const char* const s_innPlayerKeys[] = { "WOW_INN_CAST", "WOW_INN_CAST_ONLY", "WOW_INN_STAY_NAMES", "WOW_INN_ROTATE", "WOW_INN_EXPLORE_SPEED", "WOW_INN_FOV",
+    "WOW_INN_VIEW_X", "WOW_INN_VIEW_Y", "WOW_INN_VIEW_Z", "WOW_INN_VIEW_TX", "WOW_INN_VIEW_TY", "WOW_INN_VIEW_TZ" };
+
+// Every frame of the login screen (CGlueMgr::UpdateCurrentScreen).
+int32_t InnWarmIdle(const void*, void*) {
+    static uint32_t last = 0, worst = 0;
+    const uint32_t now = OsGetAsyncTimeMs();
+    worst = s_innWarm ? std::max(worst, now - last) : 0;
+    last = now;
+    if (!s_innWarm) {
+        const InnWmo::Settings cfg = InnWmoSettings();
+        if (InnCastLimit() <= 0 || cfg.path.empty()) return 1;
+        s_innWarm = M2CreateScene();
+        if (!s_innWarm) return 1;
+        std::ifstream list(s_innWarmList);
+        int32_t lines = 0;
+        for (std::string line; lines < 25 && std::getline(list, line); lines++) {
+            if (!line.empty()) (Retail::Source().Handles(line.c_str()) ? s_innWarmRetail : s_innWarmFiles).push_back(line);
+        }
+        if (!InnWmo::S().attempted) InnWmo::Load(cfg, s_innWarm);
+        for (const InnWmo::Doodad& d : InnWmo::S().doodads) s_innWarmFiles.push_back(InnWmo::ToM2(d.name));
+        for (auto* files : { &s_innWarmFiles, &s_innWarmRetail }) {
+            std::sort(files->begin(), files->end());
+            files->erase(std::unique(files->begin(), files->end()), files->end());
+        }
+    }
+    auto load = [](const std::string& file) {
+        if (CM2Model* model = s_innWarm->CreateModel(file.c_str(), 0)) s_innWarmModels.push_back(model);
+        s_innWarmHeld.push_back(file);
+    };
+    // A few per frame, so the login screen stays smooth. The Retail bodies come last: while they are converted, opening any other file may have to wait.
+    if (!s_innWarmFiles.empty()) {
+        for (int32_t k = 0; k < 4 && !s_innWarmFiles.empty(); k++) { load(s_innWarmFiles.back()); s_innWarmFiles.pop_back(); }
+    } else if (!s_innWarmRetail.empty() && s_innWarmModels.empty()) {     // one after another, for the same reason
+        Retail::ReadAhead(s_innWarmRetail.back());
+        if (!Retail::ReadingAhead(s_innWarmRetail.back())) {
+            load(s_innWarmRetail.back());
+            s_innWarmRetail.pop_back();
+        }
+    }
+    const bool waited = !s_innWarmModels.empty();
+    s_innWarmModels.erase(std::remove_if(s_innWarmModels.begin(), s_innWarmModels.end(), [](CM2Model* model) { return model->IsDrawable(0, 0) != 0; }), s_innWarmModels.end());     // also asks for the textures
+    if (waited && s_innWarmModels.empty() && s_innWarmFiles.empty() && s_innWarmRetail.empty()) {
+        sExtensionMgr->Log("InnCast head start: %u models in memory, slowest frame %u ms", static_cast<uint32_t>(s_innWarmHeld.size()), worst);
+    }
+    return 1;
+}
+
+bool InnReady() { return s_innSetUp || InnCastLimit() <= 0; }
+
+std::string InnPlayerGet(const char* key) { return InnCastEnvString(key); }
+
+// value nullptr = back to the default. False for an unknown setting, a value the file cannot hold, or a file that cannot be written.
+bool InnPlayerSet(const char* key, const char* value) {
+    if (std::none_of(std::begin(s_innPlayerKeys), std::end(s_innPlayerKeys), [&](const char* known) { return !std::strcmp(known, key); })) return false;
+    if (value && std::strpbrk(value, "#=\r\n")) return false;
+    InnCastReloadFile();
+    std::map<std::string, std::string> next = s_innPlayer;
+    if (value && *value) next[key] = value; else next.erase(key);
+    if (next == s_innPlayer) return true;
+    std::error_code code;
+    std::filesystem::create_directories("WTF", code);
+    std::ofstream file(s_innPlayerFile, std::ios::trunc);
+    file << "# Your Living Inn choices, written by the game. Delete this file to go back to the defaults.\n";
+    for (const auto& own : next) file << own.first << "=" << own.second << "\n";
+    file.close();
+    if (!file) { sExtensionMgr->Log("InnCast: could not write %s", s_innPlayerFile); return false; }
+    s_innReloadNow = true;
+    if (!std::strcmp(key, "WOW_INN_FOV")) s_innFocusStart = 0;     // the view of the chosen character is fitted again
+    if (!std::strcmp(key, "WOW_INN_CAST") || !std::strcmp(key, "WOW_INN_CAST_ONLY") || !std::strcmp(key, "WOW_INN_STAY_NAMES")) InnCastReplan();
+    return true;
+}
+
+bool InnPlayerCamera(const char* action) {
+    if (InnCastShown() <= 0) return false;
+    if (!std::strcmp(action, "home")) s_innHomeAsk = true;
+    else if (!std::strcmp(action, "focus")) {     // the portrait of the selected character was clicked again
+        s_innFocusAsk = true;
+        s_innHoldSel = -2;
+        s_innEmoteIndex = -1;                     // greets again
+        CCharacterSelection::s_charFacing = 0.0f;
+    } else if (!std::strcmp(action, "save")) {
+        if (!s_innHaveCam) return false;
+        const std::pair<const char*, float> view[] = { { "WOW_INN_VIEW_X", s_innPos.x }, { "WOW_INN_VIEW_Y", s_innPos.y }, { "WOW_INN_VIEW_Z", s_innPos.z },
+            { "WOW_INN_VIEW_TX", s_innTgt.x }, { "WOW_INN_VIEW_TY", s_innTgt.y }, { "WOW_INN_VIEW_TZ", s_innTgt.z } };
+        for (const auto& part : view) if (!InnPlayerSet(part.first, std::to_string(part.second).c_str())) return false;
+    } else return false;
     return true;
 }
 
@@ -1913,16 +2313,16 @@ bool CCharacterSelection::InnCastSlot(uint32_t index, C3Vector& position) {
     return true;
 }
 
-// After ShowCharacter has attached the selected character: build, attach and place the rest of the cast.
+// After ShowCharacter has attached the selected character: attach and place the ones already built.
 void CCharacterSelection::InnCastShow() {
     const int32_t shown = InnCastShown();
     if (shown <= 0 || !CCharacterSelection::m_modelFrame || !CCharacterSelection::m_modelFrame->m_model) return;
     InnCastPlan();
+    InnFadeDone(CCharacterSelection::s_selectionIndex);     // the selection fades in by itself
 
     for (int32_t i = 0; i < shown; i++) {
         if (i == CCharacterSelection::s_selectionIndex) continue;
-        if (!CCharacterSelection::s_characterList[i].m_component && !(s_innWanted[i] && s_innInitial[i])) continue;   // the rest is built later by the trickle (v45: only those in the hall)
-        if (!InnCastBuild(static_cast<uint32_t>(i))) continue;
+        if (!CCharacterSelection::s_characterList[i].m_component) continue;     // built one at a time by InnCastTrickle
 
         CharacterSelectionDisplay& entry = CCharacterSelection::s_characterList[i];
         CM2Model* model = entry.m_component->m_data.m_model;
@@ -1956,8 +2356,9 @@ void CCharacterSelection::InnCastTick() {
     InnCastWalkers(dtMs);
     InnPhase("trickle");
     InnCastTrickle(now);
+    InnSetUpTick(now);
     InnPhase("emote");
-    InnCastEmote(now);
+    if (s_innSetUp) InnCastEmote(now);     // the greeting is not wasted behind the cover
     InnPhase("anim inventory");
     InnCastAnimInventory();
     InnPhase("after the inn tick (engine, renderer or driver)");
@@ -1995,6 +2396,8 @@ void CCharacterSelection::InnCastTick() {
 // Leaving the character select: give the frame its own camera back.
 void CCharacterSelection::InnCastReset(bool detachExtras) {
     s_innDogActive.store(false);
+    InnPendingDrop();
+    for (int32_t i = 0; i < kInnMax; i++) InnFadeDone(i);
     // On shutdown the other characters are freed with the list: detach those placed by the cast first (the selected one is handled by Shutdown).
     if (detachExtras && InnCastShown() > 0) {
         for (int32_t i = 0; i < InnCastShown(); i++) {
@@ -2012,14 +2415,20 @@ void CCharacterSelection::InnCastReset(bool detachExtras) {
         HandleClose(reinterpret_cast<HOBJECT>(s_innCamera));
         s_innCamera = nullptr;
     }
-    if (detachExtras) { InnWmo::Forget(); InnWalk::Forget(); InnWalkers::Reset(); }
+    if (detachExtras) { InnWarmDrop(true); InnWmo::Forget(); InnWalk::Forget(); InnWalkers::Reset(); }
     s_innHaveCam = false;
     for (bool& logged : s_innAnimLogged) logged = false;
     s_innSeenSel = -2;
     s_innZoomed = false;
     s_innExplore = false;
-    s_innRmbDown = false;
+    s_innFocusAsk = s_innHomeAsk = false;
+    s_innFocusStart = 0;
+    s_innTurn = s_innTilt = s_innWheel = 0.0f;
+    s_innHoldSel = -2;
+    s_innHeld = s_innKeepHeading = false;
     s_innLastTrickle = 0;
+    s_innSetUp = false;
+    s_innSetUpStart = 0;
     for (int32_t i = 0; i < kInnMax; i++) { s_innArrive[i] = false; s_innTrickleFailed[i] = false; s_innWanted[i] = s_innInitial[i] = s_innStay[i] = s_innLeaving[i] = s_innComing[i] = s_innPresent[i] = s_innDropCache[i] = false; s_innLastLeft[i] = 0; s_innLeaveStart[i] = 0; s_innSince[i] = 0; }
     s_innPlanned = false;
     s_innRotSeenSel = -2;

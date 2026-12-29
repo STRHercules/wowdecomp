@@ -52,6 +52,8 @@ struct Group {
     std::vector<CImVector> lit;     // raw * bright (and R/B swapped when the device wants it)
     std::vector<uint16_t> idx;
     std::vector<Batch> batches;
+    uint32_t flags = 0;             // MOGP flags (0x2000 = indoors)
+    float box[6] = {};              // MOGP bounding box, min then max (WMO-local)
 };
 struct Material { uint32_t flags = 0, blend = 0; std::string tex; CTexture* texture = nullptr; };
 struct Doodad { std::string name; C3Vector pos; C4Quaternion rot; float scale = 1.0f; CM2Model* model = nullptr; bool failed = false; bool hidden = false; float fade = 1.0f; bool fadeHidden = false; };
@@ -65,6 +67,7 @@ struct State {
     float litBright = -1.0f;
     int32_t litSwap = -1;
     uint32_t drawnBatches = 0, skippedBatches = 0;
+    uint32_t waiting = 0;                   // furniture that cannot be drawn yet
     bool focusActive = false;               // v43: a character is zoomed on; focus = its centre (world), set by the camera code every frame
     C3Vector focus = C3Vector(0.0f, 0.0f, 0.0f);
     uint32_t fadedDoodads = 0, fadedTris = 0;
@@ -101,6 +104,9 @@ inline bool ParseGroup(const std::vector<uint8_t>& data, Group& g) {
         const uint32_t size = U32(c + 4);
         if (at + 8 + size > data.size()) break;
         if (TagIs(c, "MOGP")) {
+            if (size < 68) break;
+            g.flags = U32(c + 8 + 8);
+            std::memcpy(g.box, c + 8 + 12, sizeof(g.box));
             size_t sub = at + 8 + 68;   // MOGP header is 68 bytes
             const size_t end = at + 8 + size;
             bool haveUv = false, haveCol = false;
@@ -258,9 +264,10 @@ inline C44Matrix Placement(const Settings& cfg, const C44Matrix& parent) {
     return local * parent;
 }
 
-inline void PlaceDoodads(const Settings& cfg, const C44Matrix& placement, CM2Scene* scene, void* lightArg, void (*lightCallback)(CM2Model*, CM2Lighting*, void*), State& s = S()) {
+inline void PlaceDoodads(const Settings& cfg, const C44Matrix& placement, CM2Scene* scene, int32_t perFrame, void* lightArg, void (*lightCallback)(CM2Model*, CM2Lighting*, void*), State& s = S()) {
     if (!cfg.doodads || !scene) return;
     int32_t made = 0;
+    s.waiting = 0;
     for (Doodad& d : s.doodads) {
         if (d.failed) continue;
         // Keep the stage clear: furniture whose scene position is within clearRadius of (clearX, clearY) and below clearZ is not created,
@@ -276,7 +283,7 @@ inline void PlaceDoodads(const Settings& cfg, const C44Matrix& placement, CM2Sce
             if (d.hidden && d.model) { d.model->SetGeometryVisible(0, 0xFFFF, 1); d.hidden = false; }
         }
         if (!d.model) {
-            if (made >= 8) break;     // spread creation over frames
+            if (made >= perFrame) { s.waiting++; break; }     // spread creation over frames
             if (static_cast<int32_t>(&d - s.doodads.data()) >= cfg.maxDoodads) { d.failed = true; continue; }
             // The census (UPDATE 17) showed furniture created with the world's 0x20 flag never got drawn in this scene: such models only
             // join the scene's animate list through SetAnimating(1) (the glue's own camera model does the same, CGlueMgr.cpp), and nothing
@@ -292,6 +299,7 @@ inline void PlaceDoodads(const Settings& cfg, const C44Matrix& placement, CM2Sce
         // CM2Scene::Animate drains m_animateList every frame (it unlinks each model after SetupLighting), so a model must be re-linked
         // every frame to be animated and drawn. v14 called SetAnimating(1) once at creation, so each prop was animated for one frame only.
         d.model->SetAnimating(1);
+        if (!d.model->IsDrawable(0, 0)) s.waiting++;
         // Same per-frame flags CSimpleModel::OnLayerUpdate sets on its root model: 0x8 = put on the draw list, 0x10000 = emitters/particles.
         // CM2Scene::Animate clears both (~0x10008) when it pops the draw list, so they have to be set again every frame (v15 never set 0x8).
         d.model->m_fFlags |= 0x8 | 0x10000;

@@ -389,6 +389,39 @@ static int32_t Script_MoveCharacter(lua_State* L) {
     return 2;
 }
 
+// The Living Inn window (Tools/RetailAssets/glue/inn_window.lua).
+// InnGetSetting(name) -> value as text, nil when not set. InnSetSetting(name, value or nil) and InnCamera("home" | "focus" | "save") -> whether it worked.
+std::string InnPlayerGet(const char* key);
+bool InnPlayerSet(const char* key, const char* value);
+bool InnPlayerCamera(const char* action);
+bool InnReady();
+
+static int32_t Script_InnGetSetting(lua_State* L) {
+    const std::string value = lua_isstring(L, 1) ? InnPlayerGet(lua_tolstring(L, 1, nullptr)) : std::string();
+    if (value.empty()) lua_pushnil(L); else lua_pushstring(L, value.c_str());
+    return 1;
+}
+
+static int32_t Script_InnSetSetting(lua_State* L) {
+    if (!lua_isstring(L, 1)) {
+        luaL_error(L, "Usage: InnSetSetting(name, value)");
+        return 0;
+    }
+    lua_pushboolean(L, InnPlayerSet(lua_tolstring(L, 1, nullptr), lua_isstring(L, 2) ? lua_tolstring(L, 2, nullptr) : nullptr));
+    return 1;
+}
+
+// InnReady() -> whether the inn can be shown (always true while the inn is off).
+static int32_t Script_InnReady(lua_State* L) {
+    lua_pushboolean(L, InnReady());
+    return 1;
+}
+
+static int32_t Script_InnCamera(lua_State* L) {
+    lua_pushboolean(L, lua_isstring(L, 1) && InnPlayerCamera(lua_tolstring(L, 1, nullptr)));
+    return 1;
+}
+
 // GetLegacyGlueData() -> text: the account's Legacy lines from the last character list ("" when the realm sent none).
 static int32_t Script_GetLegacyGlueData(lua_State* L) {
     lua_pushstring(L, EsteriaLegacyBlob());
@@ -412,6 +445,10 @@ static int32_t Script_LegacyGlueLearn(lua_State* L) {
 // STATIC: 0x00AC4378
 static FrameScript_Method s_scriptFunctions[] = {
     { "GetLegacyGlueData", &Script_GetLegacyGlueData },
+    { "InnGetSetting", &Script_InnGetSetting },
+    { "InnSetSetting", &Script_InnSetSetting },
+    { "InnCamera", &Script_InnCamera },
+    { "InnReady", &Script_InnReady },
     { "LegacyGlueLearn", &Script_LegacyGlueLearn },
     { "MoveCharacter", &Script_MoveCharacter },
     { "SetCharSelectModelFrame", &Script_SetCharSelectModelFrame },

@@ -62,6 +62,13 @@ private:
 CascSource& Source();
 CascSource& SourceForPath(const char* name);
 
+// Reads and converts models on a thread of its own, so opening them later does not hold up the frame (0.5 s each).
+// SFile takes each result once, instead of Read. Call from the main thread only.
+void ReadAhead(const std::string& name);
+bool ReadingAhead(const std::string& name);                              // asked for and not there yet
+bool TakeReadAhead(const char* name, std::vector<uint8_t>& bytes);       // waits when it is being read right now
+void ReadAheadStop(bool wait);                                           // forgets what is left; wait = also for the thread
+
 // Installed by SFile. Non-null size requests metadata only. 0 absent, 1 found, -1 corrupt/unreadable.
 using PackedAssetReader = int (*)(const char*, std::vector<uint8_t>&, std::string&, uint32_t* size);
 void SetPackedAssetReader(PackedAssetReader reader);

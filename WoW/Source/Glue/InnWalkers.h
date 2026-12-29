@@ -49,7 +49,7 @@ struct Config {
     float runSpeedMult = 2.0f;      // v45: running speed = walking speed x this
 };
 
-struct CharIn { bool ready = false; bool hasWalk = false; uint32_t emoteMask = 0; bool arrive = false; bool hasRun = false; bool coming = false; bool leave = false; };   // arrive: just built, enter through an entrance spot; coming: clicked while away, take the shortest way in and run if it takes long; leave: walk out through a door (v45)
+struct CharIn { bool ready = false; bool hasWalk = false; uint32_t emoteMask = 0; bool arrive = false; bool hasRun = false; bool coming = false; bool leave = false; bool keepHeading = false; };   // keepHeading: the player is turning it, so it does not follow the camera; arrive: just built, enter through an entrance spot; coming: clicked while away, take the shortest way in and run if it takes long; leave: walk out through a door (v45)
 struct CharOut { bool valid = false; float x = 0.0f, y = 0.0f, z = 0.0f, heading = 0.0f; int32_t anim = kAnimStand; bool animChanged = false; bool gone = false; };   // gone: it reached a door and left the hall (the caller frees the model)
 struct Stats { int32_t walking = 0, paused = 0, longStay = 0, chatting = 0, selected = 0; };
 
@@ -583,7 +583,7 @@ inline void Update(float dt, const Config& cfg, const InnWalk::State& graph, con
 
         switch (w.mode) {
         case M_Selected: {
-            w.wantHeading = std::atan2(camY - w.y, camX - w.x);
+            w.wantHeading = in[i].keepHeading ? w.heading : std::atan2(camY - w.y, camX - w.x);
             wantAnim = -2;               // the caller's greeting emote owns the animation
             if (w.anim == -1) wantAnim = kAnimStand;
             break;

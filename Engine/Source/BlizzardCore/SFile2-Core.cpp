@@ -1194,7 +1194,7 @@ int32_t STORMAPI SFile::OpenEx(SArchive* archive, const char* name, uint32_t fla
         *result = nullptr;
         std::vector<uint8_t> bytes;
         std::string error;
-        if (!Retail::SourceForPath(name).Read(name, bytes, error)) {
+        if (!Retail::TakeReadAhead(name, bytes) && !Retail::SourceForPath(name).Read(name, bytes, error)) {
             Blizzard::Log::Printf(1, "Logs/RetailAssets.log", "%s: %s\n", name, error.c_str());
             SErrSetLastError(13);
             return 0;

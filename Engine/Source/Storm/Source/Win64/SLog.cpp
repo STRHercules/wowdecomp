@@ -62,7 +62,8 @@ static void FlushLog(_LOG* logptr) {
     if (logptr->bufferused) {
         DWORD byteswritten;
         WriteFile(logptr->file, logptr->buffer, logptr->bufferused, &byteswritten, nullptr);
-        FlushFileBuffers(logptr->file);
+        // Not in the original: no FlushFileBuffers. Windows keeps written data when the client crashes, and forcing it to disk cost
+        // about 3 ms per line (several seconds while the character select loads).
         logptr->bufferused = 0;
         logptr->pendpoint = 0;
     }
