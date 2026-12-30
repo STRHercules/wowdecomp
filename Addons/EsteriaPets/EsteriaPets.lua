@@ -1,7 +1,8 @@
 -- The account pet bank: every tamed pet of the account in one searchable list, with a sheet for the chosen one, its
--- individual values and its training. And the Pet Codex: every species and which ones the account has recorded.
--- The second pet has its own small frame (pet2.lua). /pets opens the window anywhere and it takes the Stable Master window's place. The server (mod-esteria-pets; its files
--- describe the messages) decides everything; this only shows its lists and sends requests.
+-- individual values, its training and its past. And the Pet Codex: every species and which ones the account has recorded.
+-- The Pet Bank spell opens the window, and it takes the Stable Master window's place. The second pet has its own small
+-- frame (pet2.lua), and crate.lua tells what is in a Pet Crate. The server (mod-esteria-pets; its files describe the
+-- messages) decides everything; this only shows its lists and sends requests.
 local ES = EsteriaStyle
 local PREFIX = "ESTPET"
 local W, H = 780, 620
@@ -12,19 +13,22 @@ local TREES = { [0] = "Ferocity", [1] = "Tenacity", [2] = "Cunning" }
 local MOODS = { "Unhappy", "Content", "Happy" }
 local ORDER = { A = 1, P = 2, S = 3, B = 4 }
 local PLACES = { A = "With you", P = "Second", S = "Stable" }
-local STATS = { "Health", "Attack", "Armor", "Resistance", "Speed", "Recovery" }    -- the server's order
+local STATS, numbers = EsteriaPetStats, EsteriaPets_Numbers
 local GIVES = {
     "Maximum health", "All damage done", "Armor", "Less magic damage taken", "Movement speed", "Healing received",
 }
 local BEST, MAX_RANK, MAX_RANKS, BAR_W = 31, 10, 25, 110
+local PAST_LINES = 16
 local KINDS = { "Beast", "Dragon", "Dragonkin", "Elemental", "Undead", "Demon", "Mechanical" }  -- bits 0 to 6
 
-local frame, search, slider, count, model, message, action, pair, hint, nameText, speciesText, factsText, skillsText
-local petPart, codexPart, trainText, resetButton, placesText, trackButton, searchLabel, title, subtitle
-local rows, icons, stats, tabs = {}, {}, {}, {}
+local frame, search, slider, count, model, message, action, pair, box, nameText, speciesText, factsText, skillsText
+local petPart, statPart, pastPart, pastButton, codexPart, trainText, resetButton, placesText, trackButton, searchLabel, title, subtitle
+local rows, icons, stats, tabs, past = {}, {}, {}, {}, {}
 local pets, shown, incoming, sheets = {}, {}, nil, {}
 local selected          -- pet number
 local genes = {}        -- pet number -> values, ranks, percents, effort, earned, needed, out
+local pasts = {}        -- pet number -> lines of EsteriaPets_History
+local showPast = false  -- the sheet shows those instead of values and abilities
 local mode = "pets"     -- or "codex"
 local species           -- the chosen one in the codex
 local known, seen = 0, {}   -- kinds this character can tame, as bits; recorded species
@@ -52,15 +56,16 @@ local function levelText(pet)
     return "Level " .. pet.level
 end
 
-local function move(asSecond)
+local function move(how)
     local pet = find(selected)
     if not pet or busy then return end
     busy = true
     message:SetText("")
     action:Active(false)
     pair:Active(false)
+    box:Active(false)
     PlaySound("igMainMenuOptionCheckBoxOn")
-    send((pet.place ~= "B" and "store\t" or asSecond and "pair\t" or "take\t") .. pet.id)
+    send((how or pet.place ~= "B" and "store" or "take") .. "\t" .. pet.id)
 end
 
 -- Sheet ---------------------------------------------------------------------------------------------------------------
@@ -111,6 +116,18 @@ local function paintGenes()
     trainText:SetText(text)
 end
 
+local function paintPast()
+    local lines = pasts[selected] or {}
+    visible(statPart, not showPast)
+    visible(pastPart, showPast)
+    visible(pastButton, find(selected) ~= nil)
+    pastButton.label:SetText(showPast and "Stats" or "History")
+    for i, line in ipairs(past) do
+        line.label:SetText(lines[i] and lines[i][1] or "")
+        line.value:SetText(lines[i] and lines[i][2] or "")
+    end
+end
+
 local function paintSpecies()
     local entry = bySpecies(species)
     if not entry then
@@ -136,7 +153,8 @@ local function paintSheet()
     local pet = find(selected)
     visible(action, pet ~= nil)
     visible(pair, pet ~= nil and pet.place == "B" and has("A"))
-    visible(hint, pet ~= nil and pet.place == "B" and has("A"))
+    visible(box, pet ~= nil)
+    paintPast()
     if not pet then
         nameText:SetText("")
         speciesText:SetText(#pets == 0 and "Tame a creature and it will show up here." or "Choose a pet.")
@@ -155,6 +173,7 @@ local function paintSheet()
     action.label:SetText(pet.place == "B" and "Take out" or "Put in the bank")
     action:Active(not busy)
     pair:Active(not busy)
+    box:Active(not busy)
     show(pet.entry)
     paintSkills()
     paintGenes()
@@ -400,6 +419,16 @@ local function buildStats(sheet)
     end
 end
 
+local function buildPast(sheet)
+    for i = 1, PAST_LINES do
+        local x, y = i > PAST_LINES / 2 and 208 or 14, 220 - (i - 1) % (PAST_LINES / 2) * 21
+        local line = { label = ES.Text(sheet, 11, ES.MUTED), value = ES.Text(sheet, 11, ES.TEXT) }
+        line.label:SetPoint("BOTTOMLEFT", x, y)
+        line.value:SetPoint("BOTTOMRIGHT", sheet, "BOTTOMLEFT", x + 178, y)
+        past[i] = line
+    end
+end
+
 local function buildCodexPart(sheet)
     placesText = ES.Text(sheet, 12, ES.TEXT)
     placesText:SetPoint("TOPLEFT", sheet, "BOTTOMLEFT", 14, 262)
@@ -460,16 +489,29 @@ local function buildSheet()
     petPart:SetAllPoints()
     codexPart = CreateFrame("Frame", nil, sheet)
     codexPart:SetAllPoints()
-    buildStats(petPart)
+    statPart = CreateFrame("Frame", nil, petPart)
+    statPart:SetAllPoints()
+    pastPart = CreateFrame("Frame", nil, petPart)
+    pastPart:SetAllPoints()
+    buildStats(statPart)
+    buildPast(pastPart)
     buildCodexPart(codexPart)
+    pastButton = button(petPart, 60, 18, "History")
+    pastButton.label:SetFont(ES.FONT, 10)
+    pastButton:SetPoint("BOTTOMRIGHT", -14, 262)
+    pastButton:SetScript("OnClick", function()
+        showPast = not showPast
+        PlaySound("igMainMenuOptionCheckBoxOn")
+        paintPast()
+    end)
 
     factsText = ES.Text(petPart, 12, ES.TEXT)
     factsText:SetPoint("BOTTOMLEFT", 14, 264)
-    skillsText = ES.Text(petPart, 10, ES.GOLD_DIM)
+    skillsText = ES.Text(statPart, 10, ES.GOLD_DIM)
     skillsText:SetPoint("BOTTOMLEFT", 14, 102)
     skillsText:SetText("ABILITIES")
     for i = 1, ICONS do
-        local icon = CreateFrame("Button", nil, petPart)
+        local icon = CreateFrame("Button", nil, statPart)
         icon:SetSize(30, 30)
         icon:SetPoint("BOTTOMLEFT", 14 + (i - 1) * 34, 66)
         icon.texture = icon:CreateTexture(nil, "ARTWORK")
@@ -490,23 +532,28 @@ local function buildSheet()
     action:SetScript("OnClick", function() move() end)
     pair = button(petPart, 116, 30, "As second pet")
     pair:SetPoint("RIGHT", action, "LEFT", -6, 0)
-    pair:SetScript("OnClick", function() move(true) end)
+    pair:SetScript("OnClick", function() move("pair") end)
     pair:HookScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText("Second pet")
-        GameTooltip:AddLine("It fights beside your first pet. While both are out, each has 55% of its health and damage.",
-            1, 1, 1, true)
+        GameTooltip:AddLine("It fights beside your first pet. While both are out, each has 55% of its health and damage. "
+            .. "A second pet that is out already goes into the bank.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     pair:HookScript("OnLeave", function() GameTooltip:Hide() end)
-    hint = ES.Text(petPart, 10, ES.MUTED)
-    hint:SetPoint("BOTTOMLEFT", 14, 38)
-    hint:SetText("The pet in that place\ngoes into the bank.")
-    hint:SetJustifyH("LEFT")
+    box = button(petPart, 116, 30, "Box")
+    box:SetPoint("BOTTOMLEFT", 14, 14)
+    box:SetScript("OnClick", function() move("box") end)
+    box:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Pet Crate")
+        GameTooltip:AddLine("Packs this pet into a crate you can trade, mail or sell. Whoever opens the crate owns the "
+            .. "pet, with all it has learned and done.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    box:HookScript("OnLeave", function() GameTooltip:Hide() end)
     message = ES.Text(petPart, 11, ES.BAD)
-    message:SetPoint("BOTTOMLEFT", 14, 10)
-    message:SetWidth(140)
-    message:SetJustifyH("LEFT")
+    message:SetPoint("BOTTOMLEFT", 14, 49)
 end
 
 local function build()
@@ -571,7 +618,7 @@ end
 
 function handlers.done()
     if not incoming then return end
-    pets, incoming, ready, busy, sheets, genes = incoming, nil, true, false, {}, {}
+    pets, incoming, ready, busy, sheets, genes, pasts = incoming, nil, true, false, {}, {}, {}
     table.sort(pets, function(a, b)
         if a.place ~= b.place then return ORDER[a.place] < ORDER[b.place] end
         if a.reached ~= b.reached then return a.reached > b.reached end
@@ -588,12 +635,6 @@ function handlers.done()
     choose(find(selected) and selected or pets[1] and pets[1].id)
 end
 
-local function numbers(text)
-    local list = {}
-    for number in (text or ""):gmatch("%d+") do list[#list + 1] = tonumber(number) end
-    return list
-end
-
 function handlers.sheet(rest)
     local id, spells = strsplit("\t", rest)
     sheets[tonumber(id)] = numbers(spells)
@@ -608,6 +649,17 @@ function handlers.genes(rest)
     genes[tonumber(id)] = g
     if frame and tonumber(id) == selected then message:SetText(""); paintGenes() end
 end
+
+function handlers.history(rest)
+    local id, more = rest:match("^(%d+)\t(.*)$")
+    pasts[tonumber(id)] = EsteriaPets_History(more)
+    if frame and tonumber(id) == selected then paintPast() end
+end
+
+function handlers.crate(rest) EsteriaPets_CrateMessage("crate", rest) end
+function handlers.past(rest) EsteriaPets_CrateMessage("past", rest) end
+function handlers.open() EsteriaPets_Open() end
+function handlers.bar(rest) EsteriaPet2_Bar(rest) end
 
 local function codexChanged()
     if not frame or not frame:IsShown() or mode ~= "codex" then return end
@@ -633,8 +685,6 @@ function handlers.new(rest)
     end
     codexChanged()
 end
-
-function handlers.order(rest) EsteriaPet2_Stance(rest) end
 
 function handlers.err(rest)
     if frame then message:SetText(rest) end
@@ -664,7 +714,3 @@ if PetStableFrame then
         if ready then HideUIPanel(self); EsteriaPets_Open() else atStable = true; send("list") end
     end)
 end
-
-SLASH_ESTERIAPETS1 = "/pets"
-SLASH_ESTERIAPETS2 = "/petbank"
-SlashCmdList.ESTERIAPETS = EsteriaPets_Open
