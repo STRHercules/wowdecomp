@@ -24,6 +24,8 @@ function W:GetHeight() return self.height end
 function W:Show() local was = self.shown; self.shown = true; if not was and self.scripts.OnShow then self.scripts.OnShow(self) end end
 function W:Hide() local was = self.shown; self.shown = false; if was and self.scripts.OnHide then self.scripts.OnHide(self) end end
 function W:IsShown() return self.shown end
+function W:SetAlpha(a) self.alpha = a end
+function W:GetAlpha() return self.alpha or 1 end
 function W:IsVisible() return self.shown end
 function W:SetScript(e, f) self.scripts[e] = f end
 function W:GetScript(e) return self.scripts[e] end
@@ -123,7 +125,8 @@ function GetArenaTeam(i) if i == 1 then return "Bladestorm", 2, 1850, 10, 7, 40,
 function GetCurrentArenaSeason() return 8 end
 function GetMoney() return 5000000 end
 function GetItemIcon() return "icon" end
-function GetZoneText() return "The Storm Peaks" end
+zone = "The Storm Peaks"
+function GetZoneText() return zone end
 function GetCoinTextureString(c) return tostring(c) .. "c" end
 function SecondsToTime(s) return tostring(s) .. "s" end
 function StaticPopup_Show(which, a, b, data) popups[#popups + 1] = { which, a, b, data } end
@@ -257,14 +260,26 @@ local function bannerShown(title)
         end
     end
 end
-assert(bannerShown("W A N T E D"), "wanted banner did not play")
-tick(5); assert(bannerShown("T H I E F"), "queued thief banner did not play")
-tick(5); assert(bannerShown("B O U N T Y   P L A C E D"), "queued bounty banner did not play")
+assert(bannerShown("WANTED"), "wanted banner did not play")
+tick(5); assert(bannerShown("THIEF"), "queued thief banner did not play")
+tick(5); assert(bannerShown("BOUNTY PLACED"), "queued bounty banner did not play")
+local crime
+for _, f in ipairs(frames) do if f.height == 96 * 1.2 then crime = f end end
+assert(crime:IsShown()); tick(5); assert(not crime:IsShown(), "the last crime banner must leave")
 
--- Wilderness hold banner.
-fire("CHAT_MSG_ADDON", "EsteriaWild", "1", "WHISPER", "Tester"); tick(1)
-assert(bannerShown("W I L D E R N E S S"), "wilderness banner missing")
-fire("CHAT_MSG_ADDON", "EsteriaWild", "0", "WHISPER", "Tester"); tick(2)
+-- Wilderness banner: stays while the server refreshes it, follows the zone name, and leaves on 0 or on silence.
+local function wild(on) fire("CHAT_MSG_ADDON", "EsteriaWild", on, "WHISPER", "Tester") end
+local plate
+for _, f in ipairs(frames) do if f.width == 384 and f.height == 96 then plate = f end end
+assert(plate and not plate:IsShown(), "wilderness banner must start hidden")
+zone = "Tirisfal Glades"; wild("1")   -- just teleported: the client has not caught up yet
+zone = "Icecrown"
+for _ = 1, 4 do tick(0.5); wild("1") end
+assert(plate:IsShown() and plate:GetAlpha() == 1 and bannerShown("WILDERNESS"), "wilderness banner missing")
+assert(bannerShown("Icecrown  \194\183  Free-for-all PvP, lawful kills"), "wilderness banner kept the old zone")
+wild("0"); tick(0.3); wild("1"); tick(1)
+assert(plate:IsShown() and plate:GetAlpha() == 1, "coming back during the fade must bring the banner back")
+tick(3); assert(not plate:IsShown(), "a missed refresh must end the banner")
 """
 
 DUELS = r"""

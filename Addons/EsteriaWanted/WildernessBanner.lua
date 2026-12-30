@@ -1,14 +1,11 @@
 -- The server whispers EsteriaWild 1 every half second inside an active Wilderness zone and 0 on leaving.
-local banner = EsteriaBanner.Hold(560, 78, 26, -14)
-local expiresAt = 0
+local banner = EsteriaBanner.New(-22, 1)   -- just under the Renown bar
+local active, expiresAt = false, 0
 
-local function enter()
-    banner:Enter({
-        title = "Wilderness",
-        subtitle = (GetZoneText() or "") .. "  -  Free-for-all PvP. Kills here are lawful.",
-        color = { 0.95, 0.36, 0.14 },
-        icon = "Interface\\Icons\\Ability_DualWield",
-    })
+local function show(on)
+    if active == on then return end
+    active = on
+    banner:Fade(on)
 end
 
 local frame = CreateFrame("Frame")
@@ -17,17 +14,17 @@ frame:RegisterEvent("PLAYER_LEAVING_WORLD")
 frame:SetScript("OnEvent", function(_, event, prefix, message, channel, sender)
     if event == "PLAYER_LEAVING_WORLD" then
         expiresAt = 0
-        banner:Clear()
+        show(false)
     elseif prefix == "EsteriaWild" and channel == "WHISPER" and sender == UnitName("player") then
         if message == "1" then
-            if not banner:Active() then
-                PlaySound("RaidWarning")
-                enter()
-            end
+            -- Set every time: right after a teleport the client still names the zone the player left.
+            banner:SetContent("WildernessPlate", "Wilderness", (GetZoneText() or "") .. "  \194\183  Free-for-all PvP, lawful kills")
+            if not active then PlaySound("RaidWarning") end
+            show(true)
             expiresAt = GetTime() + 1.5
         elseif message == "0" then
             expiresAt = 0
-            banner:Leave()
+            show(false)
         end
     end
 end)
@@ -35,6 +32,6 @@ end)
 frame:SetScript("OnUpdate", function()
     if expiresAt > 0 and GetTime() >= expiresAt then
         expiresAt = 0
-        banner:Leave()
+        show(false)
     end
 end)
