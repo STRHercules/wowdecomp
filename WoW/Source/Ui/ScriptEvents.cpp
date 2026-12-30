@@ -59,6 +59,55 @@ static const WOWGUID* GetCurrentQuestGiverGUID() {
     return &CGQuestInfo::m_npc;
 }
 
+// Esteria: the unit "pet2" is a second tamed pet (mod-esteria-pets). The player's fields name only the first, so it is
+// the other numbered pet the player has summoned.
+static bool IsSecondPet(const CGUnit_C* unit, const CGPlayer_C* player) {
+    const WOWGUID& first = player->m_unit->m_unitFieldSummon;
+    const WOWGUID& guid = unit->m_obj->m_guid;
+    return first && unit->m_unit->m_unitFieldPetnumber && unit->m_unit->m_unitFieldSummonedby == player->m_obj->m_guid
+        && guid != first && guid != player->m_unit->m_unitFieldCharm;
+}
+
+struct SecondPetSearch {
+    const CGPlayer_C* m_player;
+    WOWGUID m_found;
+};
+
+static int32_t FindSecondPet(WOWGUID guid, void* param) {
+    SecondPetSearch* search = static_cast<SecondPetSearch*>(param);
+    const CGUnit_C* unit = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(guid, TYPEMASK_UNIT, __FILE__, __LINE__));
+
+    if (unit && IsSecondPet(unit, search->m_player)) {
+        search->m_found = guid;
+        return 0;
+    }
+
+    return 1;
+}
+
+static WOWGUID GetSecondPet(const CGPlayer_C* player) {
+    static WOWGUID s_last;
+
+    if (!player || !player->m_unit->m_unitFieldSummon) {
+        return WOWGUID();
+    }
+
+    const CGUnit_C* last = s_last ? static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(s_last, TYPEMASK_UNIT, __FILE__, __LINE__)) : nullptr;
+
+    if (!last || !IsSecondPet(last, player)) {
+        SecondPetSearch search = { player, WOWGUID() };
+        ClntObjMgrEnumVisibleObjects(FindSecondPet, &search);
+        s_last = search.m_found;
+    }
+
+    return s_last;
+}
+
+static bool IsSecondPet(const WOWGUID& guid, const CGPlayer_C* player) {
+    const CGUnit_C* unit = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(guid, TYPEMASK_UNIT, __FILE__, __LINE__));
+    return unit && IsSecondPet(unit, player);
+}
+
 // VERIFY: 2a3e0d9d manual
 // OFFSET: 0x0060AAA0
 static bool ParseTrailingTokens(const char* token, WOWGUID& guid, CGPlayer_C* player) {
@@ -117,6 +166,9 @@ bool Script_GetGUIDFromToken(const char* token, WOWGUID& guid, bool defaultToTar
     } else if (!SStrCmpI(token, "vehicle", 7)) {
         token += 7;
         guid = player && player->IsSeatedInVehicle() ? WOWGUID { player->GetTransportGUID() } : WOWGUID();
+    } else if (!SStrCmpI(token, "pet2", 4)) {
+        token += 4;
+        guid = GetSecondPet(player);
     } else if (!SStrCmpI(token, "pet", 3)) {
         token += 3;
 
@@ -612,6 +664,10 @@ const char* Script_GetTokenFromGUID(const WOWGUID* guid) {
         return "pet";
     }
 
+    if (IsSecondPet(*guid, player)) {
+        return "pet2";
+    }
+
     for (uint32_t i = 0; i < CGPartyInfo::GetNumPartyMembers(); i++) {
         if (*guid == CGGameUI::GetPartyMember(i)) {
             SStrPrintf(s_tokenFromGUID, sizeof(s_tokenFromGUID), "party%d", i + 1);
@@ -697,6 +753,10 @@ const char* Script_GetAuraTokenFromGUID(const WOWGUID* guid) {
 
     if (*guid == (player->m_unit->m_unitFieldCharm ? player->m_unit->m_unitFieldCharm : player->m_unit->m_unitFieldSummon)) {
         return "pet";
+    }
+
+    if (IsSecondPet(*guid, player)) {
+        return "pet2";
     }
 
     for (uint32_t i = 0; i < CGPartyInfo::GetNumPartyMembers(); i++) {
@@ -884,6 +944,8 @@ char** Script_GetTokenIDsFromGUID(const WOWGUID& guid, int32_t* count) {
 
     if (guid == (player->m_unit->m_unitFieldCharm != WOWGUID() ? player->m_unit->m_unitFieldCharm : player->m_unit->m_unitFieldSummon)) {
         SStrCopy(s_tokenIDs[(*count)++], "pet", sizeof(s_tokenBuffers[0]));
+    } else if (IsSecondPet(guid, player)) {
+        SStrCopy(s_tokenIDs[(*count)++], "pet2", sizeof(s_tokenBuffers[0]));
     }
 
     for (uint32_t i = 0; i < CGPartyInfo::GetNumPartyMembers(); i++) {

@@ -1,0 +1,8 @@
+## Interface: 30300
+## Title: Esteria Pets
+## Notes: The account pet bank, pet training and the Pet Codex. Open with /pets or at any Stable Master. Needs mod-esteria-pets on the server.
+## SavedVariables: EsteriaWindowScales, EsteriaPetsNoDots
+esteria_style.lua
+codex_data.lua
+pet2.lua
+EsteriaPets.lua
