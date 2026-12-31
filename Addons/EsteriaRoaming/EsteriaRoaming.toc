@@ -1,0 +1,4 @@
+## Interface: 30300
+## Title: Esteria Roaming Bosses
+## Notes: Live skulls on the world map and minimap for roaming bosses in your zone. Needs mod-nemesis-system on the server.
+EsteriaRoaming.lua
