@@ -5,6 +5,8 @@
   GlueStrings.lua    the login box asks for an email address, but the server wants the account name.
   AccountLogin.lua   drops the unfinished "Starfield" login scene (a saved choice of it falls back to the default).
   ECS_Roster.lua     the row that fades out on a delete stayed invisible for the character that takes its place.
+  ECS_UI.lua         the favorites list drew six characters and dropped the rest; it now shows four and scrolls, so the
+                     details panel hanging under it stays clear of the Legacy button.
   CharacterFacialHairStyles.dbc  a merge added a blank second variation-0 row for female Broken (race 14), so the
                      creator offered 8 horn slots for 7 styles: slot 1 could show no horns and slot 8 did not exist.
 
@@ -44,6 +46,41 @@ FADE_NEW = '''    anim.Fade(button, 0, startAlpha, C.DELETE_DURATION, function()
         if ( onComplete )'''
 
 
+FAVORITES = (
+    ('U.FAVORITES_MAX = 6;', 'U.FAVORITES_MAX = 4;   -- a fifth row pushes the details panel into the Legacy button'),
+    ('''    panel:Hide();
+
+    panel.rows = {};
+''', '''    panel:Hide();
+    panel.offset = 0;
+    panel:EnableMouseWheel(true);
+    panel:SetScript("OnMouseWheel", function(self, delta)
+        self.offset = self.offset - delta;   -- RefreshFavorites clamps it
+        U.RefreshFavorites();
+    end);
+    panel.thumb = panel:CreateTexture(nil, "OVERLAY");
+    panel.thumb:SetTexture(0.85, 0.65, 0.2, 0.9);
+    panel.thumb:SetWidth(5);
+
+    panel.rows = {};
+'''),
+    ('''    local shown = math.min(#list, U.FAVORITES_MAX);
+    for index = 1, U.FAVORITES_MAX do
+        local character = list[index];
+''', '''    local shown = math.min(#list, U.FAVORITES_MAX);
+    panel.offset = math.max(0, math.min(panel.offset, #list - shown));
+    for index = 1, U.FAVORITES_MAX do
+        local character = list[index + panel.offset];
+'''),
+    ('''        panel:SetHeight(16 + shown * C.ROW_HEIGHT);
+''', '''        panel:SetHeight(16 + shown * C.ROW_HEIGHT);
+        local track = shown * C.ROW_HEIGHT;
+        panel.thumb:SetHeight(track * shown / #list);
+        panel.thumb:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -6, -8 - track * panel.offset / #list);
+        if ( #list > shown ) then panel.thumb:Show() else panel.thumb:Hide() end
+'''))
+
+
 def lines(text):
     return ("\r\n" if "\r\n" in text else "\n"), text.replace("\r\n", "\n")
 
@@ -76,6 +113,15 @@ def patch_roster(text):
     return text.replace(FADE_OLD, FADE_NEW).replace("\n", nl)
 
 
+def patch_favorites(text):
+    nl, text = lines(text)
+    for old, new in FAVORITES:
+        if new not in text and text.count(old) != 1:
+            raise SystemExit("ECS_UI.lua: favorites panel not found")
+        text = text.replace(old, new) if new not in text else text
+    return text.replace("\n", nl)
+
+
 def patch_facial_hair(data):
     """Drops female Broken's blank variation-0 row; the real one (geosets set) stays."""
     magic, count, fields, size, strings = struct.unpack("<4s4I", data[:20])
@@ -89,7 +135,8 @@ def patch_facial_hair(data):
 
 
 TEXT = {GLUE + "CharacterInfo.lua": patch_info, GLUE + "GlueStrings.lua": patch_strings,
-        GLUE + "AccountLogin.lua": patch_login, GLUE + "ECS_Roster.lua": patch_roster}
+        GLUE + "AccountLogin.lua": patch_login, GLUE + "ECS_Roster.lua": patch_roster,
+        GLUE + "ECS_UI.lua": patch_favorites}
 ENTRIES = dict({name: (lambda fn: lambda data: fn(data.decode("utf-8")).encode("utf-8"))(fn) for name, fn in TEXT.items()},
                **{"DBFilesClient" + chr(92) + "CharacterFacialHairStyles.dbc": patch_facial_hair})
 
