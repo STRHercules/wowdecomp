@@ -64,6 +64,7 @@ bool Climate(float& air, float& humidity, uint32_t& zone);
 
 // A storm's own wind (StormFronts.cpp), each frame: how much of it there is, 0..1, and its heading, radians.
 void StormWind(float gale, float heading);
+float Gale();             // 0..1, the storm wind set above
 
 // Where a map's wind blows on the whole, an angle from +X toward +Y, radians: BearingDegrees wanders about it.
 float PrevailingHeading(int32_t map);

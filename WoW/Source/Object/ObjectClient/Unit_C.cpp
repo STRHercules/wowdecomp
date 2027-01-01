@@ -165,6 +165,7 @@ const Retail::MountSkin* EsteriaMountSkin(uint32_t display); // CharacterCompone
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
+#include "WoW/Source/Object/ObjectClient/ShipSwell.h"
 
 void RecordEsteriaWantedSightings(uint64_t viewer, uint32_t map, std::unordered_set<uint64_t> const& players);
 void ClearEsteriaWantedSightings();
@@ -1461,6 +1462,8 @@ namespace KyrianFlightAnimation { void Trace(const char* event, CGUnit_C* unit, 
 // VERIFY: 8b1cb3ff auto
 // OFFSET: 0x0071FD80
 int32_t CGUnit_C::Animate(float elapsed) {
+    // Aetheria: ships and whoever is on them move with the open sea, on screen only.
+    ShipSwell::OnExit swell{ this };
     this->UpdateKyrianFlightTransition();
     if (this->IsActiveMover() && this->UsesNativeKyrianFlightModel()) {
         // Kyrian diagnostics: log every change of the root animation while flying or hovering.

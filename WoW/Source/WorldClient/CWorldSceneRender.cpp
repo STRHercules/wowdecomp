@@ -15,6 +15,7 @@
 #include "GroundProbe.h"
 #include "WoW/Source/WorldClient/Map.h"
 #include "WoW/Source/WorldClient/World.h"
+#include "WoW/Source/WorldClient/HD/SeaSwell.h"
 #include "Engine/Source/Gx/Gx.h"
 #include "Engine/Source/Gxu/GxuScene.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
@@ -199,6 +200,39 @@ class OpenOceanGeomFactory : public Liquid::IGeomFactory {
         }
     }
 
+    // Aetheria: cells in blocks of one sixteenth of a tile; blocks within `range` of (px, py) in 8 x 8 pieces.
+    void Refine(float px, float py, float range) {
+        constexpr float block = 1600.f / 3.f / 16;
+        constexpr float fine = block / 8;
+        static std::vector<Rect> s_coarse;
+        s_coarse.swap(m_cells);
+        m_cells.clear();
+        for (const Rect& r : s_coarse) {
+            const int nx = static_cast<int>(r.sizeX / block + 0.5f);
+            const int ny = static_cast<int>(r.sizeY / block + 0.5f);
+            const float dx = px > r.x ? px - r.x : (px < r.x - r.sizeX ? r.x - r.sizeX - px : 0.0f);
+            const float dy = py > r.y ? py - r.y : (py < r.y - r.sizeY ? r.y - r.sizeY - py : 0.0f);
+            if (dx * dx + dy * dy >= range * range) {
+                if (m_cells.size() < 16383) m_cells.push_back(r);
+                continue;
+            }
+            for (int i = 0; i < nx; ++i) {
+                for (int j = 0; j < ny; ++j) {
+                    const float x = r.x - i * block, y = r.y - j * block;
+                    const float ex = px > x ? px - x : (px < x - block ? x - block - px : 0.0f);
+                    const float ey = py > y ? py - y : (py < y - block ? y - block - py : 0.0f);
+                    if (ex * ex + ey * ey >= range * range) {
+                        if (m_cells.size() < 16383) m_cells.push_back({x, y, block, block});
+                        continue;
+                    }
+                    for (int a = 0; a < 8; ++a)
+                        for (int b = 0; b < 8; ++b)
+                            if (m_cells.size() < 16383) m_cells.push_back({x - a * fine, y - b * fine, fine, fine});
+                }
+            }
+        }
+    }
+
     void Release() override {
     }
 
@@ -311,6 +345,12 @@ static void RenderOpenOcean() {
 
     if (s_factory.m_cells.empty()) {
         return;
+    }
+
+    // Aetheria: a flat quad cannot swell. Cut the cells near the player down to the tiles' own 4.17 yard spacing.
+    SeaSwell::Update();
+    if (SeaSwell::WaterOn() && SeaSwell::Get().size > 0.0f && s_factory.m_cells.size() < 2000) {
+        s_factory.Refine(SeaSwell::Get().x, SeaSwell::Get().y, SeaSwell::kFadeEnd);
     }
 
     if (!s_instance) {

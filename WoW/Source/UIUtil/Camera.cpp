@@ -42,6 +42,7 @@
 #include "WoW/Source/WorldClient/SurfaceCover.h"
 #include "WoW/Source/UIUtil/InputControl.h"
 #include "WoW/Source/WorldClient/FrameTime.h"
+#include "WoW/Source/WorldClient/HD/SeaSwell.h"
 #include "WoW/Source/WorldClient/World.h"
 
 // STATIC: 0x00AD1B4C
@@ -2547,6 +2548,38 @@ void CGCamera::CalcTargetCamera(CGObject_C* target, uint32_t time) {
 
     if (fabsf(this->m_targetOffset) >= 0.001f) {
         this->m_facing.RotateAroundY(this->m_targetOffset);
+    }
+
+    // Aetheria: on a swelling sea the camera moves with what it follows (the deck, the ship or the swimmer), so a
+    // rising hull does not swallow it. Its aim is unchanged: the horizon stays level.
+    {
+        C44Matrix delta;
+        const C3Vector before = this->m_position;
+        const float wasZ = before.z;
+        uint64_t guid = target->m_obj->m_guid.m_guid;
+        CGObject_C* followed = target;
+        for (int depth = 0; depth < 3 && followed; ++depth) {
+            if (SeaSwell::Find(guid, delta)) {
+                const C3Vector moved = cameraTarget * delta;
+                this->m_position = this->m_position + (moved - cameraTarget);
+                break;
+            }
+            if (!(followed->m_obj->m_type & TYPEMASK_UNIT)) break;
+            guid = static_cast<CGUnit_C*>(followed)->GetTransportGUID();
+            followed = guid ? ClntObjMgrObjectPtr(WOWGUID{ guid }, TYPEMASK_UNIT, __FILE__, __LINE__) : nullptr;
+        }
+        // While what it looks at is above the swell (a deck, a swimmer's head), the view stays above it too, even
+        // when the camera is angled up from below.
+        const C3Vector looked = cameraTarget + (this->m_position - before); // moved with the deck
+        if (SeaSwell::WaterOn() && SeaSwell::Get().size > 0.0f &&
+            (wasZ >= 0.0f || looked.z > SeaSwell::Height(looked.x, looked.y))) {
+            // Also above flat sea level: in a deep trough the game would otherwise draw the view as underwater.
+            const float drawn = SeaSwell::Height(this->m_position.x, this->m_position.y) + 0.6f;
+            const float lowest = drawn > 0.4f ? drawn : 0.4f;
+            if (this->m_position.z < lowest) {
+                this->m_position.z = lowest;
+            }
+        }
     }
 
     if (this->m_distance - distance > 0.11111111f) {

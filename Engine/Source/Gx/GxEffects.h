@@ -118,6 +118,13 @@ class Device {
     virtual Texture* CreateTexture(uint32_t width, uint32_t height, Format format, bool target) = 0;
     // A target a Compute can also write as a storage image. Null when the format cannot be (see CanStore).
     virtual Texture* CreateStorage(uint32_t width, uint32_t height, Format format) = 0;
+    // A storage image with `layers` layers (a shader's image2DArray / sampler2DArray). Its contents start undefined:
+    // a compute must write it before anything reads it. Null when it cannot be made.
+    virtual Texture* CreateStorageArray(uint32_t width, uint32_t height, uint32_t layers, Format format) = 0;
+    // A sampled texture with a full mip chain, filled on the GPU by CopyToChain. Its contents start as zero.
+    virtual Texture* CreateChain(uint32_t width, uint32_t height, Format format) = 0;
+    // Copies level 0 of a storage target onto a CreateChain texture of the same size and format, and makes its mips.
+    virtual bool CopyToChain(Texture* source, Texture* chain) = 0;
     // Textures filled once, with `levels` mip levels: levelTexels[i] is level i, tightly packed (a volume's slice
     // after slice), each level half the one before.
     virtual Texture* CreateFilled(uint32_t width, uint32_t height, uint32_t levels, Format format, const void* const* levelTexels) = 0;

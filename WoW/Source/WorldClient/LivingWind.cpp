@@ -559,6 +559,7 @@ bool LivingWind::PlayerPosition(float out[3]) {
 }
 
 int LivingWind::AreaChain(uint32_t area, uint32_t* out, int max) { return AreaChainOf(area, out, max); }
+float LivingWind::Gale() { return s_gale; }
 float LivingWind::Strength() { return s_active ? s_steadyGround * s_multiplier : 0.0f; }
 float LivingWind::BearingDegrees() { return s_bearing; }
 

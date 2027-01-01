@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Azeroth Remastered's HdWaterWaves.cpp on Vulkan: the donor's spectrum and CPU FFT unchanged, the textures GxEffects ones.
 #include "WoW/Source/WorldClient/HD/HdWaterWaves.h"
+#include "WoW/Source/WorldClient/HD/HdForeverWaves.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -57,6 +58,8 @@ namespace {
     WaveType* s_current = nullptr;
     GxEffects::Texture* s_calm = nullptr;   // 1 x 1: slopes 0, height 0, Jacobian 1 (for unused cascades)
     GxEffects::Device* s_device = nullptr;  // the device the textures belong to
+    int32_t s_foreverCount = 0;             // cascades from HdForeverWaves this frame, 0 = the CPU waves
+    float s_foreverSizes[kMaxTiles] = {};
 
     CVar* s_enabled = nullptr;
     CVar* s_scale = nullptr;
@@ -391,6 +394,30 @@ namespace {
         return w;
     }
 
+    // hdForeverWaves: the same water type's tiles on the graphics card. A type the file does not name keeps the CPU waves.
+    bool UpdateForever(GxEffects::Device* device, int32_t pbrType) {
+        if (!HD::ForeverWavesEnabled()) return false;
+        std::map<int32_t, std::vector<int32_t> >::const_iterator it = s_typeTiles.find(pbrType);
+        if (it == s_typeTiles.end()) return false;
+        HD::ForeverWaveTile tiles[kMaxTiles];
+        int32_t count = 0;
+        for (size_t i = 0; i < it->second.size() && count < kMaxTiles; i++) {
+            std::map<int32_t, Tile>::const_iterator t = s_tiles.find(it->second[i]);
+            if (t == s_tiles.end() || t->second.size <= 1.0f) continue;
+            const Tile& from = t->second;
+            HD::ForeverWaveTile& to = tiles[count++];
+            to.size = from.size;
+            to.values[0] = from.seed;
+            to.values[1] = from.wind;
+            to.values[2] = from.gamma;
+            memcpy(&to.values[3], from.group, sizeof(from.group));
+        }
+        if (!count || !HD::ForeverWavesUpdate(device, tiles, count, HeadingRadians(), HD::WaterWavesScale(), pbrType == 1250 || pbrType == 1296)) return false;
+        for (int32_t i = 0; i < kMaxTiles; i++) s_foreverSizes[i] = i < count ? tiles[i].size : 0.0f;
+        s_foreverCount = count;
+        return true;
+    }
+
     void Free(WaveType* w) {
         for (int32_t i = 0; i < kMaxTiles; i++) {
             if (w->cascades[i].texture && s_device) s_device->Destroy(w->cascades[i].texture);
@@ -402,12 +429,27 @@ namespace {
 bool HD::WaterWavesUpdate(GxEffects::Device* device, int32_t pbrType) {
     RegisterCVars();
     s_current = nullptr;
+    s_foreverCount = 0;
     if (!device || !WaterWavesEnabled()) return false;
     if (device != s_device) {
         WaterWavesRelease();  // a new device: what the old one made is gone with it
         s_device = device;
     }
     Load();
+    if (!s_calm) {
+        const uint16_t texel[4] = { 0, 0, 0, Half(1.0f) };
+        const void* level = texel;
+        s_calm = device->CreateFilled(1, 1, 1, GxEffects::Format::RGBA16F, &level);
+        if (!s_calm) return false;
+    }
+    const bool forever = UpdateForever(device, pbrType);
+    static int32_t lastSource = -1;
+    if (lastSource != (forever ? 1 : 0)) {   // rivers and sea can alternate every draw
+        lastSource = forever ? 1 : 0;
+
+        ForeverWavesLog("drawing %s waves, water type %d, hdForeverWaves %d", forever ? "For Ever" : "CPU", pbrType, ForeverWavesEnabled() ? 1 : 0);
+    }
+    if (forever) return true;
     float heading = HeadingRadians();
     WaveType*& w = s_waves[pbrType];
     if (w && std::fabs(w->heading - heading) > 1e-4f) {
@@ -416,12 +458,6 @@ bool HD::WaterWavesUpdate(GxEffects::Device* device, int32_t pbrType) {
     }
     if (!w) w = Build(pbrType, heading);
     if (w->count == 0) return false;
-    if (!s_calm) {
-        const uint16_t texel[4] = { 0, 0, 0, Half(1.0f) };
-        const void* level = texel;
-        s_calm = device->CreateFilled(1, 1, 1, GxEffects::Format::RGBA16F, &level);
-        if (!s_calm) return false;
-    }
     uint32_t now = OsGetAsyncTimeMs();
     // at most every 8 ms (several water draws in one frame share one update)
     if (now - w->lastFrameMs >= 8u || !w->cascades[0].texture) {
@@ -439,11 +475,16 @@ bool HD::WaterWavesUpdate(GxEffects::Device* device, int32_t pbrType) {
 }
 
 GxEffects::Texture* HD::WaterWavesTexture(int32_t cascade) {
+    if (s_foreverCount) return cascade >= 0 && cascade < s_foreverCount ? ForeverWavesTexture(cascade) : s_calm;
     if (!s_current || cascade < 0 || cascade >= s_current->count) return s_calm;
     return s_current->cascades[cascade].texture;
 }
 
 int32_t HD::WaterWavesTiling(float* out) {
+    if (s_foreverCount) {
+        for (int32_t i = 0; i < kMaxTiles; i++) out[i] = i < s_foreverCount ? 1.0f / s_foreverSizes[i] : 0.0f;
+        return s_foreverCount;
+    }
     for (int32_t i = 0; i < kMaxTiles; i++) {
         out[i] = s_current && i < s_current->count ? 1.0f / s_current->cascades[i].size : 0.0f;
     }
@@ -458,10 +499,13 @@ float HD::WaterWavesScale() {
 
 bool HD::WaterWavesEnabled() {
     RegisterCVars();
+    ForeverWavesEnabled();  // so hdForeverWaves exists as soon as hdWaterWaves does
     return s_enabled ? s_enabled->m_intValue != 0 : true;
 }
 
 void HD::WaterWavesRelease() {
+    ForeverWavesRelease();
+    s_foreverCount = 0;
     for (std::map<int32_t, WaveType*>::iterator it = s_waves.begin(); it != s_waves.end(); ++it) {
         if (it->second) Free(it->second);
     }

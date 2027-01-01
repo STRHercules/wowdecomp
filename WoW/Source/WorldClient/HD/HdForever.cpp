@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Azeroth Remastered's HdForever.cpp, the light-to-setting table, the grading keys and the fog layers only (the
-// donor's light colour bands come with the effects that read them).
+// Azeroth Remastered's HdForever.cpp (Madominator1): the light-to-setting table, the grading keys, the fog layers, the
+// ambient bands and the sun, sky and cloud colour bands.
 #include "WoW/Source/WorldClient/HD/HdForever.h"
 
 #include <cstdio>
@@ -12,6 +12,7 @@
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
 #include "Engine/Source/ConsoleBase/Types.h"
 #include "WoW/Source/DB/Rec/LightRec.h"
+#include "WoW/Source/Ui/Visuals.h"
 
 namespace {
     const int32_t kMaxKeys = 32;
@@ -48,6 +49,14 @@ namespace {
     };
     std::unordered_map<int32_t, Ambient> s_ambient;
 
+    // Per setting, the bands of hd_forever_light.txt by LightIntBand number.
+    const int32_t kColorBands = 14;
+    struct Colors {
+        Band bands[kColorBands];
+    };
+    std::unordered_map<int32_t, Colors> s_colors;
+    CVar* s_useColors = nullptr;
+
     CVar* s_force = nullptr;
     CVar* s_info = nullptr;
     bool s_triedLoad = false;
@@ -61,11 +70,30 @@ namespace {
         return fopen(path, "rb");
     }
 
-    // "L light map slot0..slot7" lines; the file's "B" colour band lines are skipped.
+    // The rest of a "B setting band count time colour ..." line.
+    void ReadBandKeys(char* p, int32_t count, Band& b) {
+        b.count = count;
+        for (int32_t i = 0; i < count; i++) {
+            b.time[i] = strtol(p, &p, 10);
+            b.color[i] = static_cast<uint32_t>(strtoul(p, &p, 16));
+        }
+    }
+
+    // "L light map slot0..slot7" lines and the "B" colour band lines.
     void LoadLights(FILE* file) {
         static char line[8192];
         while (fgets(line, sizeof(line), file)) {
             char* p = line;
+            if (*p == 'B') {
+                p++;
+                int32_t setting = strtol(p, &p, 10);
+                int32_t band = strtol(p, &p, 10);
+                int32_t count = strtol(p, &p, 10);
+                if (band >= 0 && band < kColorBands && count > 0 && count <= kMaxKeys) {
+                    ReadBandKeys(p, count, s_colors[setting].bands[band]);
+                }
+                continue;
+            }
             if (*p != 'L') continue;
             LightEntry entry;
             int32_t id = strtol(p + 1, &p, 10);
@@ -158,12 +186,7 @@ namespace {
             int32_t count = strtol(p, &p, 10);
             int32_t slot = band == 1 ? 0 : (band == 18 ? 1 : (band == 19 ? 2 : -1));
             if (slot < 0 || count < 1 || count > kMaxKeys) continue;
-            Band& b = s_ambient[setting].bands[slot];
-            b.count = count;
-            for (int32_t i = 0; i < count; i++) {
-                b.time[i] = strtol(p, &p, 10);
-                b.color[i] = static_cast<uint32_t>(strtoul(p, &p, 16));
-            }
+            ReadBandKeys(p, count, s_ambient[setting].bands[slot]);
             if (slot == 0) settings++;
         }
         fclose(file);
@@ -214,12 +237,12 @@ namespace {
     }
 
     // The Forever setting for this light and slot (0 = none); hdForeverForce overrides it everywhere.
-    int32_t SettingFor(const LightRec* light, int32_t slot) {
+    int32_t SettingFor(const LightRec* light, int32_t slot, bool fallbackToSlot0 = true) {
         if (s_force && s_force->m_intValue > 0) return s_force->m_intValue;
         auto found = s_lights.find(light->m_id);
         if (found == s_lights.end() || found->second.map != light->m_continentID) return 0;
         int32_t foreverId = found->second.slots[slot];
-        if (!foreverId && slot != 0) foreverId = found->second.slots[0];  // e.g. no storm setting: clear weather
+        if (!foreverId && fallbackToSlot0 && slot != 0) foreverId = found->second.slots[0];  // e.g. no storm setting: clear weather
         return foreverId;
     }
 }
@@ -227,6 +250,7 @@ namespace {
 void HD::RegisterForeverCVars() {
     if (s_info) return;
     s_force = CVar::Register("hdForeverForce", "HD: 0 = Forever setting by light, else use this Forever setting everywhere (test)", 1, "0", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+    s_useColors = CVar::Register("hdForeverColors", "HD: 1 = WoW Forever's sun, shade, sky and cloud colours (Azeroth Remastered visuals only), 0 = the 3.3.5 colours", 1, "0", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
     s_info = CVar::Register("hdForeverInfo", "HD: what hdForever loaded (read only)", 0, "not loaded yet", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
 }
 
@@ -282,6 +306,35 @@ bool HD::ForeverAmbientsAt(const LightRec* light, int32_t slot, int32_t time, fl
         for (int32_t c = 0; c < 3; c++) ground[c] = sky[c];
     }
     return true;
+}
+
+uint32_t HD::ForeverColorsAt(const LightRec* light, int32_t slot, int32_t time, uint32_t* colors) {
+    if (!s_useColors || !s_useColors->m_intValue || Visuals::Current() != Visuals::AzerothRemastered) return 0;
+    if (!s_triedLoad) Load();
+    if (!light || slot < 0 || slot > 7) return 0;
+    int32_t foreverId = SettingFor(light, slot, false);
+    if (!foreverId) return 0;
+    auto setting = s_colors.find(foreverId);
+    if (setting == s_colors.end()) return 0;
+
+    uint32_t filled = 0;
+    for (int32_t band = 0; band < kColorBands; band++) {
+        const Band& b = setting->second.bands[band];
+        if (band == 8 || !b.count) continue;  // 8 is the shadow opacity, not a colour
+        int32_t index;
+        float t;
+        int32_t next;
+        BandTimeRange(b.time, b.count, time, index, t, next);
+        uint32_t rgb = 0;
+        for (int32_t shift = 0; shift <= 16; shift += 8) {
+            const int32_t from = (b.color[index] >> shift) & 0xFF;
+            const int32_t to = (b.color[next] >> shift) & 0xFF;
+            rgb |= static_cast<uint32_t>(from + static_cast<int32_t>((to - from) * t + 0.5f)) << shift;
+        }
+        colors[band] = rgb;
+        filled |= 1u << band;
+    }
+    return filled;
 }
 
 bool HD::ForeverHasLight(const LightRec* light) {

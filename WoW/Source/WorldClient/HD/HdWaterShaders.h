@@ -26,6 +26,27 @@ float4 cWaveBFall    : register(c52);  // second set: 1 / falloff distance, per 
 float4 cWaveB[3]     : register(c53);  // second set: xy = centre, zw = direction
 float4 cWaveBFreq    : register(c56);  // second set: frequency, per wave
 float4 cWaveBAmp     : register(c57);  // second set: amplitude, per wave
+float4 cSwell        : register(c58);  // Aetheria (SeaSwell.h): xy = player, z = size (0 = flat), w = 1 / fade width
+float4 cSwellPhase   : register(c59);  // xyz = phase of each swell wave, w = fade start (yards)
+float4 cSwellEye     : register(c60);  // xyz = camera: the surface stays under a camera just above sea level
+                                     // w = beach run-up phase (radians), under 0 = off
+float4 cSwellRoll    : register(c61);  // x = the roller's phase, y = its height in yards (0 = none)
+
+// the open-sea swell at a world point, yards: the same sum the ships ride
+float Swell(float2 p)
+{
+    float u = saturate((length(p - cSwell.xy) - cSwellPhase.w) * cSwell.w);
+    float h = 1.5 * sin(dot(p, float2(0.0295695, 0.0295927)) - cSwellPhase.x)
+            + 0.7 * sin(dot(p, float2(0.0127952, 0.0727896)) - cSwellPhase.y)
+            + 0.2 * sin(dot(p, float2(0.1430881, -0.0436878)) - cSwellPhase.z);
+    float crest = 0.5 + 0.5 * sin(dot(p, float2(0.0565643, 0.0565907)) - cSwellRoll.x);
+    crest *= crest;
+    crest *= crest;
+    float along = 0.65 + 0.35 * sin(dot(p, float2(-0.0199730, 0.0199856)) + cSwellRoll.z);
+    h = (h * cSwell.z + cSwellRoll.y * (crest * along - 0.18)) * (1.0 - u * u * (3.0 - 2.0 * u));
+    float limit = max(cSwellEye.z - 0.6, 0.0) + length(p - cSwellEye.xy) * 0.1;
+    return cSwellEye.z >= 0.0 ? min(h, limit) : h;
+}
 
 // sin as the 3.3.5 code does it: the compiler's own range reduction (frc to -pi..pi, then sincos), done once
 float WrapSin(float a)
@@ -83,15 +104,22 @@ void main(float4 iPos : POSITION0, float4 iUv0 : TEXCOORD0, float4 iUv1 : TEXCOO
         float a2 = amp * saturate(dist2 * -fall + 1.0);
         hY += WrapSin(g.w + g.z - ph) * a2;
     }
-    float3 t = normalize(float3(1.0, 0.0, hX - hP));
-    float3 b = normalize(float3(0.0, 1.0, hY - hP));
+    // Aetheria: the swell lifts the surface and tilts its normal; still in the shallows (depth coordinate under 1)
+    float shore = saturate((iUv1.y - 0.55) * 2.5);
+    float sP = Swell(iPos.xy) * shore;
+    float sX = (Swell(iPos.xy + float2(0.5, 0.0)) * shore - sP) * 2.0;
+    float sY = (Swell(iPos.xy + float2(0.0, 0.5)) * shore - sP) * 2.0;
+    float3 t = normalize(float3(1.0, 0.0, hX - hP + sX));
+    float3 b = normalize(float3(0.0, 1.0, hY - hP + sY));
     oN = cross(t, b);
     oT = t;
     oB = b;
 
     float4 v = iPos.y * cModelView[1];
     v = iPos.x * cModelView[0] + v;
-    v = iPos.z * cModelView[2] + v;
+    // Aetheria: on the beach the thin water rises and falls, so its edge runs up the sand and slides back
+    float run = cSwellEye.w < 0.0 ? 0.0 : (1.0 - shore) * 0.18 * (0.5 + sin(cSwellEye.w + (iPos.x + iPos.y) * 0.0503));
+    v = (iPos.z + sP + run) * cModelView[2] + v;
     v = v + cModelView[3];
     float4 c = v.y * cProj[1];
     c = v.x * cProj[0] + c;
@@ -165,11 +193,13 @@ float4 cSky[5]     : register(c25);  // sky colours, linear: top, middle, low ba
                                      // strength (hdWaterReflect)
 float4 cInterior   : register(c30);  // rgb = light on the scattering for interior water (Forever: 1), linear;
                                      // HD: w = share of the game's own water colour in the body (hdWaterColor)
+float4 cRoll       : register(c44);  // Aetheria: x = roller height (yards), y = its phase, z = fade start, w = 1 / width
+float4 cRollAt     : register(c45);  // Aetheria: xy = the player the swell fades around
 float4 cProj       : register(c31);  // view -> screen: uv = view.xy / view.z * cProj.xy + cProj.zw
 float4 cAmbientLin : register(c32);  // cAmbient made linear (on the CPU: saves the shader's slots)
 float4 cDiffuseLin : register(c33);  // cDiffuse made linear
 float4 cWaves      : register(c34);  // HD: 1 / tile size (yards) of the 4 FFT cascades (0 = unused)
-float4 cWaves2     : register(c35);  // HD: x = whitecap Jacobian threshold, y = whitecap gain
+float4 cWaves2     : register(c35);  // HD: x = whitecap Jacobian threshold, y = whitecap gain, w = beach foam
 #if HD_FFT
 sampler2D ripples  : register(s12);  // HD: ripples around units in the water (HdWaterRipples.cpp): signed slopes
 float4 cRipples    : register(c36);  // HD: world xy -> ripple texture uv (xy scale, zw offset)
@@ -659,6 +689,29 @@ float4 main(float3 iT : TEXCOORD4, float3 iB : TEXCOORD5, float3 iN : TEXCOORD6,
                               cModelView3[2].xyz, cSunView.xyz, cDiffuseLin.rgb, cScreen.w, cInterior.rgb,
                               cType[0], cType[1], cType[2] * bodyK, cType[3] * bodyK, cType[6],
                               ramp * ramp * bodyK.x, cInterior.w, dbgD, dbgBody, dbgRefl, dbgRough, dbgBg);
+    // Aetheria: beach foam (ocean only, cWaves2.w = strength). h = water depth straight down, yards; the lace
+    // pattern is a web of lines where two bent waves cancel (no texture: the coast water has none to spare)
+    float h = dz * dot(-Pv, cModelView3[2].xyz) / max(zW, 0.01);
+    float2 fp = iWorld.xy * 2.1 + float2(sin(iWorld.y * 0.9 + t * 0.6283185), cos(iWorld.x * 0.8 - t * 0.6283185)) * 1.4;
+    float ln = (sin(fp.x + 1.3 * sin(fp.y * 0.7)) + sin(fp.y * 1.1 - t * 0.9424778 + 1.3 * sin(fp.x * 0.6))) * 0.5;
+    float lace = saturate(1.0 - abs(ln) * 2.2);
+    float hn = h + ln * 0.2;   // ragged, not a straight depth line
+    float edge = saturate(1.0 - hn / 0.9);
+    // lines rolling in: crests at equal depth, moving up the beach
+    float roll = frac(hn * 0.6 + t * 0.1 + (iWorld.x + iWorld.y) * 0.008);
+    float band = saturate(1.0 - roll * 3.0) * saturate(1.0 - hn / 3.0);
+    float cover = saturate(edge * (0.5 + lace) + band * (0.25 + lace)) * saturate((h - 0.02 - lace * 0.12) * 8.0);
+    // lit by the sky's average colour, whitened (the coast water gets no sun or ambient light constants)
+    float3 foamSky = lerp(dot(cSky[4].rgb, float3(0.3, 0.6, 0.1)).xxx, cSky[4].rgb, 0.35);
+    col = lerp(col, saturate(foamSky * 1.7 + cDiffuseLin.rgb * 0.4 + 0.015), cover * cWaves2.w);
+    // Aetheria: white water on the roller's crest once it stands tall enough (same shape as the vertex shader's)
+    float crest = 0.5 + 0.5 * sin(dot(iWorld.xy, float2(0.0566, 0.0566)) - cRoll.y);
+    crest *= crest;
+    crest *= crest;
+    crest *= 0.65 + 0.35 * sin(dot(iWorld.xy, float2(-0.02, 0.02)));
+    float cu = saturate((length(iWorld.xy - cRollAt.xy) - cRoll.z) * cRoll.w);
+    float cap = saturate((crest - 0.62) * 3.0) * saturate(cRoll.x * 0.5 - 0.9) * (1.0 - cu);
+    col = lerp(col, saturate(foamSky * 1.7 + cDiffuseLin.rgb * 0.4 + 0.015), cap * (0.3 + 0.7 * lace));
     float dbg = cSky[0].w;
     if (dbg > 0.5) {
         // hdWaterDebug: 1 = water depth (white = 10 yards), 2 = scattering alone, 3 = reflections alone, 4 = foam,
@@ -696,13 +749,38 @@ R"HLSL(// Waystone HD lake water vertex shader (vs_3_0): for the 3.3.5 water mat
 float4 cProj[4]      : register(c0);
 float4 cFog          : register(c4);
 float4 cModelView[4] : register(c5);
+float4 cSwell        : register(c58);  // Aetheria (SeaSwell.h), as in the procedural water's vertex shader
+float4 cSwellPhase   : register(c59);
+float4 cSwellEye     : register(c60);  // xyz = camera, w = beach run-up phase (radians), under 0 = off
+float4 cSwellRoll    : register(c61);  // x = the roller's phase, y = its height in yards
+
+// the open-sea swell at a world point, yards: the same sum the ships ride
+float Swell(float2 p)
+{
+    float u = saturate((length(p - cSwell.xy) - cSwellPhase.w) * cSwell.w);
+    float h = 1.5 * sin(dot(p, float2(0.0295695, 0.0295927)) - cSwellPhase.x)
+            + 0.7 * sin(dot(p, float2(0.0127952, 0.0727896)) - cSwellPhase.y)
+            + 0.2 * sin(dot(p, float2(0.1430881, -0.0436878)) - cSwellPhase.z);
+    float crest = 0.5 + 0.5 * sin(dot(p, float2(0.0565643, 0.0565907)) - cSwellRoll.x);
+    crest *= crest;
+    crest *= crest;
+    float along = 0.65 + 0.35 * sin(dot(p, float2(-0.0199730, 0.0199856)) + cSwellRoll.z);
+    h = (h * cSwell.z + cSwellRoll.y * (crest * along - 0.18)) * (1.0 - u * u * (3.0 - 2.0 * u));
+    float limit = max(cSwellEye.z - 0.6, 0.0) + length(p - cSwellEye.xy) * 0.1;
+    return cSwellEye.z >= 0.0 ? min(h, limit) : h;
+}
+
 
 void main(float4 iPos : POSITION0, out float4 oPos : POSITION0, out float3 oWorld : TEXCOORD3, out float4 oView : TEXCOORD7,
-          out float oFog : FOG)
+out float oFog : FOG, out float3 oSwell : TEXCOORD5)
 {
     float4 v = iPos.y * cModelView[1];
     v = iPos.x * cModelView[0] + v;
-    v = iPos.z * cModelView[2] + v;
+    float run = cSwellEye.w < 0.0 ? 0.0 : 0.18 * (0.5 + sin(cSwellEye.w + (iPos.x + iPos.y) * 0.0503));
+    // the open sea moves: this is the water material the sea is drawn with
+    float sP = Swell(iPos.xy);
+    oSwell = float3((Swell(iPos.xy + float2(0.5, 0.0)) - sP) * 2.0, (Swell(iPos.xy + float2(0.0, 0.5)) - sP) * 2.0, sP);
+    v = (iPos.z + run + sP) * cModelView[2] + v;
     v = v + cModelView[3];
     float4 c = v.y * cProj[1];
     c = v.x * cProj[0] + c;
@@ -1298,6 +1376,12 @@ float4 mainPbr(float3 iT : TEXCOORD4, float3 iB : TEXCOORD5, float3 iN : TEXCOOR
 // colours, shallow to deep) are the body colour like on the procedural water. Everything else is ForeverWater() above.
 float4 cLakeShallow : register(c42);  // HD: the game's shallow water colour (gamma), w unused
 float4 cLakeDeep    : register(c43);  // HD: the game's deep water colour (gamma)
+float4 cRoll        : register(c44);  // Aetheria: x = roller height (yards), y = its phase, z = fade start, w = 1 / width
+float4 cRollAt      : register(c45);  // Aetheria: xy = the player the swell fades around
+// Aetheria: the nearest eight ships (SeaSwell::HullShape), six rows each: place (xy = it, zw = heading), span (x = first
+// station, y = 1 / spacing, z = centre y, w = 1 + speed, 0 = none), plane (drawn height above sea level, slope along,
+// slope across, w = distance sailed), then the deck's half width at 12 stations
+float4 cHulls[48] : register(c46);
 
 float2 LakeSlope(float2 p, float t)
 {
@@ -1309,8 +1393,25 @@ float2 LakeSlope(float2 p, float t)
     return S;
 }
 
-float4 main(float3 iWorld : TEXCOORD3, float4 iView : TEXCOORD7, float iFog : FOG) : COLOR0
+float4 main(float3 iWorld : TEXCOORD3, float4 iView : TEXCOORD7, float iFog : FOG, float3 iSwell : TEXCOORD5) : COLOR0
 {
+)HLSL" R"HLSL(
+    // Aetheria: no water inside a ship. Not while the ship stands clear of the water, or a hole would show under it.
+    float inside = 0.0;
+    [unroll] for (int n = 0; n < 8; n++) {
+        float4 place = cHulls[n * 6], span = cHulls[n * 6 + 1], plane = cHulls[n * 6 + 2];
+        float2 away = iWorld.xy - place.xy;
+        [branch] if (span.w > 0.5 && dot(away, away) < 3600.0) {
+            float2 h = float2(dot(away, place.zw), away.y * place.z - away.x * place.w);
+            float u = (h.x - span.x) * span.y;
+            float half = dot(saturate(1.0 - abs(u - float4(0, 1, 2, 3))), cHulls[n * 6 + 3])
+                + dot(saturate(1.0 - abs(u - float4(4, 5, 6, 7))), cHulls[n * 6 + 4])
+                + dot(saturate(1.0 - abs(u - float4(8, 9, 10, 11))), cHulls[n * 6 + 5]);
+            float floorAt = plane.x + plane.y * h.x + plane.z * h.y - 0.8;
+            inside += step(0.5, span.w) * step(abs(h.y - span.z), half - 0.001) * step(floorAt, iSwell.z);
+        }
+    }
+    clip(0.5 - inside);
     float2 uv = ScreenUv(iView.xyz);
     float2 vpos = uv / cScreen.xy - 0.5;
     gJitter = frac(52.9829189 * frac(dot(vpos, float2(0.06711056, 0.00583715))));
@@ -1335,6 +1436,8 @@ float4 main(float3 iWorld : TEXCOORD3, float4 iView : TEXCOORD7, float iFog : FO
     float waveH = 0.0;
     float whitecap = 0.0;
 #endif
+    S += iSwell.xy;       // the swell's own slope, and its height for the crest tint
+    waveH += iSwell.z;
     float2 sx = ddx(S);
     float2 sy = ddy(S);
     float4 G3 = float4(S, dot(S, S) + dot(sx, sx) + dot(sy, sy), dot(S, S));
@@ -1343,6 +1446,46 @@ float4 main(float3 iWorld : TEXCOORD3, float4 iView : TEXCOORD7, float iFog : FO
     float dz = max(0.0, sceneZ - zW);
     float fn = saturate(0.5 + 0.9 * sin(iWorld.x * 0.9 + t * 0.6) * sin(iWorld.y * 1.1 - t * 0.5));
     float fw = saturate((FoamWeight(dz, cType[4]) + FoamWeight(dz, cType[5])) * fn + whitecap);
+)HLSL" R"HLSL(
+    // Aetheria: the ships' white water, by how fast each goes: a spreading wake, churn astern, splash at the bow and,
+    // when fast, streaks running past the hull.
+    float made = 0.0;   // how white the ships have made the water here
+    [unroll] for (int m = 0; m < 8; m++) {
+        int n = m;
+        float4 place = cHulls[n * 6], span = cHulls[n * 6 + 1];
+        float speed = saturate(span.w - 1.0);
+        float2 gap = iWorld.xy - place.xy;
+        [branch] if (speed > 0.01 && dot(gap, gap) < 22500.0) {
+            float2 off = iWorld.xy - place.xy;
+            float ax = dot(off, place.zw);
+            float ay = off.y * place.z - off.x * place.w - span.z;
+            float side = abs(ay);
+            float len = 11.0 / span.y;
+            float bow = span.x + len;
+            float beam = cHulls[n * 6 + 4].y + 0.6;
+            float grain = saturate(0.6 + 0.8 * sin(iWorld.x * 1.7 + 2.0 * sin(iWorld.y * 0.7 + t))
+                * sin(iWorld.y * 1.9 - 2.0 * sin(iWorld.x * 0.9 - t * 0.6)));
+            float e = bow - ax;   // yards behind the bow
+            float arms = saturate(1.0 - abs(side - (1.0 + e * 0.36)) / (0.8 + e * 0.04))
+                * step(0.0, e) * exp(-e / (20.0 + 60.0 * speed));
+            float d = span.x - ax;   // yards astern
+            float churn = saturate(1.6 - 1.6 * side / (beam * 0.7 + d * 0.07)) * saturate(d * 0.25 + 1.0)
+                * exp(-max(d, 0.0) / (10.0 + 45.0 * speed));
+            float taper = saturate(e / (0.35 * len));
+            float splash = saturate(1.0 - (side - beam * taper) / (0.8 + 3.0 * speed))
+                * saturate(e + 2.0) * saturate(1.0 - (e - 0.25 * len) / (0.35 * len));
+            float lane = floor(ay * 0.7);
+            float seed = frac(sin(lane * 12.9898) * 43758.5453);
+            float dash = saturate(1.0 - abs(frac(ax * 0.05 + cHulls[n * 6 + 2].w + seed) - 0.5) * 4.0);
+            float lines = dash * saturate(1.0 - abs(frac(ay * 0.7) - 0.5) * 5.0)
+                * saturate((side - beam - 0.5) * 0.7) * saturate((beam + 9.0 - side) * 0.3)
+                * saturate((bow + 4.0 - ax) * 0.2) * saturate((ax - span.x + 25.0) * 0.06)
+                * saturate(speed * 2.5 - 1.2);
+            float churned = max(max(arms, churn), splash) * grain * saturate(speed * 2.5);
+            made = max(made, saturate(churned + lines));
+        }
+    }
+    fw = saturate(fw + made);
     float4 G2 = saturate(float4(fw * fw, fw * fw, fw * fw, fw));
     float4 G1 = float4(cScreen.z, waveH, whitecap, whitecap);
 
@@ -1358,6 +1501,30 @@ float4 main(float3 iWorld : TEXCOORD3, float4 iView : TEXCOORD7, float iFog : FO
                               cModelView3[2].xyz, cSunView.xyz, cDiffuseLin.rgb, cScreen.w, cInterior.rgb,
                               cType[0], cType[1], cType[2] * bodyK, cType[3] * bodyK, cType[6],
                               ramp * ramp * bodyK.x, cInterior.w, dbgD, dbgBody, dbgRefl, dbgRough, dbgBg);
+    // Aetheria: beach foam (ocean only, cWaves2.w = strength). h = water depth straight down, yards; the lace
+    // pattern is a web of lines where two bent waves cancel (no texture: the coast water has none to spare)
+    float h = dz * dot(-Pv, cModelView3[2].xyz) / max(zW, 0.01);
+    float2 fp = iWorld.xy * 2.1 + float2(sin(iWorld.y * 0.9 + t * 0.6283185), cos(iWorld.x * 0.8 - t * 0.6283185)) * 1.4;
+    float ln = (sin(fp.x + 1.3 * sin(fp.y * 0.7)) + sin(fp.y * 1.1 - t * 0.9424778 + 1.3 * sin(fp.x * 0.6))) * 0.5;
+    float lace = saturate(1.0 - abs(ln) * 2.2);
+    float hn = h + ln * 0.2;   // ragged, not a straight depth line
+    float edge = saturate(1.0 - hn / 0.9);
+    // lines rolling in: crests at equal depth, moving up the beach
+    float roll = frac(hn * 0.6 + t * 0.1 + (iWorld.x + iWorld.y) * 0.008);
+    float band = saturate(1.0 - roll * 3.0) * saturate(1.0 - hn / 3.0);
+    float cover = saturate(edge * (0.5 + lace) + band * (0.25 + lace)) * saturate((h - 0.02 - lace * 0.12) * 8.0);
+    // lit by the sky's average colour, whitened (the coast water gets no sun or ambient light constants)
+    float3 foamSky = lerp(dot(cSky[4].rgb, float3(0.3, 0.6, 0.1)).xxx, cSky[4].rgb, 0.35);
+    col = lerp(col, saturate(foamSky * 1.7 + cDiffuseLin.rgb * 0.4 + 0.015), cover * cWaves2.w);
+    // Aetheria: white water on the roller's crest once it stands tall enough (same shape as the vertex shader's)
+    float crest = 0.5 + 0.5 * sin(dot(iWorld.xy, float2(0.0565643, 0.0565907)) - cRoll.y);
+    crest *= crest;
+    crest *= crest;
+    crest *= 0.65 + 0.35 * sin(dot(iWorld.xy, float2(-0.0199730, 0.0199856)) + cRollAt.z);
+    float cu = saturate((length(iWorld.xy - cRollAt.xy) - cRoll.z) * cRoll.w);
+    float cap = saturate((crest - 0.62) * 3.0) * saturate(cRoll.x * 0.5 - 0.9) * (1.0 - cu);
+    col = lerp(col, saturate(foamSky * 1.7 + cDiffuseLin.rgb * 0.4 + 0.015), cap * (0.3 + 0.7 * lace));
+    col = lerp(col, saturate(foamSky * 1.8 + cDiffuseLin.rgb * 0.5 + 0.05), made * (0.6 + 0.4 * lace));
     float dbg = cSky[0].w;
     if (dbg > 0.5) {
         col = saturate(dbgD * 0.1).xxx;

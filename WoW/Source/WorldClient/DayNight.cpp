@@ -3,6 +3,7 @@
 #include "WoW/Source/WorldClient/HD/HdTime.h"
 #include "WoW/Source/WorldClient/Clouds/VolumetricClouds.h"
 #include "WoW/Source/WorldClient/HD/HdNightSky.h"
+#include "WoW/Source/WorldClient/HD/HdForever.h"
 #include <new>
 #include <typeinfo>
 #include <cstdio>
@@ -1033,6 +1034,28 @@ DayNight::CurrentLight::CurrentLight() {
     this->m_oceanDeepAlpha = 0.0f;
 }
 
+// Not in the original binary. hdForeverColors: replace the colours WoW Forever has for this light and slot; a light or
+// slot it lacks keeps the DBC colours.
+static void ApplyForeverColors(DayNight::CurrentLight* dst, const LightRec* light, int32_t slot, int32_t time) {
+    uint32_t colors[14];
+    const uint32_t filled = HD::ForeverColorsAt(light, slot, time, colors);
+    if (!filled) return;
+
+    CImVector* const targets[14] = {
+        &dst->m_diffuse, &dst->m_ambient,
+        &dst->m_skyColors[0], &dst->m_skyColors[1], &dst->m_skyColors[2], &dst->m_skyColors[3], &dst->m_skyColors[4], &dst->m_skyColors[5],
+        nullptr,
+        &dst->m_sunCloudColors[0], &dst->m_sunCloudColors[1], &dst->m_sunCloudColors[2], &dst->m_sunCloudColors[3], &dst->m_sunCloudColors[4]
+    };
+
+    for (int32_t band = 0; band < 14; band++) {
+        if (targets[band] && (filled & (1u << band))) {
+            const uint32_t rgb = colors[band];
+            *targets[band] = CImVector(rgb & 0xFF, (rgb >> 8) & 0xFF, (rgb >> 16) & 0xFF, 0xFF);
+        }
+    }
+}
+
 // VERIFY: bc27af6c manual
 // OFFSET: 0x007EE510
 void DayNight::BlendAreaLightColors(CurrentLight* dst, const LightRec* light, int32_t underwater) {
@@ -1040,6 +1063,7 @@ void DayNight::BlendAreaLightColors(CurrentLight* dst, const LightRec* light, in
     int32_t time = CMath::fint_(progression - 0.5f);
     const LightParamsRec* params = DayNight::GetLightParams(light, underwater != 0);
     DayNight::CalcColors(time, dst, params);
+    ApplyForeverColors(dst, light, underwater != 0, time);
 
     if (DayNight::g_dnInfo.m_stormBlend > 0.0f) {
         CurrentLight storm;
@@ -1047,6 +1071,7 @@ void DayNight::BlendAreaLightColors(CurrentLight* dst, const LightRec* light, in
         time = CMath::fint_(progression - 0.5f);
         params = DayNight::GetLightParams(light, (underwater != 0) + 2);
         DayNight::CalcColors(time, &storm, params);
+        ApplyForeverColors(&storm, light, (underwater != 0) + 2, time);
         DayNight::BlendColors(dst, &storm, DayNight::g_dnInfo.m_stormBlend);
     }
 }
@@ -2654,6 +2679,7 @@ void DayNight::SetColors() {
             int32_t time = CMath::fint_(progression - 0.5f);
             const LightParamsRec* params = DayNight::GetLightParams(DayNight::g_areaLights.m_data[0], liquidStatus != 0);
             DayNight::CalcColors(time, &light, params);
+            ApplyForeverColors(&light, DayNight::g_areaLights.m_data[0], liquidStatus != 0, time);
 
             if (info.m_stormBlend > 0.0f) {
                 CurrentLight storm;
@@ -2661,6 +2687,7 @@ void DayNight::SetColors() {
                 time = CMath::fint_(progression - 0.5f);
                 params = DayNight::GetLightParams(DayNight::g_areaLights.m_data[0], (liquidStatus != 0) + 2);
                 DayNight::CalcColors(time, &storm, params);
+                ApplyForeverColors(&storm, DayNight::g_areaLights.m_data[0], (liquidStatus != 0) + 2, time);
                 DayNight::BlendColors(&light, &storm, info.m_stormBlend);
             }
 

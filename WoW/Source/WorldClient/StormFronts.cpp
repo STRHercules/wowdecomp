@@ -407,7 +407,13 @@ void StormFronts::Update(float elapsedSec) {
         return;
     }
     // Snow's gale has no way of its own: the wind's.
-    s_here = { kind, rain, OptionCVars::Bool(s_hail, false) ? here.hail : 0.0f, here.gale };
+    float great = 0.0f;     // Aetheria: inside a hurricane the sea runs higher than under any other storm (SeaSwell.h)
+    for (const Storm& storm : s_view.storms) {
+        if (storm.eye <= 0.0f) continue;
+        const float out = static_cast<float>(std::hypot(storm.x - player[0], storm.y - player[1])) / storm.radius;
+        great = std::max(great, storm.life * (1.0f - Smooth(0.5f, 1.0f, out)));
+    }
+    s_here = { kind, rain, OptionCVars::Bool(s_hail, false) ? here.hail : 0.0f, here.gale, great };
     LivingWind::StormWind(here.gale, kind == Kind::Rain ? here.heading : heading);
     Loops(player);
     const float intensity = Intensity(here);

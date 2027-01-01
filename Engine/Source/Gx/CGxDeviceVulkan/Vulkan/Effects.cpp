@@ -45,6 +45,7 @@ struct GxEffects::Texture
     VkFormat          vk     = VK_FORMAT_UNDEFINED;
     VkExtent3D        extent = { 0, 0, 1 };
     uint32_t          levels = 1;   ///< a raw image's mip levels
+    uint32_t          layers = 1;   ///< a raw image's array layers
     bool              target = false;
     bool              storage = false;   ///< a target with STORAGE usage, for Compute::images
     /// A colour texture: the texture module's image. A volume or a depth texture: made here.
@@ -566,7 +567,7 @@ namespace
         info.format        = t.vk;
         info.extent        = t.extent;
         info.mipLevels     = t.levels;
-        info.arrayLayers   = 1;
+        info.arrayLayers   = t.layers;
         info.samples       = VK_SAMPLE_COUNT_1_BIT;
         info.tiling        = VK_IMAGE_TILING_OPTIMAL;
         info.usage         = usage;
@@ -587,7 +588,7 @@ namespace
             vi.format                      = t.vk;
             vi.subresourceRange.aspectMask = aspect;
             vi.subresourceRange.levelCount = t.levels;
-            vi.subresourceRange.layerCount = 1;
+            vi.subresourceRange.layerCount = t.layers;
             r = s.dapi->CreateImageView(s.device, &vi, nullptr, &t.rawView);
         }
         if (!Check(r, "vkBindImageMemory / vkCreateImageView"))
@@ -611,6 +612,110 @@ namespace
         GxEffects::Texture* CreateStorage(uint32_t width, uint32_t height, GxEffects::Format format) override
         {
             return Init() && CanStore(format) ? Create(width, height, format, true, true) : nullptr;
+        }
+
+        GxEffects::Texture* CreateStorageArray(uint32_t width, uint32_t height, uint32_t layers, GxEffects::Format format) override
+        {
+            if (!Init() || !CanStore(format) || width == 0 || height == 0 || layers == 0) return nullptr;
+            auto* t    = new GxEffects::Texture();
+            t->format  = format;
+            t->vk      = VkFormatOf(format);
+            t->extent  = VkExtent3D{ width, height, 1 };
+            t->layers  = layers;
+            t->storage = true;
+            VkCommandBuffer cmd = frame::PrePass();
+            if (cmd == VK_NULL_HANDLE
+                || !CreateRaw(*t, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D_ARRAY, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT))
+            {
+                Write(Error, "vulkan: effects: no %ux%u array of %u layers of %s", width, height, layers, FormatName(t->vk));
+                Destroy(t);
+                return nullptr;
+            }
+            VkImageMemoryBarrier b = {};
+            b.sType                       = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            b.dstAccessMask               = VK_ACCESS_SHADER_READ_BIT;
+            b.oldLayout                   = VK_IMAGE_LAYOUT_UNDEFINED;
+            b.newLayout                   = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            b.srcQueueFamilyIndex         = VK_QUEUE_FAMILY_IGNORED;
+            b.dstQueueFamilyIndex         = VK_QUEUE_FAMILY_IGNORED;
+            b.image                       = t->raw;
+            b.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            b.subresourceRange.levelCount = 1;
+            b.subresourceRange.layerCount = layers;
+            s.dapi->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+            s.textures.push_back(t);
+            return t;
+        }
+
+        GxEffects::Texture* CreateChain(uint32_t width, uint32_t height, GxEffects::Format format) override
+        {
+            if (!Init() || width == 0 || height == 0 || !texture::CanGenerateMips(VkFormatOf(format))) return nullptr;
+            auto* t   = new GxEffects::Texture();
+            t->format = format;
+            t->vk     = VkFormatOf(format);
+            t->extent = VkExtent3D{ width, height, 1 };
+            uint32_t levels = 1;
+            while ((width >> levels) || (height >> levels)) ++levels;
+            VkCommandBuffer cmd = frame::PrePass();
+            const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+            if (cmd == VK_NULL_HANDLE || !texture::CreateMipped(width, height, levels, t->vk, t->image) || !texture::RecordClear(cmd, t->image, zero))
+            {
+                Write(Error, "vulkan: effects: no %ux%u mip chain of %s", width, height, FormatName(t->vk));
+                Destroy(t);
+                return nullptr;
+            }
+            s.textures.push_back(t);
+            return t;
+        }
+
+        bool CopyToChain(GxEffects::Texture* source, GxEffects::Texture* chain) override
+        {
+            if (!source || !chain || source->image.handle == VK_NULL_HANDLE || chain->image.handle == VK_NULL_HANDLE
+                || source->extent.width != chain->extent.width || source->extent.height != chain->extent.height
+                || source->format != chain->format || frame::QueryActive()) return false;
+            VkCommandBuffer cmd = frame::Outside();
+            if (!cmd) return false;
+            source->lastUsed = chain->lastUsed = frame::Serial();
+
+            VkImageMemoryBarrier b[2] = {};
+            for (VkImageMemoryBarrier& x : b)
+            {
+                x.sType                       = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                x.srcQueueFamilyIndex         = VK_QUEUE_FAMILY_IGNORED;
+                x.dstQueueFamilyIndex         = VK_QUEUE_FAMILY_IGNORED;
+                x.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+                x.subresourceRange.levelCount = 1;
+                x.subresourceRange.layerCount = 1;
+            }
+            b[0].image         = source->image.handle;
+            b[0].srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            b[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+            b[0].oldLayout     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            b[0].newLayout     = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            b[1].image         = chain->image.handle;
+            b[1].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            b[1].oldLayout     = chain->image.layout;
+            b[1].newLayout     = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            b[1].subresourceRange.levelCount = chain->image.levels;
+            s.dapi->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, b);
+
+            VkImageBlit blit = {};
+            blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            blit.srcSubresource.layerCount = 1;
+            blit.srcOffsets[1] = VkOffset3D{ static_cast<int32_t>(source->extent.width), static_cast<int32_t>(source->extent.height), 1 };
+            blit.dstSubresource = blit.srcSubresource;
+            blit.dstOffsets[1]  = blit.srcOffsets[1];
+            s.dapi->CmdBlitImage(cmd, source->image.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, chain->image.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
+
+            b[0].srcAccessMask = 0;
+            b[0].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+            b[0].oldLayout     = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            b[0].newLayout     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            s.dapi->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, b);
+            chain->image.layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            const bool made = texture::RecordGenerateMips(cmd, chain->image);
+            gxvk::vk::pipelines::ForgetBound();
+            return made;
         }
 
         GxEffects::Texture* Create(uint32_t width, uint32_t height, GxEffects::Format format, bool target, bool storage)
@@ -1028,10 +1133,10 @@ namespace
                 b.newLayout                   = VK_IMAGE_LAYOUT_GENERAL;
                 b.srcQueueFamilyIndex         = VK_QUEUE_FAMILY_IGNORED;
                 b.dstQueueFamilyIndex         = VK_QUEUE_FAMILY_IGNORED;
-                b.image                       = t->image.handle;
+                b.image                       = t->raw != VK_NULL_HANDLE ? t->raw : t->image.handle;
                 b.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
                 b.subresourceRange.levelCount = 1;
-                b.subresourceRange.layerCount = 1;
+                b.subresourceRange.layerCount = t->layers;
                 toRead[n] = b;
                 toRead[n].srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
                 toRead[n].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT

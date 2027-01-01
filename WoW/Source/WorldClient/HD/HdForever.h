@@ -49,6 +49,12 @@ bool ForeverFogAt(const LightRec* light, int32_t slot, int32_t time, ForeverFog*
 // between Forever's time keys (hd_forever_ambient.txt). False when Forever has no setting for this light.
 bool ForeverAmbientsAt(const LightRec* light, int32_t slot, int32_t time, float* sky, float* horizon, float* ground);
 
+// Forever's sun, shade, sky and cloud colours for this light and slot at this time, only when hdForeverColors is 1 and
+// the visuals are Azeroth Remastered. colors is indexed by LightIntBand number (0..13), 0xRRGGBB. Returns a bit per
+// band filled; the caller keeps its own colour for the others. No slot-0 fallback: a slot Forever has no setting for
+// keeps the 3.3.5 colours. Water colours (bands 14..17) are not read.
+uint32_t ForeverColorsAt(const LightRec* light, int32_t slot, int32_t time, uint32_t* colors);
+
 // The LUTs either side of `time` (half-minutes, 0..2880) in this light's Forever setting for `slot` (0 clear,
 // 2 storm; a slot with none falls back to 0), and t, how far from lutA to lutB. False when it has no grading.
 bool ForeverGradingAt(const LightRec* light, int32_t slot, int32_t time, int32_t* lutA, int32_t* lutB, float* t);

@@ -38,6 +38,7 @@ struct Weather {
     float fall = 0.0f;      // 0..1 how hard it rains, snows or blows dust
     float hail = 0.0f;      // 0..1
     float gale = 0.0f;      // 0..1
+    float great = 0.0f;     // 0..1 how far inside a hurricane, its eye with it
 };
 const Weather& Here();
 

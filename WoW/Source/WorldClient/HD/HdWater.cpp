@@ -34,6 +34,7 @@
 #include "WoW/Source/WorldClient/HD/HdWaterRipples.h"
 #include "WoW/Source/WorldClient/HD/HdWaterShaders.h"
 #include "WoW/Source/WorldClient/HD/HdWaterWaves.h"
+#include "WoW/Source/WorldClient/HD/SeaSwell.h"
 
 namespace {
 #include "WoW/Source/WorldClient/HD/Shaders/Spirv.inc"
@@ -63,6 +64,8 @@ namespace {
     CVar* s_reflect = nullptr;
     CVar* s_color = nullptr;
     CVar* s_shore = nullptr;
+    CVar* s_depthFix = nullptr; // Aetheria: linearise the depth with the projection it was drawn with
+    CVar* s_beach = nullptr;   // Aetheria: beach foam and run-up
     CVar* s_info = nullptr;
     char s_lastInfo[400] = "";
 
@@ -365,6 +368,7 @@ namespace {
     }
 
     void ShowPassInfo() {
+        LoadTypes();   // the pass can report before anything has read the file
         char text[400];
         snprintf(text, sizeof(text), "on (%s) | %s | materials drawn: procedural %d, water %d, water no-spec %d, water FFP %d, magma %d, magma FFP %d | procedural: %d Forever, %d Blizzard, %d not SM3 | last type %d -> %d | %s",
                  s_fileFound ? "forever_data\\hd_forever_liquid.txt" : "built-in values, hd_forever_liquid.txt not found",
@@ -375,11 +379,14 @@ namespace {
 
 void HD::RegisterWaterCVars() {
     if (s_mode) return;
+    SeaSwell::Register();         // seaSwell, shipSwell, shipSwellScale
     s_mode = OptionCVars::Register("hdWater", "HD: 1 = WoW Forever PBR water, 2 = our shaders with the 3.3.5 look (test), 0 = Blizzard water", "1");
     s_debug = CVar::Register("hdWaterDebug", "HD: 1 = water depth, 2 = scattering, 3 = reflections, 4 = foam, 5 = roughness, 6 = world depth, 7 = world under the water (test views)", 0, "0", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
     s_body = CVar::Register("hdWaterBody", "HD: strength of the water's own colour, 1 = Forever", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
     s_reflect = CVar::Register("hdWaterReflect", "HD: screen-space reflections of the world on the water, 1 = on (Forever), 0 = sky only", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
     s_color = CVar::Register("hdWaterColor", "HD: water colour, 1 = the game's own colours (follow the hour, dark at night), 0 = Forever's scattering", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+    s_depthFix = CVar::Register("hdWaterDepthFix", "HD: 1 = the water reads the ground's true depth (soft shores, beach foam), 0 = as before", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+    s_beach = CVar::Register("hdBeachFoam", "HD: foam and water running up the sand on ocean beaches, 0 = off to 1 = full", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
     s_shore = CVar::Register("hdWaterShore", "HD: yards over which the water fades in from the shore (ours: Forever fades over 0.5; steep banks need more)", 1, "2", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
     HD::WaterWavesEnabled();      // registers hdWaterWaves, hdWaterWaveScale
     HD::WaterRipplesRegister();   // registers hdWaterRipples, hdWaterRippleStrength
@@ -416,7 +423,13 @@ void HD::WaterBeginLiquidPass(bool cameraInLiquid) {
     uint32_t width = 0;
     uint32_t height = 0;
     float rows[4][4];
-    const HD::Camera& camera = HD::CurrentCamera();
+    // Aetheria: the captured projection is the engine's (depth -1..1); the depth buffer was drawn with the backend's
+    // 0..1 one (CGxDeviceVulkan::XformSetProjection). Linearised with the first, every distance came out twice as far.
+    HD::Camera camera = HD::CurrentCamera();
+    if (!s_depthFix || s_depthFix->m_intValue != 0) {
+        camera.projection[10] = (camera.projection[10] + 1.0f) * 0.5f;
+        camera.projection[14] *= 0.5f;
+    }
     if (!device->TargetSize(width, height) || !HD::ScreenRows(camera, width, height, rows)) {
         s_passNote = "no world camera or depth: Blizzard water";
         ShowPassInfo();
@@ -472,9 +485,33 @@ static bool BindWater(Liquid::CMaterialSettings* settings, CGxShader* clientVert
         return false;
     }
 
+    // Aetheria: c58 to c60 = the open-sea swell. Ocean only; rivers, lakes and indoor water stay flat.
+    auto setSwell = [](bool ocean) {
+        float c[16] = {};   // c58..c61
+        c[11] = -1.0f;   // no beach run-up
+        float beach = s_beach ? Clamp(s_beach->m_floatValue, 0.0f, 1.0f) : 0.0f;
+        if (ocean && beach > 0.0f) {
+            const float cycles = static_cast<float>(OsGetAsyncTimeMs() % kTimeWrapMs) * 0.0001f;   // the shader's t * 0.1
+            c[11] = (cycles - floorf(cycles)) * 6.2831853f;
+        }
+        SeaSwell::Update();
+        const SeaSwell::State& sea = SeaSwell::Get();
+        if (ocean && SeaSwell::WaterOn()) {
+            c[0] = sea.x; c[1] = sea.y; c[2] = sea.size; c[3] = 1.0f / (SeaSwell::kFadeEnd - SeaSwell::kFadeStart);
+            for (int32_t i = 0; i < SeaSwell::kWaves; i++) c[4 + i] = sea.phase[i];
+            c[7] = SeaSwell::kFadeStart;
+            c[12] = sea.rollPhase;
+            c[13] = sea.roll;
+            c[14] = sea.alongPhase;
+            c[10] = -1.0f; // no height cap by the camera: the camera is kept above the water instead (Camera.cpp)
+        }
+        g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 58, c, 4);
+    };
+
     if (mode != 1) {
         if (lake) return false;  // hdWater 2 has no copy of the lake material's shaders
         // hdWater 2: our vertex shader and our copy of the 3.3.5 pixel shader, the client's constants and states
+        setSwell(false);
         g_theGxDevicePtr->RsSet(GxRs_VertexShader, s_shaders[Sh_VS]);
         g_theGxDevicePtr->RsSet(GxRs_PixelShader, s_shaders[Sh_PS335]);
         return true;
@@ -483,6 +520,7 @@ static bool BindWater(Liquid::CMaterialSettings* settings, CGxShader* clientVert
 
     bool interior = false;
     const WaterType* type = TypeFor(settings, &interior);
+    setSwell(!interior && (s_lastPbr == 1250 || s_lastPbr == 1296));
 
     // The donor's c12..c37 block (the pixel shader's header lists them)
     float c[kConstCount * 4];
@@ -528,6 +566,8 @@ static bool BindWater(Liquid::CMaterialSettings* settings, CGxShader* clientVert
     }
     // c35.z: 1 / the shore fade distance (hdWaterShore, yards)
     c[94] = 1.0f / Clamp(s_shore ? s_shore->m_floatValue : 2.0f, 0.1f, 20.0f);
+    // c35.w: beach foam, ocean only
+    c[95] = !interior && (s_lastPbr == 1250 || s_lastPbr == 1296) && s_beach ? Clamp(s_beach->m_floatValue, 0.0f, 1.0f) : 0.0f;
     // HD: FFT waves: this water type's cascades stepped to now (c34 their tiling, c35.xy the whitecap threshold and gain),
     // and the ripple texture (c36, c37; strength 0 when there are none)
     bool fft = HD::WaterWavesUpdate(GxEffects::Get(), s_lastPbr);
@@ -548,6 +588,29 @@ static bool BindWater(Liquid::CMaterialSettings* settings, CGxShader* clientVert
     g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 16, c + 16, kConstCount - 4);
     g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 38, c, 4);
     g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 42, lakeColours, 2);  // c42, c43: the lake shader's colours
+    // c44, c45: the rolling wave's crest, for its white water (nothing where the surface does not move)
+    float roller[8] = {};
+    if (!interior && (s_lastPbr == 1250 || s_lastPbr == 1296) && SeaSwell::WaterOn()) {
+        const SeaSwell::State& sea = SeaSwell::Get();
+        roller[0] = sea.roll; roller[1] = sea.rollPhase; roller[2] = SeaSwell::kFadeStart;
+        roller[3] = 1.0f / (SeaSwell::kFadeEnd - SeaSwell::kFadeStart);
+        roller[4] = sea.x; roller[5] = sea.y; roller[6] = sea.alongPhase;
+    }
+    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 44, roller, 2);
+    // c46..c93: the insides of the nearest eight ships, six rows each, where the sea is not drawn (a row of zeros: none)
+    float hulls[SeaSwell::kHulls * 24] = {};
+    if (!interior && (s_lastPbr == 1250 || s_lastPbr == 1296) && SeaSwell::ShipsOn()) {
+        for (int32_t i = 0; i < SeaSwell::kHulls; i++) {
+            const SeaSwell::HullShape& shape = SeaSwell::Get().hulls[i];
+            if (!shape.frameMs || FrameTime::s_curTimeMs - shape.frameMs > 250) continue;
+            float* at = &hulls[i * 24];
+            memcpy(at, shape.place, sizeof(shape.place));
+            memcpy(at + 4, shape.span, sizeof(shape.span));
+            memcpy(at + 8, shape.plane, sizeof(shape.plane));
+            memcpy(at + 12, shape.half, sizeof(shape.half));
+        }
+    }
+    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 46, hulls, SeaSwell::kHulls * 6);
     g_theGxDevicePtr->RsSet(GxRs_VertexShader, s_shaders[lake ? Sh_LakeVS : Sh_VS]);
     g_theGxDevicePtr->RsSet(GxRs_PixelShader, s_shaders[lake ? (fft ? Sh_LakePSFft : Sh_LakePS) : (fft ? Sh_PSFft : Sh_PS)]);
     // the shader mixes the world behind the water itself and writes alpha 1: keep the target's alpha (glow);
