@@ -1050,6 +1050,8 @@ void CGUnit_C::PostAnimate(CGWorldFrame* worldFrame) {
     }
 }
 
+static bool WeaponShotPosition(CGUnit_C* unit, C3Vector* position, bool* thrown = nullptr);
+
 // VERIFY: ad7e4a0e manual
 // OFFSET: 0x00734390
 void CGUnit_C::UpdateDisplay(uint32_t time) {
@@ -1062,6 +1064,15 @@ void CGUnit_C::UpdateDisplay(uint32_t time) {
     if (this->m_missiles) {
         if (this->m_clientFlags & 0x80000000) {
             this->ReleaseMissiles(this->m_animEventPosition);
+        } else {
+            // NOT IN BINARY. Many firing clips have no mark that can play, and the shot then waited for the clip to end.
+            // Bows and guns fire at once; no throw has its mark later than 634 ms.
+            C3Vector position(0.0f, 0.0f, 0.0f);
+            bool thrown = false;
+
+            if (WeaponShotPosition(this, &position, &thrown) && static_cast<int32_t>(time - this->m_lastMissileTime - (thrown ? 650 : 70)) >= 0) {
+                this->ReleaseMissiles(position);
+            }
         }
 
         if (static_cast<int32_t>(time - this->m_lastMissileTime - 2000) >= 0) {
@@ -20061,6 +20072,56 @@ void CGUnit_C::ClearCastingSpell(int32_t spellId, bool clearChannel, bool a4) {
     }
 }
 
+// NOT IN BINARY. A shot starts at the weapon. Many bodies play a cast mark in the same frame as the bow's own mark, or
+// have no mark in the clip at all, and the shot then started at the chest or the feet.
+static bool WeaponShotPosition(CGUnit_C* unit, C3Vector* position, bool* thrown) {
+    SpellRec spell;
+
+    if (!unit->m_missiles || !g_spellDB.GetRecord(unit->m_missiles->m_spellID, &spell)) {
+        return false;
+    }
+
+    const bool rangedOnly = spell.m_equippedItemClass == 2 && (spell.m_equippedItemSubclass & 0x5000C) && !(spell.m_equippedItemSubclass & ~0xD000C);
+
+    if (!rangedOnly) {
+        // Other ranged-slot spells keep a start point of their own (Mechsuit: Laser Beam).
+        const SpellVisualRec* visual = GetSpellVisual(&spell);
+
+        if (!(spell.m_attributes & 2) || (visual && visual->m_missileAttachment != -1)) {
+            return false;
+        }
+    }
+
+    CM2Model* model = unit->m_worldModel;
+    const CGUnitVirtualItem* item = unit->GetAppearanceItem(2, false);
+
+    if (!model || !model->IsLoaded(0, 0) || !item || item->m_classID != 2) {
+        return false;
+    }
+
+    const bool gun = item->m_subclassID == 3 || item->m_subclassID == 18;
+
+    if (!gun && item->m_subclassID != 2 && item->m_subclassID != 16) {
+        return false;
+    }
+
+    if (thrown) {
+        *thrown = item->m_subclassID == 16;
+    }
+
+    if (!model->HasAttachment(1)) {
+        return false;
+    }
+
+    // Arrows and thrown weapons leave the right hand, and the muzzle is 0.98 along the barrel from it. Sound bodies have
+    // their own points (35, 36) exactly there; others lack them or have them well off the weapon (Drakonid, Tauren woman).
+    const C44Matrix hand = model->GetAttachmentWorldTransform(1);
+    const float ahead = gun ? 0.98f : 0.0f;
+
+    *position = C3Vector(hand.d0 + hand.a0 * ahead, hand.d1 + hand.a1 * ahead, hand.d2 + hand.a2 * ahead);
+    return true;
+}
+
 // VERIFY: d1a0635a manual
 // OFFSET: 0x0072DF00
 void CGUnit_C::ReleaseMissiles(const C3Vector& position) {
@@ -20149,7 +20210,10 @@ void CGUnit_C::ReleaseMissiles(const C3Vector& position) {
 
         C3Vector overridePosition = C3Vector();
 
-        if (this->OverrideMissileFirePos(&overridePosition, &spell)) {
+        if (WeaponShotPosition(this, &overridePosition)) {
+            // A release mark already noted the weapon's point at the right moment; without one, use where it is now.
+            this->m_missiles->FireMissiles((this->m_clientFlags & 0x80000000) ? &position : &overridePosition);
+        } else if (this->OverrideMissileFirePos(&overridePosition, &spell)) {
             this->m_missiles->FireMissiles(&overridePosition);
         } else {
             this->m_missiles->FireMissiles(&position);
@@ -20454,7 +20518,9 @@ void CGUnit_C::HandleAnimEvent(uint32_t boneId, uint32_t eventId, uint32_t data,
         case 0x52534324:
         case 0x54534324:
             if (this->m_missiles) {
-                this->SetAnimEventPosition(position);
+                C3Vector eventPosition = *position;
+                WeaponShotPosition(this, &eventPosition);
+                this->SetAnimEventPosition(&eventPosition);
             }
             return;
 
@@ -20644,6 +20710,7 @@ void CGUnit_C::HandleAnimEvent(uint32_t boneId, uint32_t eventId, uint32_t data,
                     eventPosition = *position;
                 }
 
+                WeaponShotPosition(this, &eventPosition);
                 this->SetAnimEventPosition(&eventPosition);
             }
 

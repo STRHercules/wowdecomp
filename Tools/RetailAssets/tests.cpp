@@ -142,8 +142,8 @@ static void TestEthereal() {
     }
     for (uint32_t race = 0; race < 129; ++race)
         for (uint32_t flags = 0; flags < 16; ++flags)
-            Check(Retail::BareFeet(race,flags) == (race != 77 && race != 78 && (flags & 2) != 0),
-                "only Ethereal bypasses the inherited bare-foot rule; Troll and other races retain their flags");
+            Check(Retail::BareFeet(race,flags) == (race != 75 && race != 77 && race != 78 && (flags & 2) != 0),
+                "only Kyrian and Ethereal bypass the inherited bare-foot rule; Troll and other races retain their flags");
     {
         A::TextureSection section{1,0,256,256,256,0};
         E::FitGloveSection(section);
@@ -729,6 +729,7 @@ int main(int argc, char** argv) {
             const auto adapted = Retail::Centaur::Path(id);
             std::printf("Checking player %s\n", adapted.c_str()); std::fflush(stdout);
             require(source.Read(adapted.c_str(), player, error));
+            const auto clean = player; // the event check below rewrites offsets in place
             Check(Retail::SlimeGiant::Word(player, 0x50) == 7
                 && Retail::SlimeGiant::Half(player, Retail::SlimeGiant::Word(player, 0x6c) + 15 * 2) == 6,
                 "playable Centaur reserves an independent belt texture without replacing body/cloak textures");
@@ -747,11 +748,67 @@ int main(int argc, char** argv) {
                 const uint32_t count = Retail::SlimeGiant::Word(original, array.first);
                 const uint32_t offset = Retail::SlimeGiant::Word(original, array.first + 4);
                 const uint32_t playerOffset = Retail::SlimeGiant::Word(player, array.first + 4);
-                Check(count == Retail::SlimeGiant::Word(player, array.first), "Centaur source array counts are preserved");
+                const uint32_t added = array.first == 0x1c ? uint32_t(std::size(Retail::Centaur::Gun::Clips)) : 0;
+                Check(count + added == Retail::SlimeGiant::Word(player, array.first), "Centaur source array counts are preserved");
+                // Bone rows are compared up to their tracks; the tracks are followed below.
                 for (uint32_t i = 0; i < count; ++i)
                     Check(!std::memcmp(original.data() + offset + i * array.second,
-                        player.data() + playerOffset + i * array.second, array.first == 0x1c ? 62 : array.second),
+                        player.data() + playerOffset + i * array.second, array.first == 0x1c ? 62 : array.first == 0x2c ? 16 : array.second),
                         "Centaur preserves motion metadata, bones and vertices; only alias-ring links change");
+            }
+            {
+                using Retail::SlimeGiant::Word; using Retail::SlimeGiant::Half;
+                const uint32_t count = Word(original, 0x1c), total = Word(clean, 0x1c);
+                // What the client plays for a clip: its own keys, or entry 0 when the table is shorter.
+                const auto keys = [](const std::vector<uint8_t>& b, size_t array, uint32_t clip, size_t stride) {
+                    const uint32_t rows = Word(b, array);
+                    if (!rows) return std::vector<uint8_t>();
+                    const size_t row = Word(b, array + 4) + size_t(clip < rows ? clip : 0) * 8;
+                    const size_t size = Word(b, row) * stride, at = Word(b, row + 4);
+                    Check(at <= b.size() && size <= b.size() - at, "Centaur track keys stay inside the file");
+                    return std::vector<uint8_t>(b.begin() + at, b.begin() + at + size);
+                };
+                const auto clip = [&](uint16_t number) {
+                    const uint32_t slots = Word(clean, 0x24);
+                    uint32_t slot = number % slots, index = 0xffff;
+                    for (uint32_t step = 1; step <= slots; ++step) {
+                        index = Half(clean, Word(clean, 0x28) + slot * 2);
+                        if (index == 0xffff || Half(clean, Word(clean, 0x20) + index * 64) == number) break;
+                        slot = (slot + step * step) % slots;
+                    }
+                    Check(index < total && Half(clean, Word(clean, 0x20) + index * 64) == number, "the client's own probe finds the clip");
+                    return index;
+                };
+                uint32_t turned = 0;
+                for (uint32_t bone = 0; bone < Word(clean, 0x2c); ++bone)
+                    for (const size_t track : {16u, 36u, 56u}) {
+                        const size_t was = Word(original, 0x30) + size_t(bone) * 88 + track, now = Word(clean, 0x30) + size_t(bone) * 88 + track;
+                        const size_t stride = track == 36 ? 8 : 12;
+                        Check(Word(original, was) == Word(clean, now), "Centaur bone track modes are preserved");
+                        for (uint32_t i = 0; i < count; ++i) {
+                            if (!(Word(original, Word(original, 0x20) + size_t(i) * 64 + 12) & 0x20)) continue; // keys live in an .anim file
+                            Check(keys(original, was + 4, i, 4) == keys(clean, now + 4, i, 4)
+                                && keys(original, was + 12, i, stride) == keys(clean, now + 12, i, stride), "every original Centaur clip keeps its keys");
+                        }
+                        for (const auto& gun : Retail::Centaur::Gun::Clips) {
+                            const auto times = keys(clean, now + 4, clip(gun.id), 4);
+                            const auto values = keys(clean, now + 12, clip(gun.id), stride);
+                            Check(times.size() / 4 == values.size() / stride, "gun clip times and turns match");
+                            turned += values != keys(clean, now + 12, clip(gun.body), stride);
+                        }
+                    }
+                Check(turned > 40 && turned <= std::size(Retail::Centaur::Gun::Clips) * std::size(Retail::Centaur::Gun::Bones),
+                    "gun clips move only the listed bones away from the bow stance");
+                for (const auto mark : {std::pair<const char*, uint16_t>{"$BWR", 46}, {"$BWR", 49}, {"$CSR", 107}}) {
+                    bool marked = false;
+                    for (uint32_t e = 0; e < Word(clean, 0x100); ++e) {
+                        const size_t event = Word(clean, 0x104) + size_t(e) * 36;
+                        if (!std::memcmp(clean.data() + event, mark.first, 4) && clip(mark.second) < Word(clean, event + 28))
+                            marked |= Word(clean, Word(clean, event + 32) + clip(mark.second) * 8) == 1;
+                    }
+                    Check(marked, "both Centaurs release bow, gun and throw on time");
+                }
+                Check(Word(clean, 0xf8) > 36 && Half(clean, Word(clean, 0xfc) + 72) < Word(clean, 0xf0), "both Centaurs have a muzzle");
             }
             for (const auto ids : {std::pair<uint16_t, uint16_t>{50, 128}, {188, 123}, {189, 129}}) {
                 Check(Retail::Centaur::PickupSequence(adapted.c_str(), ids.first) == ids.second,
