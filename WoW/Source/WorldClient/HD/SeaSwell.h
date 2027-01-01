@@ -234,6 +234,13 @@ inline float Fade(float x, float y) {
     return 1.0f - u * u * (3.0f - 2.0f * u);
 }
 
+// The furthest the water can be drawn from sea level, yards: what is off screen when flat may not be now. In steps of
+// 4 so a still view keeps its cached visibility.
+inline float Reach() {
+    const State& s = Get();
+    return s.size > 0.0f && WaterOn() ? 4.0f * std::ceil((s.size * (kHeight[0] + kHeight[1] + kHeight[2]) + s.roll) / 4.0f) : 0.0f;
+}
+
 // Height of the swell above sea level at (x, y), yards. The water shader computes the same sum.
 inline float Height(float x, float y) {
     const State& s = Get();

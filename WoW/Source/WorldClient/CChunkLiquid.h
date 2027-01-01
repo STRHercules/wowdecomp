@@ -55,6 +55,7 @@ class CChunkLiquid {
     void BuildIndices(uint16_t* indices, uint16_t baseVertex, CGxBatch* batch) const;
     void BuildVertices(const C44Matrix* transform, uint32_t stride, C3Vector** position, C3Vector** normal, uint32_t** color, C2Vector** texCoord1, C2Vector** texCoord0) const;
     void CreateVertXY();
+    static float s_swellReach; // Aetheria: how far waves lift or drop the drawn surface, set once a frame (CWorldScene::Update)
     void GetAaBox(CAaBox& box) const;
     bool GetHeight(const C2Vector& frac, const C2iVector& tile, float& height) const;
     CAaSphere* GetSphere();

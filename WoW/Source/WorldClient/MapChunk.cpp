@@ -922,7 +922,11 @@ void CMapChunk::CreateLiquids(bool a3) {
 
 template<class Emit>
 static void VisitLiquids(CMapChunk* chunk, Emit emit) {
-    if (chunk->m_liquidBounds.t.x < chunk->m_liquidBounds.b.x || CWorldScene::FrustumCull(&chunk->m_liquidBounds)) {
+    if (chunk->m_liquidBounds.t.x < chunk->m_liquidBounds.b.x) return;
+    CAaBox bounds = chunk->m_liquidBounds;
+    bounds.b.z -= CChunkLiquid::s_swellReach;
+    bounds.t.z += CChunkLiquid::s_swellReach;
+    if (CWorldScene::FrustumCull(&bounds)) {
         return;
     }
 

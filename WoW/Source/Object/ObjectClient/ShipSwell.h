@@ -26,8 +26,11 @@ struct Motion {
     C44Matrix delta;
 };
 
+// The GM test ship (.seamless ship) wears the Vrykul Longboat's model, so it has that deck.
+constexpr uint32_t kTestShip = 9610000, kLongboat = 9610004;
+
 inline bool Hull(uint32_t entry) {
-    return ShipIndex(entry) >= 0 || (entry >= 9610050 && entry <= 9610059);
+    return ShipIndex(entry) >= 0 || entry == kTestShip || (entry >= 9610050 && entry <= 9610059);
 }
 
 using SeaSwell::Clamp;
@@ -51,7 +54,7 @@ inline const std::vector<DeckPoint>& Deck(uint32_t entry) {
         if (it == cells.end() || z < it->second.z)
             cells[cell] = { x, y, z };
     };
-    const ShipSurfaceData mesh = ShipSurface(entry);
+    const ShipSurfaceData mesh = ShipSurface(entry == kTestShip ? kLongboat : entry);
     for (size_t i = 0; i < mesh.count; ++i) {
         const short* f = mesh.faces[i];
         for (int a = 0; a < 3; ++a) {
@@ -153,44 +156,55 @@ inline bool Delta(CGUnit_C* ship, C44Matrix& out) {
         const std::vector<DeckPoint>* deck = &Deck(ship->m_obj->m_entryID);
         std::vector<DeckPoint> box;
         if (deck->empty()) { // no deck mesh: a plain box the size of the model
-            float radius = 12.0f;
+            float length = 16.0f, beam = 5.0f; // not its bounding sphere: the mast would make the hull twice as long
             if (CM2Model* hull = ship->GetObjectModel()) {
-                if (hull->IsLoaded(0, 0))
-                    radius = Clamp(hull->GetBoundingSphere().r, 4.0f, 40.0f);
+                if (hull->IsLoaded(0, 0)) {
+                    const CAaBox size = hull->GetBoundingBox();
+                    length = Clamp(size.t.x - size.b.x, 5.0f, 56.0f);
+                    beam = Clamp(size.t.y - size.b.y, 2.0f, length * 0.35f);
+                }
             }
             for (int i = -4; i <= 4; ++i)
                 for (int j = -1; j <= 1; ++j)
-                    box.push_back({ radius * 0.175f * i, radius * 0.28f * j, 0.3f });
+                    box.push_back({ length * 0.1f * i, beam * 0.4f * j, 0.3f });
             deck = &box;
         }
 
         // The hull follows the water under its whole deck: the average height, and the tilt that fits it best.
         const float fx = std::cos(facing), fy = std::sin(facing);
+        // A tilted hull covers less water: its deck points as seen from above.
+        const float shortX = m.floating ? std::cos(m.pose[1]) : 1.0f, shortY = m.floating ? std::cos(m.pose[2]) : 1.0f;
+        static thread_local std::vector<DeckPoint> s_over;
+        s_over.clear();
+        for (const DeckPoint& d : *deck)
+            s_over.push_back({ d.x * shortX, d.y * shortY, d.z });
         static thread_local std::vector<float> s_water;
         s_water.clear();
         float mx = 0.0f, my = 0.0f, mean = 0.0f;
-        for (const DeckPoint& d : *deck) {
+        for (const DeckPoint& d : s_over) {
             s_water.push_back(SeaSwell::Height(p.x + fx * d.x - fy * d.y, p.y + fy * d.x + fx * d.y));
             mx += d.x;
             my += d.y;
             mean += s_water.back();
         }
-        const float count = static_cast<float>(deck->size());
+        const float count = static_cast<float>(s_over.size());
         mx /= count;
         my /= count;
         mean /= count;
         float xx = 0.0f, yy = 0.0f, xh = 0.0f, yh = 0.0f;
-        for (size_t i = 0; i < deck->size(); ++i) {
-            const float dx = (*deck)[i].x - mx, dy = (*deck)[i].y - my, dh = s_water[i] - mean;
+        for (size_t i = 0; i < s_over.size(); ++i) {
+            const float dx = s_over[i].x - mx, dy = s_over[i].y - my, dh = s_water[i] - mean;
             xx += dx * dx;
             yy += dy * dy;
             xh += dx * dh;
             yh += dy * dh;
         }
         const float open = SeaSwell::Get().sea * SeaSwell::Fade(p.x, p.y);
-        // A positive turn about Y puts the bow down.
-        const float wantPitch = -Clamp(1.15f * std::atan(xx > 1.0f ? xh / xx : 0.0f), -0.30f, 0.30f);
-        const float wantRoll = Clamp(1.2f * std::atan(yy > 1.0f ? yh / yy : 0.0f), -0.28f, 0.28f);
+        // A positive turn about Y puts the bow down. Small waves tilt it in full; a hurricane's ease off toward about
+        // 46 degrees of pitch and 37 of roll, so that it lies along the wave and never goes over.
+        constexpr float kPitch = 0.80f, kRoll = 0.65f;
+        const float wantPitch = -kPitch * std::tanh(1.15f * std::atan(xx > 1.0f ? xh / xx : 0.0f) / kPitch);
+        const float wantRoll = kRoll * std::tanh(1.2f * std::atan(yy > 1.0f ? yh / yy : 0.0f) / kRoll);
         const float wantHeave = mean + std::tan(wantPitch) * mx - std::tan(wantRoll) * my;
 
         // A heavy hull answers late and carries on: it is pushed toward where the water wants it by a spring with a
@@ -218,8 +232,8 @@ inline bool Delta(CGUnit_C* ship, C44Matrix& out) {
         // A hull floats: where the water under any part of the deck would stand more than a yard and a half over its
         // waterline, it is carried up (quickly), and settles back once the crest has passed (slowly).
         float over = 0.0f;
-        for (size_t i = 0; i < deck->size(); ++i) {
-            const float stands = s_water[i] - (m.pose[0] + slopeAlong * (*deck)[i].x + slopeAcross * (*deck)[i].y);
+        for (size_t i = 0; i < s_over.size(); ++i) {
+            const float stands = s_water[i] - (m.pose[0] + slopeAlong * s_over[i].x + slopeAcross * s_over[i].y);
             over = stands > over ? stands : over;
         }
         const float need = over > 1.5f ? (over - 1.5f) * Clamp(open, 0.0f, 1.0f) : 0.0f;
@@ -261,6 +275,9 @@ inline bool Delta(CGUnit_C* ship, C44Matrix& out) {
             if (slot) {
                 SeaSwell::HullShape& h = *slot;
                 h = Shape(ship->m_obj->m_entryID, *deck);
+                h.span[0] *= shortX; h.span[1] /= shortX; h.span[2] *= shortY;
+                for (float& half : h.half)
+                    half *= shortY;
                 h.guid = guid;
                 h.frameMs = now;
                 h.away = away;

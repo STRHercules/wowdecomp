@@ -55,12 +55,14 @@ void CChunkLiquid::UpdateResourcePurging() {
     }
 }
 
+float CChunkLiquid::s_swellReach = 0.0f;
+
 // VERIFY: a8377593 manual
 // OFFSET: 0x007CDE80
 void CChunkLiquid::GetAaBox(CAaBox& box) const {
     box = this->m_owner->m_bbox;
-    box.b.z = this->m_height.x;
-    box.t.z = this->m_height.y;
+    box.b.z = this->m_height.x - s_swellReach;
+    box.t.z = this->m_height.y + s_swellReach;
 }
 
 // VERIFY: ab9c5bab auto

@@ -88,6 +88,7 @@
 #include "WoW/Source/Ui/WorldFrame.h"
 #include "WoW/Source/WorldClient/Barrier.h"
 #include "WoW/Source/WorldClient/CChunkLiquid.h"
+#include "WoW/Source/WorldClient/HD/SeaSwell.h"
 #include "WoW/Source/WorldClient/CMapBaseObjLink.h"
 #include "WoW/Source/WorldClient/SurfaceCover.h"
 #include "WoW/Source/WorldClient/CPortalView.h"
@@ -2666,7 +2667,7 @@ namespace TerrainVisibility {
         C4Plane planes[6], camera, horizontal;
         C3Vector eye, target, direction;
         C44Matrix clip;
-        float nearDepth, farDepth;
+        float nearDepth, farDepth, swell;
         uint32_t flags;
         int nearCorner, farCorner;
     };
@@ -2684,6 +2685,7 @@ namespace TerrainVisibility {
         now.nearDepth = render ? CWorldScene::s_occlusionNearDepth : 0;
         now.farDepth = render ? CWorldScene::s_occlusionFarDepth : 0;
         now.flags = CWorld::enables;
+        now.swell = CChunkLiquid::s_swellReach;
         now.nearCorner = CMapChunk::nearCornerIndex;
         now.farCorner = CMapChunk::farCornerIndex;
         bool match = !std::memcmp(&old, &now, sizeof now);
@@ -3724,6 +3726,8 @@ void CWorldScene::Update(C3Vector* camPos, C3Vector* camTarget) {
     if (CWorldScene::s_liquidRenderer) {
         CWorldScene::s_liquidRenderer->Validate();
     }
+
+    CChunkLiquid::s_swellReach = SeaSwell::Reach();
 
     CWorldScene::s_unk_CD8620 = 0;
     CWorldScene::s_interiorSkybox = 0;
