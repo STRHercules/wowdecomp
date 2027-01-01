@@ -64,6 +64,11 @@ function CreateFrame(kind, name, parent, template)
 end
 UIParent = New("Frame", "UIParent"); GameTooltip = New("GameTooltip"); ColorPickerFrame = New("Frame")
 MainMenuBarBackpackButton = New("Button", "MainMenuBarBackpackButton")
+New("FontString", "MainMenuBarBackpackButtonCount")
+function MainMenuBarBackpackButton_UpdateFreeSlots() MainMenuBarBackpackButtonCount:SetText("(23)") end
+function hooksecurefunc(name, hook)
+  local original = _G[name]; _G[name] = function(...) original(...); hook(...) end
+end
 function PlaySound() end
 function GetTime() return clock or 0 end
 function UnitName() return "Zach" end
@@ -134,7 +139,6 @@ inv:Apply()
 assert(inv:FooterHeight() == 12 + 30 + 22, "footer height without bar and help line: " .. inv:FooterHeight())
 -- Backpack tooltip shows storage usage.
 clock = 1; events.scripts.OnUpdate(events, 0.3)
-EsteriaInventoryDB.replaceBags = true
 local enter = MainMenuBarBackpackButton.scripts.OnEnter
 assert(enter, "backpack tooltip not hooked")
 local lines = {}
@@ -142,6 +146,9 @@ GameTooltip.AddLine = function(_, text) lines[#lines + 1] = text end
 GameTooltip.SetText = function(_, text) lines[#lines + 1] = text end
 enter(MainMenuBarBackpackButton)
 assert(lines[2] == "121 / 1024 slots used", tostring(lines[2]))
+-- So does the number on the button, and the stock refresh must not bring the physical count back.
+MainMenuBarBackpackButton_UpdateFreeSlots()
+assert(MainMenuBarBackpackButtonCount:GetText() == "(903)", MainMenuBarBackpackButtonCount:GetText())
 -- Continuous scrolling: moves inside the fetched block are local; leaving it asks the server once.
 local requests = {}
 EsteriaInventory_Request = function(action, revision, guid, count, offset)
@@ -293,6 +300,11 @@ assert(#sent == 1 and #put == 0 and cleared == 2, "dropping a carried item at ho
 GetCursorInfo = function() return "item", 555 end
 inv:DropCursor()
 assert(put[1] == "pick0:1", "worn item should land in a free slot")
+-- With every slot taken the server is asked to make room instead of refusing.
+GetContainerItemInfo = function() return "x", 1 end
+PutItemInBackpack = function() put[#put + 1] = "backpack" end
+inv:DropCursor()
+assert(put[2] == "backpack", "a full bag should still accept the item")
 CursorHasItem = function() return false end; GetMouseFocus = function() return nil end
 SlashCmdList.ESTERIAINVENTORY("debug")
 SlashCmdList.ESTERIAINVENTORY("reset")

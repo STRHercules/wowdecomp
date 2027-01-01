@@ -18,7 +18,7 @@ local border = { bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile
 local dialog = { bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
     edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Gold-Border", tile = true, tileSize = 32, edgeSize = 32,
     insets = { left = 11, right = 12, top = 12, bottom = 11 } }
-local DEFAULTS = { replaceBags = true, tileScale = 1, gap = 6, maxTiles = MAX_PAGE, scale = 1, alpha = 1,
+local DEFAULTS = { tileScale = 1, gap = 6, maxTiles = MAX_PAGE, scale = 1, alpha = 1,
     lockPosition = false, lockSize = false, showNames = false, qualityBorders = true, sounds = true,
     hints = true, remember = true, showGold = true, contextMenu = false, bagButton = true, showBankTab = true, guildBank = true,
     autoSort = true, scrollMode = false, style = "esteria", accent = false, tileLook = "framed", viewMode = "grid",
@@ -167,7 +167,7 @@ end
 
 local function enabled()
     local carried = Windows[0]
-    return carried and carried.active and EsteriaInventoryDB and EsteriaInventoryDB.replaceBags ~= false
+    return carried and carried.active
 end
 
 -- Bags stay blocked while the realm handshake is outstanding (gateUntil), so stock bags never flash before takeover.
@@ -175,7 +175,7 @@ end
 local function pending()
     local carried = Windows[0]
     return EsteriaInventory_Request and carried and not carried.active and carried.gateUntil
-        and GetTime() < carried.gateUntil and EsteriaInventoryDB and EsteriaInventoryDB.replaceBags ~= false
+        and GetTime() < carried.gateUntil
 end
 
 -- Startup problems go to Logs\Extensions.log: the status line is hidden while the stock bags are up.
@@ -488,7 +488,9 @@ function Inv:DropCursor(tile)
             end
         end
     end
-    self.frame.status:SetText("Your bags are full.")
+    -- No free slot: the server moves something into storage to make one.
+    PutItemInBackpack()
+    self.refreshAt = GetTime() + 0.25
 end
 
 function Inv:Flush()
@@ -982,6 +984,17 @@ function Inv:SkinBagButtons()
     end
 end
 
+-- The number on the backpack button: free Esteria storage, not free slots in the stock bags.
+function Inv:UpdateBagCount()
+    local snap, count = self.snaps[0], _G.MainMenuBarBackpackButtonCount
+    if not (count and enabled() and snap and snap.capacity) then return end
+    if not self.countStyled then
+        self.countStyled = true
+        count:SetFont(FONT, 12, "OUTLINE"); count:SetTextColor(1, 1, 1)
+    end
+    count:SetText("(" .. math.max(0, snap.capacity - (snap.used or 0)) .. ")")
+end
+
 function Inv:InstallHooks()
     local I = self
     local functions = { ToggleBackpack = "toggle", ToggleAllBags = "toggle", ToggleBag = "toggle",
@@ -1025,10 +1038,12 @@ function Inv:InstallHooks()
     end
     if self.hooked then return end
     self.hooked = true
-    -- The existing large-bag addon retains its implementation for /inventory legacy.
+    if MainMenuBarBackpackButton_UpdateFreeSlots then
+        hooksecurefunc("MainMenuBarBackpackButton_UpdateFreeSlots", function() I:UpdateBagCount() end)
+    end
     if EsteriaSatchel then
         -- Satchel polls its hook installer every half-second. Keep the negotiated inventory
-        -- wrappers in place; their captured originals still serve /inventory legacy.
+        -- wrappers in place.
         local install = EsteriaSatchel.InstallHooks
         if install then
             EsteriaSatchel.InstallHooks = function(satchel, ...)
@@ -1916,8 +1931,6 @@ local function buildOptions()
         end },
         { "Window", function(page)
             heading(page, "Opening")
-            toggle(page, "Bag keys open this window", "B and the backpack button open Esteria Inventory.",
-                flag("replaceBags"))
             toggle(page, "Single bag button", "Hide the DragonUI bag bar and keep one backpack button.",
                 flag("bagButton"))
             toggle(page, "Open and close sounds", nil, flag("sounds"))
@@ -2321,6 +2334,7 @@ function Inv:Deliver(snapshot, scope)
     if self.scope == 0 and scope == 0 then
         self:RunFollowUp()
         self:SkinBagButtons()
+        self:UpdateBagCount()
     end
     if self.view == scope then
         self.frame.status:SetText(snapshot.message ~= "" and snapshot.message
@@ -2346,7 +2360,7 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4)
     local I = Windows[0]
     if event ~= "PLAYER_LOGIN" and not I then return end
     if event == "PLAYER_LOGIN" then
-        EsteriaInventoryDB = EsteriaInventoryDB or { replaceBags = true }
+        EsteriaInventoryDB = EsteriaInventoryDB or {}
         I = newWindow(0); newWindow(1); newWindow(2)
         EsteriaInventory = I
         I:Create(); Windows[1]:Create(); Windows[2]:Create()
@@ -2507,12 +2521,7 @@ SLASH_ESTERIAINVENTORY1, SLASH_ESTERIAINVENTORY2 = "/inventory", "/inv"
 SlashCmdList.ESTERIAINVENTORY = function(message)
     local I = Windows[0]
     if not I or not I.frame then return end
-    if message == "legacy" then
-        EsteriaInventoryDB.replaceBags = not EsteriaInventoryDB.replaceBags
-        I.frame:Hide()
-        DEFAULT_CHAT_FRAME:AddMessage("Esteria Inventory bag replacement: "
-            .. (EsteriaInventoryDB.replaceBags and "enabled" or "disabled"))
-    elseif message == "config" or message == "options" then
+    if message == "config" or message == "options" then
         if I.options then I.options:Show(); I.options:Raise() end
     elseif message == "bank" then
         I:Show(); I:SetView(1)

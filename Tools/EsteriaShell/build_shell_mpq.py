@@ -376,7 +376,6 @@ def main():
     entries.update(tree(REPO / "Addons" / "EsteriaMountCustomize", "Interface" + B + "AddOns" + B + "EsteriaMountCustomize" + B))
     entries["Interface" + B + "AddOns" + B + "EsteriaMountCustomize" + B + "esteria_style.lua"] = (
         REPO / "Tools" / "RetailAssets" / "glue" / "esteria_style.lua").read_bytes()
-    entries.update(tree(REPO / "Addons" / "EsteriaToolChest", "Interface" + B + "AddOns" + B + "EsteriaToolChest" + B))
     # The Manastorm window (Extensions/Manastorm; its data comes from Tools/ManastormPort/manastorm_client.py)
     entries.update(tree(REPO / "Addons" / "EsteriaManastorm", "Interface" + B + "AddOns" + B + "EsteriaManastorm" + B))
     # The Legacy talent trees (EsteriaWoW mod-esteria-legacy), opened by the Legacy micro button or /legacy
@@ -389,8 +388,6 @@ def main():
     entries["Interface" + B + "AddOns" + B + "EsteriaFinder" + B + "esteria_style.lua"] = (
         REPO / "Tools" / "RetailAssets" / "glue" / "esteria_style.lua").read_bytes()
     entries["Interface" + B + "AddOns" + B + "EsteriaManastorm" + B + "esteria_style.lua"] = (
-        REPO / "Tools" / "RetailAssets" / "glue" / "esteria_style.lua").read_bytes()
-    entries["Interface" + B + "AddOns" + B + "EsteriaToolChest" + B + "esteria_style.lua"] = (
         REPO / "Tools" / "RetailAssets" / "glue" / "esteria_style.lua").read_bytes()
     # The swap wheel's art (EasyController, MIT: easycontroller/README.md)
     for png in (REPO / "Tools" / "EsteriaShell" / "easycontroller").glob("*.png"):
