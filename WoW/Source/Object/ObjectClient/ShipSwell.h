@@ -26,14 +26,16 @@ struct Motion {
     C44Matrix delta;
 };
 
-// The GM test ship (.seamless ship) wears the Vrykul Longboat's model, so it has that deck.
-constexpr uint32_t kTestShip = 9610000, kLongboat = 9610004;
+// The GM test ship wears the Vrykul Longboat's model, so it has that deck.
+constexpr uint32_t kLongboat = 9610004;
 
 inline bool Hull(uint32_t entry) {
-    return ShipIndex(entry) >= 0 || entry == kTestShip || (entry >= 9610050 && entry <= 9610059);
+    return PlayerShip(entry) || (entry >= 9610050 && entry <= 9610059);
 }
 
 using SeaSwell::Clamp;
+
+constexpr float kNoHeight = 1000.0f; // a deck point made up to fill a gap
 
 struct DeckPoint {
     float x, y, z; // hull space, yards
@@ -78,11 +80,13 @@ inline const std::vector<DeckPoint>& Deck(uint32_t entry) {
     }
     for (const auto& strip : strips)
         for (float y = strip.second.first; y <= strip.second.second; y += 1.0f)
-            deck.push_back({ strip.first * 2.0f + 1.0f, y, 0.0f });
+            deck.push_back({ strip.first * 2.0f + 1.0f, y, kNoHeight });
     return deck;
 }
 
-// The deck's outline: its half width at evenly spaced stations from stern to bow.
+// Where waves could wash the deck: its half width at evenly spaced stations from stern to bow. Water never stands much
+// more than a yard and a half up a hull (Delta), so higher parts, such as gun platforms outside the hull, do not count.
+constexpr float kWashed = 2.7f;
 inline const SeaSwell::HullShape& Shape(uint32_t entry, const std::vector<DeckPoint>& deck) {
     static std::unordered_map<uint32_t, SeaSwell::HullShape> s_shapes;
     const auto found = s_shapes.find(entry);
@@ -93,16 +97,18 @@ inline const SeaSwell::HullShape& Shape(uint32_t entry, const std::vector<DeckPo
     for (const DeckPoint& d : deck) {
         x0 = d.x < x0 ? d.x : x0;
         x1 = d.x > x1 ? d.x : x1;
+        if (d.z > kWashed)
+            continue;
         y0 = d.y < y0 ? d.y : y0;
         y1 = d.y > y1 ? d.y : y1;
     }
-    if (x1 - x0 < 1.0f)
+    if (x1 - x0 < 1.0f || y1 < y0)
         return shape;
     const float step = (x1 - x0) / (SeaSwell::kHullStations - 1);
     for (int i = 0; i < SeaSwell::kHullStations; ++i) {
         float lo = 1e9f, hi = -1e9f;
         for (const DeckPoint& d : deck) {
-            if (std::fabs(d.x - (x0 + step * i)) <= step * 0.5f) {
+            if (d.z <= kWashed && std::fabs(d.x - (x0 + step * i)) <= step * 0.5f) {
                 lo = d.y < lo ? d.y : lo;
                 hi = d.y > hi ? d.y : hi;
             }

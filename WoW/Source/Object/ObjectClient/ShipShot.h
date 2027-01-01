@@ -4,20 +4,27 @@
 #include "Engine/Source/Tempest/C44Matrix.h"
 #include "WoW/Source/Object/ObjectClient/ShipRig.h"
 #include "WoW/Source/Object/ObjectClient/Unit_C.h"
+#include "WoW/Source/WorldClient/HD/SeaSwell.h"
 
 namespace ShipShot {
 inline bool Mounted(uint32_t entry) { return entry >= 9610020 && entry <= 9610025; }
 inline bool Pirate(uint32_t entry) { return entry >= 9610050 && entry <= 9610057; }
-inline bool Hull(uint32_t entry) { return Pirate(entry) || ShipIndex(entry) >= 0; }
+inline bool Hull(uint32_t entry) { return Pirate(entry) || PlayerShip(entry); }
 inline bool Projectile(uint32_t spell) {
     return spell == 962012 || spell == 962015 || spell == 962017 || spell == 962018 || spell == 962020;
+}
+
+// Where a point on the hull is drawn while the sea moves it.
+inline C3Vector Drawn(CGObject_C* hull, C3Vector p) {
+    C44Matrix swell;
+    return SeaSwell::Find(hull->m_obj->m_guid.m_guid, swell) ? p * swell : p;
 }
 
 // The unit's collision height includes the mast. Track the hull above the water instead.
 inline C3Vector Impact(CGObject_C* hull) {
     C3Vector p = hull->GetPosition();
     p.z += 1.5f;
-    return p;
+    return Drawn(hull, p);
 }
 
 // Measured barrel tips in ship-local yards. The Blackwater ship uses the Pirate mesh
@@ -51,7 +58,7 @@ inline C3Vector Start(CGUnit_C* caster, CGObject_C* target) {
         for (auto const& port : ports)
             if (std::fabs(port.x*scale - p.x) < std::fabs(best->x*scale - p.x)) best = &port;
         float y = p.y * scale > 0 ? best->left : -best->right;
-        return C3Vector(best->x*scale, y*scale, best->z*std::fabs(scale)) * caster->GetMatrix();
+        return Drawn(caster, C3Vector(best->x*scale, y*scale, best->z*std::fabs(scale)) * caster->GetMatrix());
     };
     return id == 9610008 ? nearest(forsaken) : id == 9610011 ? nearest(alliance) : nearest(pirate);
 }

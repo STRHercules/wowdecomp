@@ -4257,7 +4257,7 @@ transport:
 
 // Not in the original binary (Esteria): a hull stays on the water's surface, whatever it ran into. True for ships.
 bool CMovement_C::FloatShip() {
-    if (ShipIndex(this->m_unit->m_obj->m_entryID) < 0) {
+    if (!PlayerShip(this->m_unit->m_obj->m_entryID)) {
         return false;
     }
 

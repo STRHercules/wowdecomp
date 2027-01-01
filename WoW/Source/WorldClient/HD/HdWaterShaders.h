@@ -1403,12 +1403,13 @@ float4 main(float3 iWorld : TEXCOORD3, float4 iView : TEXCOORD7, float iFog : FO
         float2 away = iWorld.xy - place.xy;
         [branch] if (span.w > 0.5 && dot(away, away) < 3600.0) {
             float2 h = float2(dot(away, place.zw), away.y * place.z - away.x * place.w);
+            float rise = iSwell.z - (plane.x + plane.y * h.x + plane.z * h.y);
+            h += plane.yz * (rise / (1.0 + dot(plane.yz, plane.yz)));   // the hull leans: where it is at this height
             float u = (h.x - span.x) * span.y;
             float half = dot(saturate(1.0 - abs(u - float4(0, 1, 2, 3))), cHulls[n * 6 + 3])
                 + dot(saturate(1.0 - abs(u - float4(4, 5, 6, 7))), cHulls[n * 6 + 4])
                 + dot(saturate(1.0 - abs(u - float4(8, 9, 10, 11))), cHulls[n * 6 + 5]);
-            float floorAt = plane.x + plane.y * h.x + plane.z * h.y - 0.8;
-            inside += step(0.5, span.w) * step(abs(h.y - span.z), half - 0.001) * step(floorAt, iSwell.z);
+            inside += step(0.5, span.w) * step(abs(h.y - span.z), half - 0.001) * step(-0.8, rise);
         }
     }
     clip(0.5 - inside);

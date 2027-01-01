@@ -1501,6 +1501,7 @@ int32_t CGUnit_C::Animate(float elapsed) {
             art.Scale(this->GetTrueScale());
             hull->SetWorldTransform(art * frame);
         }
+        ShipSwell::Apply(this); // before the deck's furnishings and cannon preview are placed on it
         sExtensionMgr->OnUnitWorldTransformUpdated(this, elapsed);
         this->UpdateMountTransitionModel();
         return 1;

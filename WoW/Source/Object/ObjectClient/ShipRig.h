@@ -13,6 +13,10 @@ inline int ShipIndex(uint32_t entry) {
     return -1;
 }
 
+// The GM test ship (.seamless ship) has no rig, but sails like the others.
+constexpr uint32_t kTestShip = 9610000;
+inline bool PlayerShip(uint32_t entry) { return ShipIndex(entry) >= 0 || entry == kTestShip; }
+
 inline ShipRig g_shipRigs[30];
 
 // Set by the Foundation extension: is this point (hull space, yards) over the hull's deck? Keeps a jump aboard.
