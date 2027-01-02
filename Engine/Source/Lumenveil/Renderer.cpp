@@ -92,6 +92,7 @@ namespace {
     constexpr uint32_t kWaterLampStage = 7;
     constexpr uint32_t kWaterSeaRegister = 80;      // LumenveilSea::swell. Rows 68 to 179 are free: others keep constants there between passes
     constexpr uint32_t kWaterHullRegister = 88;
+    constexpr uint32_t kWaterSeaNodeRegister = 136;
     constexpr uint32_t kWaterFoamRegister = 85;
     constexpr uint32_t kWaterWakeStage = 3;
     constexpr uint32_t kWaterSceneBeforeStage = 2;
@@ -1928,7 +1929,8 @@ bool LumenveilRenderer::DrawWater(GxEffects::Device* device, GxEffects::Texture*
     SetConstants(kWaterRippleRegister + 1, ripples.reach, 1);
     // Not in Lumenveil: the open sea's swell (all zeros: level water).
     const LumenveilSea still = {};
-    SetConstants(kWaterSeaRegister, &(sea ? sea : &still)->swell[0][0], 4);
+    SetConstants(kWaterSeaRegister, &(sea ? sea : &still)->swell[0][0], 5);
+    SetConstants(kWaterSeaNodeRegister, &(sea ? sea : &still)->nodes[0][0], 21);
     GxEffects::Texture* slopes = m_waterSlopes;
     if (waves && EnsureWaterSlopeTarget(targetW, targetH)) {
         for (int lookup = 0; lookup < kWaterWaveLookups; ++lookup) {

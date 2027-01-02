@@ -2579,6 +2579,10 @@ void CGCamera::CalcTargetCamera(CGObject_C* target, uint32_t time) {
             if (this->m_position.z < lowest) {
                 this->m_position.z = lowest;
             }
+        } else if (SeaSwell::WaterOn() && SeaSwell::Get().size > 0.0f && this->m_position.z > -0.4f) {
+            // With a diver a wave has carried up, the view stays under flat sea level, or the game would draw it as
+            // if it were in the air, with the sea's underside over it.
+            this->m_position.z = -0.4f;
         }
     }
 

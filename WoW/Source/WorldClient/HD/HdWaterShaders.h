@@ -26,16 +26,29 @@ float4 cWaveBFall    : register(c52);  // second set: 1 / falloff distance, per 
 float4 cWaveB[3]     : register(c53);  // second set: xy = centre, zw = direction
 float4 cWaveBFreq    : register(c56);  // second set: frequency, per wave
 float4 cWaveBAmp     : register(c57);  // second set: amplitude, per wave
-float4 cSwell        : register(c58);  // Aetheria (SeaSwell.h): xy = player, z = size (0 = flat), w = 1 / fade width
+float4 cSwell        : register(c58);  // Aetheria (SeaSwell.h): xy = player, z = 0: flat, w = 1 / fade width
 float4 cSwellPhase   : register(c59);  // xyz = phase of each swell wave, w = fade start (yards)
-float4 cSwellEye     : register(c60);  // xyz = camera: the surface stays under a camera just above sea level
+float4 cSwellEye     : register(c60);  // xy = the strength grid's first node, z = 1 / its spacing
                                      // w = beach run-up phase (radians), under 0 = off
 float4 cSwellRoll    : register(c61);  // x = the roller's phase, y = its height in yards (0 = none)
+float4 cSeaCells[64] : register(c62);  // the sea's strength at the corners of the grid's 8 x 8 cells
+
+// how much of the swell there is at a world point: everyone's sea has the same strength at the same place
+float SeaStrength(float2 p)
+{
+    float u = saturate((length(p - cSwell.xy) - cSwellPhase.w) * cSwell.w);
+    float2 g = clamp((p - cSwellEye.xy) * cSwellEye.z, 0.0, 7.999);
+    float2 cell = floor(g);
+    float2 f = g - cell;
+    f = f * f * (3.0 - 2.0 * f);
+    float4 corner = cSeaCells[(int)(cell.x * 8.0 + cell.y)];
+    float2 side = lerp(corner.xy, corner.zw, f.x);
+    return lerp(side.x, side.y, f.y) * (1.0 - u * u * (3.0 - 2.0 * u)) * cSwell.z;
+}
 
 // the open-sea swell at a world point, yards: the same sum the ships ride
 float Swell(float2 p)
 {
-    float u = saturate((length(p - cSwell.xy) - cSwellPhase.w) * cSwell.w);
     float h = 1.5 * sin(dot(p, float2(0.0295695, 0.0295927)) - cSwellPhase.x)
             + 0.7 * sin(dot(p, float2(0.0127952, 0.0727896)) - cSwellPhase.y)
             + 0.2 * sin(dot(p, float2(0.1430881, -0.0436878)) - cSwellPhase.z);
@@ -43,9 +56,7 @@ float Swell(float2 p)
     crest *= crest;
     crest *= crest;
     float along = 0.65 + 0.35 * sin(dot(p, float2(-0.0199730, 0.0199856)) + cSwellRoll.z);
-    h = (h * cSwell.z + cSwellRoll.y * (crest * along - 0.18)) * (1.0 - u * u * (3.0 - 2.0 * u));
-    float limit = max(cSwellEye.z - 0.6, 0.0) + length(p - cSwellEye.xy) * 0.1;
-    return cSwellEye.z >= 0.0 ? min(h, limit) : h;
+    return (h + cSwellRoll.y * (crest * along - 0.18)) * SeaStrength(p);
 }
 
 // sin as the 3.3.5 code does it: the compiler's own range reduction (frc to -pi..pi, then sincos), done once
@@ -64,7 +75,7 @@ float Pick(float4 v, int i)
 
 void main(float4 iPos : POSITION0, float4 iUv0 : TEXCOORD0, float4 iUv1 : TEXCOORD1,
           out float4 oPos : POSITION0, out float4 oUvA : TEXCOORD0, out float4 oUvB : TEXCOORD1,
-          out float4 oUvC : TEXCOORD2, out float3 oWorld : TEXCOORD3, out float3 oT : TEXCOORD4,
+          out float4 oUvC : TEXCOORD2, out float4 oWorld : TEXCOORD3, out float3 oT : TEXCOORD4,
           out float3 oB : TEXCOORD5, out float3 oN : TEXCOORD6, out float4 oView : TEXCOORD7,
           out float oFog : FOG)
 {
@@ -135,7 +146,7 @@ void main(float4 iPos : POSITION0, float4 iUv0 : TEXCOORD0, float4 iUv1 : TEXCOO
     oUvC.zw = (iUv0.y * cTex[21].xy + iUv0.x * cTex[20].xy + cTex[23].xy).yx;
 
     oFog = min(pow(max(v.z * cFog.x + cFog.y, 0.0), cFog.z), 1.0);
-    oWorld = iPos.xyz;
+    oWorld = float4(iPos.xyz, SeaStrength(iPos.xy) * shore * cSwellRoll.y);   // w = the roller's height here
     oView = float4(v.xyz, hP);
 }
 )HLSL";
@@ -193,8 +204,8 @@ float4 cSky[5]     : register(c25);  // sky colours, linear: top, middle, low ba
                                      // strength (hdWaterReflect)
 float4 cInterior   : register(c30);  // rgb = light on the scattering for interior water (Forever: 1), linear;
                                      // HD: w = share of the game's own water colour in the body (hdWaterColor)
-float4 cRoll       : register(c44);  // Aetheria: x = roller height (yards), y = its phase, z = fade start, w = 1 / width
-float4 cRollAt     : register(c45);  // Aetheria: xy = the player the swell fades around
+float4 cRoll       : register(c44);  // Aetheria: y = the roller's phase
+float4 cRollAt     : register(c45);  // Aetheria: z = the phase along its crest
 float4 cProj       : register(c31);  // view -> screen: uv = view.xy / view.z * cProj.xy + cProj.zw
 float4 cAmbientLin : register(c32);  // cAmbient made linear (on the CPU: saves the shader's slots)
 float4 cDiffuseLin : register(c33);  // cDiffuse made linear
@@ -223,8 +234,9 @@ float3 DecodeN(float2 t)
 #if HD_ORIGINAL
 
 float4 main(float3 iT : TEXCOORD4, float3 iB : TEXCOORD5, float3 iN : TEXCOORD6, float4 iUvA : TEXCOORD0,
-            float4 iUvB : TEXCOORD1, float4 iUvC : TEXCOORD2, float3 iWorld : TEXCOORD3, float iFog : FOG) : COLOR0
+            float4 iUvB : TEXCOORD1, float4 iUvC : TEXCOORD2, float4 iPlace : TEXCOORD3, float iFog : FOG) : COLOR0
 {
+    float3 iWorld = iPlace.xyz;
     float4 a0 = tex2D(bumpA, iUvA.xy);
     float4 a1 = tex2D(bumpA, iUvA.wz);
     float4 b0 = tex2D(bumpB, iUvB.xy);
@@ -603,9 +615,10 @@ float4 FoamTex(float2 uv)
 }
 
 float4 main(float3 iT : TEXCOORD4, float3 iB : TEXCOORD5, float3 iN : TEXCOORD6, float4 iUvA : TEXCOORD0,
-            float4 iUvB : TEXCOORD1, float4 iUvC : TEXCOORD2, float3 iWorld : TEXCOORD3, float4 iView : TEXCOORD7,
+            float4 iUvB : TEXCOORD1, float4 iUvC : TEXCOORD2, float4 iPlace : TEXCOORD3, float4 iView : TEXCOORD7,
             float iFog : FOG) : COLOR0
 {
+    float3 iWorld = iPlace.xyz;
     // Vulkan: no VPOS in the translator; the pixel is where its view position lands on the screen
     float2 uv = ScreenUv(iView.xyz);
     float2 vpos = uv / cScreen.xy - 0.5;
@@ -705,12 +718,11 @@ float4 main(float3 iT : TEXCOORD4, float3 iB : TEXCOORD5, float3 iN : TEXCOORD6,
     float3 foamSky = lerp(dot(cSky[4].rgb, float3(0.3, 0.6, 0.1)).xxx, cSky[4].rgb, 0.35);
     col = lerp(col, saturate(foamSky * 1.7 + cDiffuseLin.rgb * 0.4 + 0.015), cover * cWaves2.w);
     // Aetheria: white water on the roller's crest once it stands tall enough (same shape as the vertex shader's)
-    float crest = 0.5 + 0.5 * sin(dot(iWorld.xy, float2(0.0566, 0.0566)) - cRoll.y);
+    float crest = 0.5 + 0.5 * sin(dot(iWorld.xy, float2(0.0565643, 0.0565907)) - cRoll.y);
     crest *= crest;
     crest *= crest;
-    crest *= 0.65 + 0.35 * sin(dot(iWorld.xy, float2(-0.02, 0.02)));
-    float cu = saturate((length(iWorld.xy - cRollAt.xy) - cRoll.z) * cRoll.w);
-    float cap = saturate((crest - 0.62) * 3.0) * saturate(cRoll.x * 0.5 - 0.9) * (1.0 - cu);
+    crest *= 0.65 + 0.35 * sin(dot(iWorld.xy, float2(-0.0199730, 0.0199856)) + cRollAt.z);
+    float cap = saturate((crest - 0.62) * 3.0) * saturate(iPlace.w * 0.5 - 0.9);
     col = lerp(col, saturate(foamSky * 1.7 + cDiffuseLin.rgb * 0.4 + 0.015), cap * (0.3 + 0.7 * lace));
     float dbg = cSky[0].w;
     if (dbg > 0.5) {
@@ -751,13 +763,27 @@ float4 cFog          : register(c4);
 float4 cModelView[4] : register(c5);
 float4 cSwell        : register(c58);  // Aetheria (SeaSwell.h), as in the procedural water's vertex shader
 float4 cSwellPhase   : register(c59);
-float4 cSwellEye     : register(c60);  // xyz = camera, w = beach run-up phase (radians), under 0 = off
-float4 cSwellRoll    : register(c61);  // x = the roller's phase, y = its height in yards
+float4 cSwellEye     : register(c60);  // xy = the strength grid's first node, z = 1 / its spacing
+                                     // w = beach run-up phase (radians), under 0 = off
+float4 cSwellRoll    : register(c61);  // x = the roller's phase, y = its height in yards (0 = none)
+float4 cSeaCells[64] : register(c62);  // the sea's strength at the corners of the grid's 8 x 8 cells
+
+// how much of the swell there is at a world point: everyone's sea has the same strength at the same place
+float SeaStrength(float2 p)
+{
+    float u = saturate((length(p - cSwell.xy) - cSwellPhase.w) * cSwell.w);
+    float2 g = clamp((p - cSwellEye.xy) * cSwellEye.z, 0.0, 7.999);
+    float2 cell = floor(g);
+    float2 f = g - cell;
+    f = f * f * (3.0 - 2.0 * f);
+    float4 corner = cSeaCells[(int)(cell.x * 8.0 + cell.y)];
+    float2 side = lerp(corner.xy, corner.zw, f.x);
+    return lerp(side.x, side.y, f.y) * (1.0 - u * u * (3.0 - 2.0 * u)) * cSwell.z;
+}
 
 // the open-sea swell at a world point, yards: the same sum the ships ride
 float Swell(float2 p)
 {
-    float u = saturate((length(p - cSwell.xy) - cSwellPhase.w) * cSwell.w);
     float h = 1.5 * sin(dot(p, float2(0.0295695, 0.0295927)) - cSwellPhase.x)
             + 0.7 * sin(dot(p, float2(0.0127952, 0.0727896)) - cSwellPhase.y)
             + 0.2 * sin(dot(p, float2(0.1430881, -0.0436878)) - cSwellPhase.z);
@@ -765,9 +791,7 @@ float Swell(float2 p)
     crest *= crest;
     crest *= crest;
     float along = 0.65 + 0.35 * sin(dot(p, float2(-0.0199730, 0.0199856)) + cSwellRoll.z);
-    h = (h * cSwell.z + cSwellRoll.y * (crest * along - 0.18)) * (1.0 - u * u * (3.0 - 2.0 * u));
-    float limit = max(cSwellEye.z - 0.6, 0.0) + length(p - cSwellEye.xy) * 0.1;
-    return cSwellEye.z >= 0.0 ? min(h, limit) : h;
+    return (h + cSwellRoll.y * (crest * along - 0.18)) * SeaStrength(p);
 }
 
 
@@ -781,11 +805,11 @@ float4 cSpecular     : register(c36);  // w = exponent
 float4 cLights[9]    : register(c37);  // three lights: place, colour, falloff. cSwellRoll.w = how many are on
 
 void main(float4 iPos : POSITION0, float3 iNormal : NORMAL0, float4 iColor : COLOR0, float4 iUv0 : TEXCOORD0,
-float4 iUv1 : TEXCOORD1, out float4 oPos : POSITION0, out float3 oWorld : TEXCOORD3, out float4 oColor : COLOR0,
+float4 iUv1 : TEXCOORD1, out float4 oPos : POSITION0, out float4 oWorld : TEXCOORD3, out float4 oColor : COLOR0,
 out float4 oSpec : COLOR1, out float2 oUv0 : TEXCOORD0, out float2 oUv1 : TEXCOORD1, out float oFog : FOG,
 out float3 oSwell : TEXCOORD5)
 #else
-void main(float4 iPos : POSITION0, out float4 oPos : POSITION0, out float3 oWorld : TEXCOORD3, out float4 oView : TEXCOORD7,
+void main(float4 iPos : POSITION0, out float4 oPos : POSITION0, out float4 oWorld : TEXCOORD3, out float4 oView : TEXCOORD7,
 out float oFog : FOG, out float3 oSwell : TEXCOORD5)
 #endif
 {
@@ -802,7 +826,7 @@ out float oFog : FOG, out float3 oSwell : TEXCOORD5)
     c = v.z * cProj[2] + c;
     oPos = v.w * cProj[3] + c;
     oFog = min(pow(max(v.z * cFog.x + cFog.y, 0.0), cFog.z), 1.0);
-    oWorld = iPos.xyz;
+    oWorld = float4(iPos.xyz, SeaStrength(iPos.xy) * cSwellRoll.y);   // w = the roller's height here
 #if HD_STOCK
     float3 up = iNormal - float3(oSwell.xy, 0.0);
     float3 n = normalize(up.x * cModelView[0].xyz + up.y * cModelView[1].xyz + up.z * cModelView[2].xyz);
@@ -906,8 +930,9 @@ float3 DecodeN(float2 t)
 #if HD_ORIGINAL
 
 float4 main(float3 iT : TEXCOORD4, float3 iB : TEXCOORD5, float3 iN : TEXCOORD6, float4 iUvA : TEXCOORD0,
-            float4 iUvB : TEXCOORD1, float4 iUvC : TEXCOORD2, float3 iWorld : TEXCOORD3, float iFog : FOG) : COLOR0
+            float4 iUvB : TEXCOORD1, float4 iUvC : TEXCOORD2, float4 iPlace : TEXCOORD3, float iFog : FOG) : COLOR0
 {
+    float3 iWorld = iPlace.xyz;
     float4 a0 = tex2D(bumpA, iUvA.xy);
     float4 a1 = tex2D(bumpA, iUvA.wz);
     float4 b0 = tex2D(bumpB, iUvB.xy);
@@ -1288,9 +1313,10 @@ R"HLSL(    float a = saturate(tex2D(lakeTex, uv).a * 2.5 - 1.375);
 }
 
 float4 mainPbr(float3 iT : TEXCOORD4, float3 iB : TEXCOORD5, float3 iN : TEXCOORD6, float4 iUvA : TEXCOORD0,
-            float4 iUvB : TEXCOORD1, float4 iUvC : TEXCOORD2, float3 iWorld : TEXCOORD3, float4 iView : TEXCOORD7,
+            float4 iUvB : TEXCOORD1, float4 iUvC : TEXCOORD2, float4 iPlace : TEXCOORD3, float4 iView : TEXCOORD7,
             float iFog : FOG) : COLOR0
 {
+    float3 iWorld = iPlace.xyz;
     // Vulkan: no VPOS in the translator; the pixel is where its view position lands on the screen
     float2 uv = ScreenUv(iView.xyz);
     float2 vpos = uv / cScreen.xy - 0.5;
@@ -1409,8 +1435,8 @@ float4 mainPbr(float3 iT : TEXCOORD4, float3 iB : TEXCOORD5, float3 iN : TEXCOOR
 // colours, shallow to deep) are the body colour like on the procedural water. Everything else is ForeverWater() above.
 float4 cLakeShallow : register(c42);  // HD: the game's shallow water colour (gamma), w unused
 float4 cLakeDeep    : register(c43);  // HD: the game's deep water colour (gamma)
-float4 cRoll        : register(c44);  // Aetheria: x = roller height (yards), y = its phase, z = fade start, w = 1 / width
-float4 cRollAt      : register(c45);  // Aetheria: xy = the player the swell fades around
+float4 cRoll        : register(c44);  // Aetheria: y = the roller's phase
+float4 cRollAt      : register(c45);  // Aetheria: z = the phase along its crest
 // Aetheria: the nearest eight ships (SeaSwell::HullShape), six rows each: place (xy = it, zw = heading), span (x = first
 // station, y = 1 / spacing, z = centre y, w = 1 + speed, 0 = none), plane (drawn height above sea level, slope along,
 // slope across, w = half width at the water), then the deck's half width at 12 stations
@@ -1458,11 +1484,12 @@ sampler2D stockRamp : register(s0);
 sampler2D stockLake : register(s1);
 
 float4 main(float4 iColor : COLOR0, float4 iSpec : COLOR1, float2 iUv0 : TEXCOORD0, float2 iUv1 : TEXCOORD1,
-            float3 iWorld : TEXCOORD3, float iFog : FOG, float3 iSwell : TEXCOORD5) : COLOR0
+            float4 iPlace : TEXCOORD3, float iFog : FOG, float3 iSwell : TEXCOORD5) : COLOR0
 #else
-float4 main(float3 iWorld : TEXCOORD3, float4 iView : TEXCOORD7, float iFog : FOG, float3 iSwell : TEXCOORD5) : COLOR0
+float4 main(float4 iPlace : TEXCOORD3, float4 iView : TEXCOORD7, float iFog : FOG, float3 iSwell : TEXCOORD5) : COLOR0
 #endif
 {
+    float3 iWorld = iPlace.xyz;
 )HLSL" R"HLSL(
     // Aetheria: no water inside a ship. Not while the ship stands clear of the water, or a hole would show under it.
     float inside = 0.0;
@@ -1598,8 +1625,7 @@ float4 main(float3 iWorld : TEXCOORD3, float4 iView : TEXCOORD7, float iFog : FO
     crest *= crest;
     crest *= crest;
     crest *= 0.65 + 0.35 * sin(dot(iWorld.xy, float2(-0.0199730, 0.0199856)) + cRollAt.z);
-    float cu = saturate((length(iWorld.xy - cRollAt.xy) - cRoll.z) * cRoll.w);
-    float cap = saturate((crest - 0.62) * 3.0) * saturate(cRoll.x * 0.5 - 0.9) * (1.0 - cu);
+    float cap = saturate((crest - 0.62) * 3.0) * saturate(iPlace.w * 0.5 - 0.9);
     col = lerp(col, saturate(foamSky * 1.7 + cDiffuseLin.rgb * 0.4 + 0.015), cap * (0.3 + 0.7 * lace));
     col = lerp(col, saturate(foamSky * 1.8 + cDiffuseLin.rgb * 0.5 + 0.05), made * (0.55 + 0.45 * froth));
     float dbg = cSky[0].w;

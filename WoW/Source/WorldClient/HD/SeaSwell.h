@@ -4,12 +4,15 @@
 // HdWaterShaders.h) and the ships ride it (ShipSwell.h), so both move together. Positions, collision, swimming and the
 // server stay at sea level.
 // Azeroth Remastered visuals with hdWater 1, and Lumenveil (a moving copy of Blizzard's sea, relit by Lumenveil's water).
-//   seaSwell        1 = the water surface moves (default 0)
-//   shipSwell       1 = ships move (default 0)
-//   shipSwellScale  swell size for both, 0 to 3 (default 1)
-// The swell is full within kFadeStart yards of the player and gone past kFadeEnd, and only while the player is in open
-// sea (ocean all round), so coasts, harbours, rivers and lakes stay still.
+//   seaSwell        1 = the water surface moves (default 1)
+//   shipSwell       1 = ships move (default 1)
+// Everything else is the server's: its clock, its size, its roller and its weather (.waves, mod-seamless-ocean), and the
+// strength of the sea is kept on a grid that lies still in the world. So it depends on the place and the time alone,
+// never on who looks, and all players see the same waves and the same ships on them.
+// Each player's swell is full within kFadeStart yards and gone past kFadeEnd. It is still wherever land is near, so
+// harbours, rivers and lakes stay as they are.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <unordered_map>
@@ -20,19 +23,20 @@
 #include "WoW/Source/WorldClient/DayNight__DNInfo.h"
 #include "WoW/Source/DB/DBClient/DBClient.h"
 #include "WoW/Source/DB/Rec/LiquidTypeRec.h"
+#include "WoW/Source/DB/Rec/MapRec.h"
 #include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
 #include "WoW/Source/Ui/Visuals.h"
 #include "WoW/Source/WorldClient/FrameTime.h"
 #include "WoW/Source/WorldClient/HD/HdWater.h"
 #include "WoW/Source/WorldClient/LivingWind.h"
-#include "WoW/Source/WorldClient/MapWeather.h"
+#include "WoW/Source/WorldClient/Map.h"
 #include "WoW/Source/WorldClient/OceanAtlas.h"
 #include "WoW/Source/WorldClient/StormFronts.h"
 #include "WoW/Source/WorldClient/World.h"
 
 namespace SeaSwell {
 
-constexpr float kFadeStart = 120.0f, kFadeEnd = 250.0f;
+constexpr float kFadeStart = 250.0f, kFadeEnd = 400.0f;
 constexpr int kWaves = 3;
 // Travel direction times wave number (radians a yard), height (yards at full strength), radians a second.
 // Long swells (150, 85 and 42 yards) so a hull rides them instead of being washed over.
@@ -52,6 +56,11 @@ constexpr float kRollHeight = 3.8f, kRollSpeed = 0.75f, kRollMean = 0.18f;
 constexpr int kHullStations = 12;
 constexpr int kHulls = 8; // the nearest ships get a dry inside and white water
 constexpr double kTile = 533.3333333, kWorldX = 151 * kTile, kWorldY = 168 * kTile;
+// The grid of the sea's strength around the player, past kFadeEnd on every side. Four nodes to a tile, so that they
+// are the same places on both sides of a map crossing.
+constexpr int kNodes = 9, kTileNodes = 4;
+constexpr float kSpacing = static_cast<float>(kTile / kTileNodes);
+constexpr float kDeep = 40.0f; // yards: deeper than any wave reaches
 
 // A hull near the player, so the water is not drawn inside it (HdWaterShaders.h). The longship sits at its own
 // waterline and waves climb its sides.
@@ -65,22 +74,35 @@ struct HullShape {
     float half[kHullStations] = {};     // half width of the deck at each station, yards
 };
 
+// What the server says the sea is like (.waves); this until it has.
+enum class Weather : uint8_t { Auto, Calm, Rough, Storm, Hurricane };
+struct Settings {
+    float size = 1.0f, roller = 1.0f;
+    Weather weather = Weather::Auto;
+};
+
+struct Node {
+    float depth = 0.0f;                 // yards of water over the highest ground near it, up to kDeep
+    float storm = 0.0f, great = 0.0f;   // 0..1 how much a storm has whipped the sea up, how much of that is a hurricane's
+};
+
 struct State {
     CVar* ships = nullptr;
     CVar* water = nullptr;
-    CVar* scale = nullptr;
-    CVar* roller = nullptr;
-    float roll = 0.0f, rollPhase = 0.0f; // yards of roller this frame (before the crest shape), its phase
-    uint32_t frameMs = 0, probeMs = 0;
-    bool seen = false, openSea = false;
-    float sea = 0.0f;       // 0..1, fades with the open sea
-    float size = 0.0f;      // multiplies kHeight this frame
-    float storm = 0.0f;     // 0..1, how much the weather overhead has whipped the sea up
-    float great = 0.0f;     // 0..1, how much of that is a hurricane's
+    Settings server;
+    float roll = 0.0f, rollPhase = 0.0f; // yards of roller where the strength is 1 (before the crest shape), its phase
+    uint32_t frameMs = 0, weatherMs = 0;
+    bool seen = false;
+    int firstX = 0, firstY = 0;         // the grid's first node in the shared world, in kSpacing
+    float gridX = 0.0f, gridY = 0.0f;   // where that is on this map
+    int probe = 0;                      // the node to look for land around next
+    Node want[kNodes * kNodes], node[kNodes * kNodes];
+    float strength[kNodes * kNodes] = {};   // multiplies kHeight at each node this frame
+    float size = 0.0f;      // the largest of them
+    float scale = 1.0f;     // the server's size, eased
     double atX = 0.0, atY = 0.0; // the player in the shared world, to tell a teleport from a map crossing
     float alongPhase = 0.0f;
     int farFrames = 0;            // frames the player has seemed far from where they were
-    float wind = 1.0f;      // the wind's share of the size, eased
     float x = 0.0f, y = 0.0f; // the player
     float phase[kWaves] = {};
     HullShape hulls[kHulls];
@@ -103,10 +125,8 @@ inline void Register() {
     State& s = Get();
     if (s.ships)
         return;
-    s.ships = CVar::Register("shipSwell", "Aetheria: 1 = ships move with the open sea (drawn only)", 0, "0", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
-    s.water = CVar::Register("seaSwell", "Aetheria: 1 = the open sea's surface rises and falls (drawn only)", 0, "0", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
-    s.scale = CVar::Register("shipSwellScale", "Aetheria: size of the sea swell, ships and water (0 to 3)", 0, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
-    s.roller = CVar::Register("seaRoller", "Aetheria: height of the tall rolling wave, 0 = none to 2", 0, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+    s.ships = CVar::Register("shipSwell", "Aetheria: 1 = ships move with the open sea (drawn only)", 0, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+    s.water = CVar::Register("seaSwell", "Aetheria: 1 = the open sea's surface rises and falls (drawn only)", 0, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
 }
 
 // The player asked for waves or for ships that ride them.
@@ -125,27 +145,89 @@ inline bool Moves() {
 inline bool ShipsOn() { Register(); return Get().ships && Get().ships->m_intValue != 0 && Moves(); }
 inline bool WaterOn() { Register(); return Get().water && Get().water->m_intValue != 0 && Moves(); }
 
-inline bool OceanAt(float x, float y) {
+// How deep the sea is at (x, y), yards. 0 on land, in lakes and rivers, and where the map is not loaded.
+inline float Depth(float x, float y) {
     C3Vector probe(x, y, -3.0f);
     int32_t type = 0;
-    float level = 0.0f;
-    if (!World::QueryLiquidStatus(&probe, &type, &level) || std::fabs(level) > 4.0f)
-        return false;
+    float level = 0.0f, ground = 0.0f;
+    CMapChunk* chunk = nullptr;
+    if (!CMap::QueryLiquidTerrain(&probe, &type, &level, 0) || std::fabs(level) > 4.0f)
+        return 0.0f;
     const LiquidTypeRec* rec = g_liquidTypeDB.GetRecord(type);
-    return rec && rec->m_soundBank == 1;
+    if (!rec || rec->m_soundBank != 1 || !CMap::LinkStaticEntityGetChunk(probe, &ground, &chunk))
+        return 0.0f;
+    return Clamp(level - ground, 0.0f, kDeep);
 }
 
-inline bool OpenSea(float x, float y) {
-    if (!OceanAt(x, y))
-        return false;
-    for (int ring = 1; ring <= 2; ++ring) {
-        for (int i = 0; i < 8; ++i) {
-            float a = i * 0.7853982f + ring * 0.39f;
-            if (!OceanAt(x + std::cos(a) * 70.0f * ring, y + std::sin(a) * 70.0f * ring))
-                return false;
+// The shallowest place within a node of (x, y). The waves there are kept low enough never to bare the seabed.
+inline float Shallowest(float x, float y) {
+    float depth = kDeep;
+    for (int i = -4; i <= 4; ++i)
+        for (int j = -4; j <= 4 && depth > 0.0f; ++j)
+            depth = std::min(depth, Depth(x + i * kSpacing / 4.0f, y + j * kSpacing / 4.0f));
+    return depth;
+}
+
+inline float Ease(float from, float to, float step) { return from + Clamp(to - from, -step, step); }
+
+inline void Probe(State& s, int n) {
+    s.want[n].depth = Shallowest(s.gridX + (n / kNodes) * kSpacing, s.gridY + (n % kNodes) * kSpacing);
+}
+
+// The storms over each node (their rain, or their wind where the rain is light). A drizzle does nothing. They come from
+// Storms.h as they are for everyone: not what this player's weather sliders or stormTest make of them.
+inline void Storms(State& s, double t) {
+    static std::vector<::Storms::Storm> s_storms;
+    s_storms.clear();
+    const int map = static_cast<int>(ClntObjMgrGetMapID());
+    const MapRec* rec = g_mapDB.GetRecord(map);
+    if (s.server.weather == Weather::Auto && rec && rec->m_instanceType == 0)
+        ::Storms::Collect(map, LivingWind::PrevailingHeading(map), 1.0f, t, s.x, s.y, 2200.0, s_storms);
+    for (int n = 0; n < kNodes * kNodes; ++n) {
+        const double x = s.gridX + (n / kNodes) * kSpacing, y = s.gridY + (n % kNodes) * kSpacing;
+        const ::Storms::Local here = ::Storms::At(s_storms, t, x, y);
+        const float rain = Clamp((::Storms::Intensity(here) - 0.35f) / 0.5f, 0.0f, 1.0f);
+        const float gale = Clamp((here.gale - 0.1f) / 0.6f, 0.0f, 1.0f);
+        float great = s.server.weather == Weather::Hurricane ? 1.0f : 0.0f;
+        for (const ::Storms::Storm& storm : s_storms)
+            if (storm.eye > 0.0f)
+                great = std::max(great, storm.life * (1.0f - ::Storms::Smooth(0.5f, 1.0f,
+                    static_cast<float>(std::hypot(storm.x - x, storm.y - y)) / storm.radius)));
+        s.want[n].storm = s.server.weather >= Weather::Storm ? 1.0f : std::max(rain, gale);
+        s.want[n].great = great;
+    }
+}
+
+// Lays the grid around the player. What is already known moves along with it.
+inline void MoveGrid(State& s, double ox, double oy, bool jumped) {
+    const int x = static_cast<int>(std::lround((s.x - ox) / kSpacing)) - kNodes / 2;
+    const int y = static_cast<int>(std::lround((s.y - oy) / kSpacing)) - kNodes / 2;
+    const int dx = static_cast<int>(std::remainder(static_cast<double>(x - s.firstX), kWorldX / kSpacing));
+    const int dy = static_cast<int>(std::remainder(static_cast<double>(y - s.firstY), kWorldY / kSpacing));
+    s.firstX = x;
+    s.firstY = y;
+    s.gridX = static_cast<float>(ox + x * static_cast<double>(kSpacing));
+    s.gridY = static_cast<float>(oy + y * static_cast<double>(kSpacing));
+    if (!jumped && !dx && !dy)
+        return;
+    Node want[kNodes * kNodes], node[kNodes * kNodes];
+    std::copy(std::begin(s.want), std::end(s.want), want);
+    std::copy(std::begin(s.node), std::end(s.node), node);
+    bool fresh[kNodes * kNodes];
+    for (int n = 0; n < kNodes * kNodes; ++n) {
+        const int i = n / kNodes + dx, j = n % kNodes + dy;
+        fresh[n] = jumped || i < 0 || i >= kNodes || j < 0 || j >= kNodes;
+        if (fresh[n]) {
+            Probe(s, n);
+        } else {
+            s.want[n] = want[i * kNodes + j];
+            s.node[n] = node[i * kNodes + j];
         }
     }
-    return true;
+    Storms(s, StormFronts::Clock());
+    for (int n = 0; n < kNodes * kNodes; ++n)
+        if (fresh[n])
+            s.node[n] = s.want[n];
 }
 
 // Once a frame (later calls in the frame do nothing). Main thread.
@@ -177,45 +259,44 @@ inline void Update() {
     }
     if (dt < 0.0f || dt > 0.5f)
         dt = 0.0f; // a hitch or a minimised window: the sea carries on as it was
-    if (!s.seen || jumped) {
-        s.sea = 0.0f;
-        s.storm = 0.0f;
-        s.great = 0.0f;
-        s.wind = 1.0f;
-        s.probeMs = now - 1000;
+    jumped = jumped || !s.seen;
+    if (jumped)
         dt = 0.0f;
-    }
     s.seen = true;
     s.frameMs = now;
-    if (now - s.probeMs >= 1000) {
-        s.openSea = OpenSea(s.x, s.y);
-        s.probeMs = now;
+
+    // The server's clock, so that everyone sees the same waves.
+    const double t = StormFronts::Clock();
+    MoveGrid(s, ox, oy, jumped);
+    for (int i = 0; i < 2; ++i) { // the whole grid in under a second: the land may not have been loaded before
+        s.probe = (s.probe + 1) % (kNodes * kNodes);
+        Probe(s, s.probe);
     }
-    const float target = s.openSea ? 1.0f : 0.0f;
-    s.sea += Clamp(target - s.sea, -dt * 0.2f, dt * 0.2f);
+    if (now - s.weatherMs >= 1000) {
+        Storms(s, t);
+        s.weatherMs = now;
+    }
 
     // Swells come and go over minutes: light most of the time, a bigger set now and then.
-    // The server's clock, so that everyone sees the same waves (to about a second).
-    const double t = StormFronts::Clock();
     float set = Clamp((static_cast<float>(std::sin(t * 0.0757) + 0.6 * std::sin(t * 0.0459 + 1.3))) * 1.25f, 0.0f, 1.0f);
-    set = set * set * (3.0f - 2.0f * set);
-    // A storm overhead (its rain, or its wind where the rain is light) keeps the sea rough and makes it bigger. A
-    // drizzle does nothing. It builds over about a minute and dies down over about two.
-    const float weather = World::s_weather ? World::s_weather->m_intensity : 0.0f;
-    const float rain = Clamp((weather - 0.35f) / 0.5f, 0.0f, 1.0f);
-    const float gale = Clamp((LivingWind::Gale() - 0.1f) / 0.6f, 0.0f, 1.0f);
-    constexpr float kBuild = 1.0f / 60.0f, kEase = 1.0f / 120.0f; // a second, of the whole way
-    s.storm += Clamp((rain > gale ? rain : gale) - s.storm, -dt * kEase, dt * kBuild);
-    set = set > s.storm ? set : s.storm;
-    s.great += Clamp(StormFronts::Here().great - s.great, -dt * kEase, dt * kBuild);
-    const float blowing = LivingWind::Active() ? Clamp(0.8f + LivingWind::Strength() * 0.5f, 0.8f, 1.3f) : 1.0f;
-    s.wind += Clamp(blowing - s.wind, -dt * 0.01f, dt * 0.015f);
-    const float scale = Clamp(s.scale ? s.scale->m_floatValue : 1.0f, 0.0f, 3.0f);
-    s.size = s.sea * scale * (0.45f + 0.55f * set) * s.wind * (1.0f + 0.55f * s.storm) *
-        (1.0f + kHurricane * s.great); // calm, rough sets, storms, hurricanes
+    set = s.server.weather == Weather::Auto ? set * set * (3.0f - 2.0f * set) : (s.server.weather == Weather::Calm ? 0.0f : 1.0f);
+    s.scale = jumped ? s.server.size : Ease(s.scale, s.server.size, dt * 0.3f);
+    // Yards a strength of 1 can take the water down, every swell at its lowest at once.
+    const float trough = kHeight[0] + kHeight[1] + kHeight[2] + kRollHeight * s.server.roller * kRollMean;
+    s.size = 0.0f;
+    for (int n = 0; n < kNodes * kNodes; ++n) {
+        Node& at = s.node[n];
+        at.depth = Ease(at.depth, s.want[n].depth, dt * 5.0f);
+        at.storm = Ease(at.storm, s.want[n].storm, dt * 0.1f);
+        at.great = Ease(at.great, s.want[n].great, dt * 0.1f);
+        const float weather = (0.45f + 0.55f * std::max(set, at.storm)) * (1.0f + 0.55f * at.storm) *
+            (1.0f + kHurricane * at.great); // calm, rough sets, storms, hurricanes
+        s.strength[n] = std::min(s.scale * weather, at.depth / trough);
+        s.size = std::max(s.size, s.strength[n]);
+    }
     for (int i = 0; i < kWaves; ++i)
         s.phase[i] = static_cast<float>(std::fmod(t * kSpeed[i] + kX[i] * ox + kY[i] * oy, 6.283185307179586));
-    s.roll = s.size * kRollHeight * Clamp(s.roller ? s.roller->m_floatValue : 1.0f, 0.0f, 2.0f);
+    s.roll = kRollHeight * s.server.roller;
     s.rollPhase = static_cast<float>(std::fmod(t * kRollSpeed + kRollX * ox + kRollY * oy, 6.283185307179586));
     s.alongPhase = static_cast<float>(std::fmod(kAlongX * ox - kAlongY * oy, 6.283185307179586));
 }
@@ -243,6 +324,15 @@ inline bool Find(uint64_t guid, C44Matrix& out) {
     return true;
 }
 
+// The server's word on the sea, and its clock (SMSG_ESTERIA_SEAMLESS_TRANSFER, mode 3).
+inline void FromServer(uint64_t unixMs, float size, float roller, uint8_t weather) {
+    StormFronts::ServerTimeMs(unixMs);
+    Settings& to = Get().server;
+    to.size = Clamp(size, 0.0f, 3.0f);
+    to.roller = Clamp(roller, 0.0f, 2.0f);
+    to.weather = weather <= static_cast<uint8_t>(Weather::Hurricane) ? static_cast<Weather>(weather) : Weather::Auto;
+}
+
 inline float Fade(float x, float y) {
     const State& s = Get();
     const float d = std::sqrt((x - s.x) * (x - s.x) + (y - s.y) * (y - s.y));
@@ -250,16 +340,30 @@ inline float Fade(float x, float y) {
     return 1.0f - u * u * (3.0f - 2.0f * u);
 }
 
+// How much of the swell there is at (x, y). The water shaders read the grid the same way.
+inline float Strength(float x, float y) {
+    const State& s = Get();
+    const float gx = Clamp((x - s.gridX) / kSpacing, 0.0f, kNodes - 1.001f), gy = Clamp((y - s.gridY) / kSpacing, 0.0f, kNodes - 1.001f);
+    const int i = static_cast<int>(gx), j = static_cast<int>(gy);
+    const float u = gx - i, v = gy - j, fx = u * u * (3.0f - 2.0f * u), fy = v * v * (3.0f - 2.0f * v);
+    const float* at = &s.strength[i * kNodes + j];
+    const float low = at[0] + (at[1] - at[0]) * fy, high = at[kNodes] + (at[kNodes + 1] - at[kNodes]) * fy;
+    return (low + (high - low) * fx) * Fade(x, y);
+}
+
 // The furthest the water can be drawn from sea level, yards: what is off screen when flat may not be now. In steps of
 // 4 so a still view keeps its cached visibility.
 inline float Reach() {
     const State& s = Get();
-    return s.size > 0.0f && WaterOn() ? 4.0f * std::ceil((s.size * (kHeight[0] + kHeight[1] + kHeight[2]) + s.roll) / 4.0f) : 0.0f;
+    return s.size > 0.0f && WaterOn() ? 4.0f * std::ceil(s.size * (kHeight[0] + kHeight[1] + kHeight[2] + s.roll) / 4.0f) : 0.0f;
 }
 
 // Height of the swell above sea level at (x, y), yards. The water shader computes the same sum.
 inline float Height(float x, float y) {
     const State& s = Get();
+    const float strength = Strength(x, y);
+    if (strength <= 0.0f)
+        return 0.0f;
     float h = 0.0f;
     for (int i = 0; i < kWaves; ++i)
         h += kHeight[i] * std::sin(kX[i] * x + kY[i] * y - s.phase[i]);
@@ -267,7 +371,7 @@ inline float Height(float x, float y) {
     crest *= crest;
     crest *= crest;
     const float along = 0.65f + 0.35f * std::sin(kAlongY * y - kAlongX * x + s.alongPhase);
-    return (h * s.size + s.roll * (crest * along - kRollMean)) * Fade(x, y);
+    return (h + s.roll * (crest * along - kRollMean)) * strength;
 }
 
 } // namespace SeaSwell

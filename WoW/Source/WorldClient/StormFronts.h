@@ -56,6 +56,8 @@ bool ServerWeather(uint32_t type, float intensity);
 void WorldLeft();
 // The server's clock, unix seconds, as it comes with a packet.
 void ServerTime(uint32_t unixSeconds);
+// The same in milliseconds (mod-seamless-ocean, every ten seconds): near enough for every player's waves to agree.
+void ServerTimeMs(uint64_t unixMs);
 // This frame's, for the renderer; null when there are none to draw.
 const View* Current();
 

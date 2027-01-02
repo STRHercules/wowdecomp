@@ -125,9 +125,10 @@ float4 main(float2 vpos : VPOS) : COLOR0
     [branch] if (cSea[0].z > 0)
     {
         float2 p = CameraPositionWorld().xy + s.relative.xy;
-        float h = SeaHeight(p);
-        float2 swell = float2(SeaHeight(p + float2(0.5, 0)) - h, SeaHeight(p + float2(0, 0.5)) - h) * 2;
-        slope += swell * SeaShare(CameraPositionWorld().z + s.relative.z, h);
+        float strength = SeaStrength(p);
+        float h = SeaHeight(p, strength);
+        float2 swell = float2(SeaHeight(p + float2(0.5, 0), strength) - h, SeaHeight(p + float2(0, 0.5), strength) - h) * 2;
+        slope += swell * SeaShare(CameraPositionWorld().z + s.relative.z, h, strength);
     }
     return float4(slope, roughness, 1);
 }

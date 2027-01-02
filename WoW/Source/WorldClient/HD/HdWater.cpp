@@ -420,9 +420,9 @@ namespace {
     }
 }
 
-// c58 to c61 = the open-sea swell. Ocean only; rivers, lakes and indoor water stay flat.
+// c58 to c125 = the open-sea swell. Ocean only; rivers, lakes and indoor water stay flat.
 static void SetSwell(bool ocean, float beach, float lights = 0.0f) {
-    float c[16] = {};
+    float c[(4 + 64) * 4] = {};
     c[11] = -1.0f;   // no beach run-up
     if (ocean && beach > 0.0f) {
         const float cycles = static_cast<float>(OsGetAsyncTimeMs() % kTimeWrapMs) * 0.0001f;   // the shader's t * 0.1
@@ -431,16 +431,21 @@ static void SetSwell(bool ocean, float beach, float lights = 0.0f) {
     SeaSwell::Update();
     const SeaSwell::State& sea = SeaSwell::Get();
     if (ocean && SeaSwell::WaterOn()) {
-        c[0] = sea.x; c[1] = sea.y; c[2] = sea.size; c[3] = 1.0f / (SeaSwell::kFadeEnd - SeaSwell::kFadeStart);
+        c[0] = sea.x; c[1] = sea.y; c[2] = 1.0f; c[3] = 1.0f / (SeaSwell::kFadeEnd - SeaSwell::kFadeStart);
         for (int32_t i = 0; i < SeaSwell::kWaves; i++) c[4 + i] = sea.phase[i];
         c[7] = SeaSwell::kFadeStart;
         c[12] = sea.rollPhase;
         c[13] = sea.roll;
         c[14] = sea.alongPhase;
-        c[10] = -1.0f; // no height cap by the camera: the camera is kept above the water instead (Camera.cpp)
+        c[8] = sea.gridX; c[9] = sea.gridY; c[10] = 1.0f / SeaSwell::kSpacing;
+        for (int32_t n = 0; n < 64; n++) {
+            const float* at = &sea.strength[n / 8 * SeaSwell::kNodes + n % 8];
+            float* cell = &c[(4 + n) * 4];
+            cell[0] = at[0]; cell[1] = at[1]; cell[2] = at[SeaSwell::kNodes]; cell[3] = at[SeaSwell::kNodes + 1];
+        }
     }
     c[15] = lights;
-    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 58, c, 4);
+    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 58, c, ocean ? 4 + 64 : 4);
 }
 
 // The insides of the nearest eight ships, six rows each, where the sea is not drawn (a row of zeros: none).
@@ -482,13 +487,15 @@ static void BeginLumenveil() {
     RenderWake(GxEffects::Get());
     LumenveilSea out = {};
     const bool wake = SeaSwell::ShipsOn() && s_wakeValid;
-    const float swell[4][4] = {
-        { sea.x, sea.y, sea.size * moves, 1.0f / (SeaSwell::kFadeEnd - SeaSwell::kFadeStart) },
+    const float swell[5][4] = {
+        { sea.x, sea.y, moves, 1.0f / (SeaSwell::kFadeEnd - SeaSwell::kFadeStart) },
         { sea.phase[0], sea.phase[1], sea.phase[2], SeaSwell::kFadeStart },
-        { sea.rollPhase, sea.roll * moves, sea.alongPhase, static_cast<float>(OsGetAsyncTimeMs() % kTimeWrapMs) * 0.001f },
+        { sea.rollPhase, sea.roll, sea.alongPhase, static_cast<float>(OsGetAsyncTimeMs() % kTimeWrapMs) * 0.001f },
         { -s_wake.originX, -s_wake.originY, 1.0f / (ShipWake::kSize * ShipWake::kTexel), wake ? 1.0f : 0.0f },
+        { sea.gridX, sea.gridY, 1.0f / SeaSwell::kSpacing, 0.0f },
     };
     memcpy(out.swell, swell, sizeof(swell));
+    memcpy(out.nodes, sea.strength, sizeof(sea.strength));
     if (SeaSwell::ShipsOn()) FillHulls(&out.hulls[0][0]);
     out.wake = wake ? s_wakeTex : nullptr;
     Lumenveil::SetSea(out);
@@ -523,7 +530,7 @@ static bool BindLumenveil(Liquid::CMaterialSettings* settings, CGxShader* client
 
 void HD::RegisterWaterCVars() {
     if (s_mode) return;
-    SeaSwell::Register();         // seaSwell, shipSwell, shipSwellScale
+    SeaSwell::Register();         // seaSwell, shipSwell
     s_mode = OptionCVars::Register("hdWater", "HD: 1 = WoW Forever PBR water, 2 = our shaders with the 3.3.5 look (test), 0 = Blizzard water", "1");
     s_debug = CVar::Register("hdWaterDebug", "HD: 1 = water depth, 2 = scattering, 3 = reflections, 4 = foam, 5 = roughness, 6 = world depth, 7 = world under the water (test views)", 0, "0", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
     s_body = CVar::Register("hdWaterBody", "HD: strength of the water's own colour, 1 = Forever", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
@@ -719,9 +726,8 @@ static bool BindWater(Liquid::CMaterialSettings* settings, CGxShader* clientVert
     float roller[8] = {};
     if (!interior && (s_lastPbr == 1250 || s_lastPbr == 1296) && SeaSwell::WaterOn()) {
         const SeaSwell::State& sea = SeaSwell::Get();
-        roller[0] = sea.roll; roller[1] = sea.rollPhase; roller[2] = SeaSwell::kFadeStart;
-        roller[3] = 1.0f / (SeaSwell::kFadeEnd - SeaSwell::kFadeStart);
-        roller[4] = sea.x; roller[5] = sea.y; roller[6] = sea.alongPhase;
+        roller[1] = sea.rollPhase;
+        roller[6] = sea.alongPhase;
     }
     g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 44, roller, 2);
     // c46..c93: the insides of the nearest eight ships, six rows each, where the sea is not drawn (a row of zeros: none)

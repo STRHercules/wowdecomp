@@ -62,7 +62,8 @@ float4 main(float2 vpos : VPOS) : COLOR0
         return 0;
     WaterSurface s = ReadGeometry(pixel);
     float2 p = CameraPositionWorld().xy + s.relative.xy;
-    float share = SeaShare(CameraPositionWorld().z + s.relative.z, SeaHeight(p));
+    float strength = SeaStrength(p);
+    float share = SeaShare(CameraPositionWorld().z + s.relative.z, SeaHeight(p, strength), strength);
     [branch] if (share <= 0)
         return 0;
     float t = cSea[2].w;
@@ -78,8 +79,7 @@ float4 main(float2 vpos : VPOS) : COLOR0
     crest *= crest;
     crest *= crest;
     crest *= 0.65 + 0.35 * sin(dot(p, float2(-0.0199730, 0.0199856)) + cSea[2].z);
-    float away = saturate((length(p - cSea[0].xy) - cSea[1].w) * cSea[0].w);
-    float cap = saturate((crest - 0.62) * 3) * saturate(cSea[2].y * 0.5 - 0.9) * (1 - away);
+    float cap = saturate((crest - 0.62) * 3) * saturate(cSea[2].y * strength * 0.5 - 0.9);
     [branch] if (made + trail.r + trail.g + cap <= 0.01)
         return 0;
 

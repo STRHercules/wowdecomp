@@ -2,7 +2,7 @@
 
 // Aetheria: ship motion on the open sea, drawn only. A player or pirate hull, and everything drawn on it, rides the swell
 // of SeaSwell.h (rise, pitch, roll) and leans into turns. Positions, collision, movement and the server never see it.
-// Switches: shipSwell, seaSwell, shipSwellScale (SeaSwell.h). Include from Unit_C.cpp only, after its includes.
+// Switches: shipSwell, seaSwell (SeaSwell.h). Include from Unit_C.cpp only, after its includes.
 
 #include <cmath>
 #include <cstring>
@@ -235,7 +235,7 @@ inline bool Delta(CGUnit_C* ship, C44Matrix& out) {
             xh += dx * dh;
             yh += dy * dh;
         }
-        const float open = SeaSwell::Get().sea * SeaSwell::Fade(p.x, p.y);
+        const bool afloat = std::fabs(p.z) < 4.0f; // on the sea, not on a river or in a dock above it
         // A positive turn about Y puts the bow down. Small waves tilt it in full; a hurricane's ease off toward about
         // 46 degrees of pitch and 37 of roll, so that it lies along the wave and never goes over.
         constexpr float kPitch = 0.80f, kRoll = 0.65f;
@@ -263,7 +263,7 @@ inline bool Delta(CGUnit_C* ship, C44Matrix& out) {
             }
         }
         const float pitch = m.pose[1];
-        const float roll = m.pose[2] + m.lean * open;
+        const float roll = m.pose[2] + (afloat ? m.lean : 0.0f);
         const float slopeAlong = std::tan(-pitch), slopeAcross = std::tan(roll);
         // A hull floats: where the water under any part of the deck would stand more than a yard and a half over its
         // waterline, it is carried up (quickly), and settles back once the crest has passed (slowly).
@@ -272,10 +272,10 @@ inline bool Delta(CGUnit_C* ship, C44Matrix& out) {
             const float stands = s_water[i] - (m.pose[0] + slopeAlong * s_over[i].x + slopeAcross * s_over[i].y);
             over = stands > over ? stands : over;
         }
-        const float need = over > 1.5f ? (over - 1.5f) * Clamp(open, 0.0f, 1.0f) : 0.0f;
+        const float need = over > 1.5f ? over - 1.5f : 0.0f;
         m.lift += (need - m.lift) * Clamp(dt * (need > m.lift ? 4.0f : 1.0f), 0.0f, 1.0f);
         const float heave = m.pose[0] + m.lift;
-        m.moving = open > 0.0f;
+        m.moving = afloat;
 
         C44Matrix frame = C44Matrix::RotationAroundZ(facing);
         frame.d0 = p.x;

@@ -53,6 +53,7 @@ namespace {
     double s_testFrom = 0.0;
     int32_t s_testKind = 0;
     double s_clock = 0.0;               // the server's clock less the steady one's; 0: not told yet
+    bool s_fine = false;                // and told to the millisecond
     int64_t s_slot = 0;                 // the last slot of strokes looked at
     double s_climateAt = -1.0e9;
     float s_air = 15.0f, s_humidity = 0.5f;
@@ -297,7 +298,16 @@ bool StormFronts::OpenAir(int32_t map) {
 const StormFronts::Weather& StormFronts::Here() { return s_here; }
 
 void StormFronts::ServerTime(uint32_t unixSeconds) {
-    if (unixSeconds) s_clock = static_cast<double>(unixSeconds) - Steady();
+    const double clock = static_cast<double>(unixSeconds) - Steady();
+    if (unixSeconds && std::fabs(clock - s_clock) > 2.0) s_clock = clock;      // within that it may be the finer one below
+}
+
+// A packet can only be late, so the one that puts the clock furthest ahead is nearest the truth. It gives way a little
+// each time, as the two clocks may drift apart.
+void StormFronts::ServerTimeMs(uint64_t unixMs) {
+    const double clock = static_cast<double>(unixMs) * 0.001 - Steady(), kept = s_clock - 0.002;
+    s_clock = s_fine && std::fabs(clock - kept) < 2.0 ? std::max(clock, kept) : clock;
+    s_fine = true;
 }
 
 bool StormFronts::ServerWeather(uint32_t type, float intensity) {

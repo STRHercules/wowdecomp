@@ -110,6 +110,7 @@
 #include "WoW/Source/WorldClient/Map.h"
 #include "WoW/Source/WorldClient/MapWeather.h"
 #include "WoW/Source/WorldClient/shadow.h"
+#include "WoW/Source/WorldClient/HD/SeaSwell.h"
 #include "WoW/Source/WorldClient/World.h"
 #include "WoW/Source/WorldClient/WorldParam.h"
 #include "WoW/Source/WowServices/PatchFiles.h"
@@ -1332,6 +1333,19 @@ static int32_t Packet_SMSG_ESTERIA_SEAMLESS_TRANSFER(void* param, NETMESSAGE msg
     msg->Get(mapId);
     msg->Get(mode);
     msg->Get(keepCount);
+
+    if (mode == 3) {    // no transfer: the realm's waves (SeaSwell.h)
+        uint64_t unixMs = 0;
+        float size = 0.0f, roller = 0.0f;
+        uint8_t weather = 0;
+        msg->Get(unixMs);
+        msg->Get(size);
+        msg->Get(roller);
+        msg->Get(weather);
+        if (msg->IsRead()) SeaSwell::FromServer(unixMs, size, roller, weather);
+        return 1;
+    }
+
     s_seamlessKeep.resize(keepCount);
 
     for (uint64_t& guid : s_seamlessKeep) {
