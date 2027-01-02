@@ -47,8 +47,8 @@ inline C3Vector Start(CGUnit_C* caster, CGObject_C* target) {
 
     struct Port { float x, left, right, z; };
     static constexpr Port forsaken[] = {{-0.2f,9.1f,13.4f,4.05f},{9.2f,11.3f,13.1f,4.05f},{18.6f,10.2f,13.6f,4.05f}};
-    static constexpr Port alliance[] = {{-3.46f,8.3f,8.3f,2.65f},{-0.3f,8.2f,8.3f,2.61f},
-        {2.87f,8,8,2.6f},{5.82f,7.8f,7.8f,2.63f}};
+    static constexpr Port alliance[] = {{3.46f,8.3f,8.3f,2.65f},{0.3f,8.3f,8.2f,2.61f},
+        {-2.87f,8,8,2.6f},{-5.82f,7.8f,7.8f,2.63f}};
     static constexpr Port pirate[] = {{-11.4f,8.8f,8.4f,1.4f},{-3.5f,9.6f,9.6f,1.56f},
         {1.5f,9.65f,9.65f,2.49f},{5.73f,10.5f,10.5f,2.39f}};
     C3Vector p = LocalTarget(caster, target);

@@ -8,6 +8,8 @@ inline C44Matrix ShipArt(uint32_t entry) {
     C44Matrix frame;
     frame.Identity();
     switch (entry) {
+    case 9610056: // Redwake Privateer, the same art
+    case 9610011: frame.RotateAroundZ(3.141592654f); break;
     case 9610061: frame.d2 = 0.60f; break;
     case 9610062: frame.RotateAroundZ(1.570796327f); break;
     case 9610064: frame.d2 = 0.35f; break;
