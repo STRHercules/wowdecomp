@@ -73,6 +73,7 @@ HLSL = [
     ("vf_water_reflect.hlsl", "kPsWaterReflect", "frag", {}),
     ("vf_water_memory.hlsl", "kPsWaterMemory", "frag", {}),
     ("vf_water_lamps.hlsl", "kPsWaterLamps", "frag", {}),
+    ("vf_water_foam.hlsl", "kPsWaterFoam", "frag", {}),   # not in Lumenveil
     ("vf_wet_surfaces.hlsl", "kPsWetReflection", "frag", {"REFLECTION_PASS": 1}),
     ("vf_reflection_blur.hlsl", "kPsReflectionBlur", "frag", {}),
     ("vf_wet_surfaces.hlsl", "kPsWetSurfaces", "frag", {}),
@@ -156,6 +157,10 @@ def translate(source, stage, defines):
         text += "    return WAVE_OUTPUT == 0 ? moments.first : (WAVE_OUTPUT == 1 ? moments.second : moments.third);\n}\n"
 
     text = REGISTER_CONSTANT.sub(take, text)
+    # A constant left behind would sit in a buffer nobody binds, and the GPU would read whatever is there.
+    missed = re.search(r"^.*:\s*register\(c\d+\).*$", text, re.M)
+    if missed:
+        sys.exit(f"{source}: constant not understood (is there a comment after it?): {missed.group(0)}")
     text = REGISTER_SAMPLER.sub(lambda m: f"{m.group(1)}{m.group(2)}: register(s{m.group(3)}, space0)", text)
 
     if stage == "vert":

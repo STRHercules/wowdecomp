@@ -90,6 +90,10 @@ namespace {
     constexpr float kGlintCellShare = 0.02f;
     constexpr uint32_t kWaterLampRegister = 30;
     constexpr uint32_t kWaterLampStage = 7;
+    constexpr uint32_t kWaterSeaRegister = 80;      // LumenveilSea::swell. Rows 68 to 179 are free: others keep constants there between passes
+    constexpr uint32_t kWaterHullRegister = 88;
+    constexpr uint32_t kWaterFoamRegister = 85;
+    constexpr uint32_t kWaterWakeStage = 3;
     constexpr uint32_t kWaterSceneBeforeStage = 2;
     constexpr uint32_t kWaterMemoryRegister = 24;
     constexpr float kWaterMemoryForgetYards = 200.0f;
@@ -512,6 +516,10 @@ bool LumenveilRenderer::EnsurePrograms() {
     if (!m_wetReflectionProgram || !m_reflectionBlurProgram || !m_wetProgram) {
         m_wetProgram = nullptr;
         VF_LOG_ERROR("wet surface shader creation failed; no wet or shiny surfaces");
+    }
+    m_waterFoamProgram = program(kPsWaterFoam, sizeof kPsWaterFoam, "Lumenveil water foam");
+    if (!m_waterFoamProgram) {
+        VF_LOG_ERROR("water foam shader creation failed; no white water on the moving sea");
     }
     m_waterLampProgram = program(kPsWaterLamps, sizeof kPsWaterLamps, "Lumenveil water lamps");
     if (!m_waterLampProgram) {
@@ -1824,7 +1832,7 @@ bool LumenveilRenderer::CaptureWaterBefore(GxEffects::Device* device, const D3DV
 }
 
 bool LumenveilRenderer::DrawWater(GxEffects::Device* device, GxEffects::Texture* depthBefore, GxEffects::Texture* depthAfter, const FrameInputs& in,
-                                  const Config& cfg) {
+                                  const Config& cfg, const LumenveilSea* sea, bool stockFog) {
     const bool before = m_waterBeforeFresh && device == m_device;
     m_waterBeforeFresh = false;
     if (!before) {
@@ -1918,6 +1926,9 @@ bool LumenveilRenderer::DrawWater(GxEffects::Device* device, GxEffects::Texture*
     }
     SetConstants(kWaterRippleRegister, ripples.ripples, 1);
     SetConstants(kWaterRippleRegister + 1, ripples.reach, 1);
+    // Not in Lumenveil: the open sea's swell (all zeros: level water).
+    const LumenveilSea still = {};
+    SetConstants(kWaterSeaRegister, &(sea ? sea : &still)->swell[0][0], 4);
     GxEffects::Texture* slopes = m_waterSlopes;
     if (waves && EnsureWaterSlopeTarget(targetW, targetH)) {
         for (int lookup = 0; lookup < kWaterWaveLookups; ++lookup) {
@@ -1975,6 +1986,19 @@ bool LumenveilRenderer::DrawWater(GxEffects::Device* device, GxEffects::Texture*
         Bind(4, terrainMap && terrain.uvPerYard > 0.0f ? m_terrainTexture : nullptr, !m_terrainFallback);
         Bind(kWaterMemoryStage, memory ? m_waterMemory[m_waterMemoryIndex] : nullptr, false);
         drawn = DrawFullscreen() && drawn;
+    }
+    // Not in Lumenveil: the ships' wakes and splashes and the breaking crests, over the reflections.
+    if (drawn && sea && m_waterFoamProgram) {
+        float light[3];
+        SceneLight(in, light);
+        const Float4 foam = { light[0], light[1], light[2], stockFog ? 1.0f : 0.0f };
+        SetConstants(kWaterFoamRegister, &foam.x, 1);
+        SetConstants(kWaterHullRegister, &sea->hulls[0][0], 48);
+        m_state.program = m_waterFoamProgram;
+        m_state.blend = GxEffects::Blend::Premultiplied;
+        Bind(kWaterWakeStage, sea->wake, true);
+        drawn = DrawFullscreen() && drawn;
+        Bind(kWaterWakeStage, m_waterScene[1], false);
     }
     // The lamps and lit windows of the last frame's table, mirrored on the water, added over the reflections.
     if (drawn && m_waterLampProgram && !m_waterLampFailed && cfg.waterGlitter > 0.0f && WaterLampsCurrent(m_waterLampRecords, in)) {

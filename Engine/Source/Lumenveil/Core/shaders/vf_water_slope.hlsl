@@ -1,6 +1,7 @@
 #include "vf_common.hlsli"
 #include "vf_water_surface.hlsli"
 #include "vf_water_rings.hlsli"
+#include "vf_water_sea.hlsli"
 
 float4 cWaveLookup[7] : register(c16);
 float4 cWaveTurns : register(c23);
@@ -120,5 +121,13 @@ float4 main(float2 vpos : VPOS) : COLOR0
     float3 rings = WaterRings(s.relative, dx, dy);
     slope += rings.xy;
     roughness += rings.z;
+    // Not in Lumenveil: the open sea's swell tilts the surface.
+    [branch] if (cSea[0].z > 0)
+    {
+        float2 p = CameraPositionWorld().xy + s.relative.xy;
+        float h = SeaHeight(p);
+        float2 swell = float2(SeaHeight(p + float2(0.5, 0)) - h, SeaHeight(p + float2(0, 0.5)) - h) * 2;
+        slope += swell * SeaShare(CameraPositionWorld().z + s.relative.z, h);
+    }
     return float4(slope, roughness, 1);
 }

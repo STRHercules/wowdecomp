@@ -13,6 +13,8 @@
 //
 // The ported parts live in Core/ (see Core/README.md); this file and Lumenveil.cpp replace the mod's hooks.cpp and
 // dllmain.cpp.
+struct LumenveilSea;
+
 class Lumenveil {
     public:
     // At client start: the cvars, the log, the settings and the zone looks.
@@ -28,6 +30,8 @@ class Lumenveil {
     // Before each liquid instance is drawn: magma (lava and slime) is left as the client draws it, depth writes included.
     static void LiquidInstance(bool magma);
     static void LiquidEnd();
+    // During the liquid pass: the open sea moves (Sea.h).
+    static void SetSea(const LumenveilSea& sea);
     static void WorldDone();
     static void FrameEnd();
 };

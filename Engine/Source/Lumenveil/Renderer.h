@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "Engine/Source/Gx/GxEffects.h"
+#include "Engine/Source/Lumenveil/Sea.h"
 
 // Not in the original 3.3.5a binary. Lumenveil's fog over GxEffects: the fog and sun and moon shaft parts of the mod's
 // Renderer (engine/src/renderer.cpp, RenderPasses), with its passes, constants and texture stages as the mod set them.
@@ -52,7 +53,9 @@ class LumenveilRenderer {
     // depth; Lumenveil::LiquidBegin forces the writes, so the depth after the liquids has the surface and the depth
     // before has what lies under it. CaptureWaterBefore at the start of the liquid pass, DrawWater at its end.
     bool CaptureWaterBefore(GxEffects::Device* device, const D3DVIEWPORT9& vp);
-    bool DrawWater(GxEffects::Device* device, GxEffects::Texture* depthBefore, GxEffects::Texture* depthAfter, const FrameInputs& in, const Config& cfg);
+    // sea: the moving open sea, or null. stockFog: the client's own fog is on the scene.
+    bool DrawWater(GxEffects::Device* device, GxEffects::Texture* depthBefore, GxEffects::Texture* depthAfter, const FrameInputs& in, const Config& cfg,
+                   const LumenveilSea* sea, bool stockFog);
     bool EnsureWaterRainTable();
     bool FillWaterRippleTable(const WaterRippleConstants& ripples);
     bool EnsureWaterMemory();
@@ -288,6 +291,7 @@ class LumenveilRenderer {
     float m_wetLampTiles[4] = {};
     bool m_waterKnown = false;   // the water was drawn this frame: m_waterDepthBefore tells where
     GxEffects::Texture* m_waterDepthBefore = nullptr;
+    GxEffects::Program* m_waterFoamProgram = nullptr;   // not in Lumenveil: white water on a moving sea
     GxEffects::Program* m_waterLampProgram = nullptr;
     GxEffects::Texture* m_waterLampTable = nullptr;   // 64 x 3 RGBA32F: the last frame's lamps and lit windows, as the water sees them
     WaterLampRecords m_waterLampRecords = {};

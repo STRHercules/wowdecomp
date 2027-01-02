@@ -34,6 +34,8 @@ void RegisterWaterCVars();
 // CWorldScene::RenderLiquidPass, before the liquids are drawn: linear world depth and a copy of the world image.
 // cameraInLiquid keeps Blizzard's water.
 void WaterBeginLiquidPass(bool cameraInLiquid);
+// Lumenveil: the moving copy of Blizzard's sea can be drawn. Until then nothing moves, or ships would rock on a flat sea.
+bool WaterSwellReady();
 void WaterEndLiquidPass();
 
 // Liquid::CMaterialProcWater::Render, instead of binding its two shaders (inside its RsPush, after its constants):

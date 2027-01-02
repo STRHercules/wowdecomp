@@ -771,8 +771,23 @@ float Swell(float2 p)
 }
 
 
+#if HD_STOCK
+// Blizzard's look for Lumenveil: vsLiquidWater.bls rewritten from its bytecode, its surface lifted by the swell.
+float4 cTex[8]       : register(c9);   // texture matrices 0 and 1
+float4 cSunDir       : register(c33);  // view space, the way the light travels
+float4 cAmbient      : register(c34);
+float4 cDiffuse      : register(c35);
+float4 cSpecular     : register(c36);  // w = exponent
+float4 cLights[9]    : register(c37);  // three lights: place, colour, falloff. cSwellRoll.w = how many are on
+
+void main(float4 iPos : POSITION0, float3 iNormal : NORMAL0, float4 iColor : COLOR0, float4 iUv0 : TEXCOORD0,
+float4 iUv1 : TEXCOORD1, out float4 oPos : POSITION0, out float3 oWorld : TEXCOORD3, out float4 oColor : COLOR0,
+out float4 oSpec : COLOR1, out float2 oUv0 : TEXCOORD0, out float2 oUv1 : TEXCOORD1, out float oFog : FOG,
+out float3 oSwell : TEXCOORD5)
+#else
 void main(float4 iPos : POSITION0, out float4 oPos : POSITION0, out float3 oWorld : TEXCOORD3, out float4 oView : TEXCOORD7,
 out float oFog : FOG, out float3 oSwell : TEXCOORD5)
+#endif
 {
     float4 v = iPos.y * cModelView[1];
     v = iPos.x * cModelView[0] + v;
@@ -788,7 +803,25 @@ out float oFog : FOG, out float3 oSwell : TEXCOORD5)
     oPos = v.w * cProj[3] + c;
     oFog = min(pow(max(v.z * cFog.x + cFog.y, 0.0), cFog.z), 1.0);
     oWorld = iPos.xyz;
+#if HD_STOCK
+    float3 up = iNormal - float3(oSwell.xy, 0.0);
+    float3 n = normalize(up.x * cModelView[0].xyz + up.y * cModelView[1].xyz + up.z * cModelView[2].xyz);
+    float3 light = cDiffuse.rgb * saturate(dot(-cSunDir.xyz, n)) + cAmbient.rgb;
+    [unroll] for (int i = 0; i < 3; i++) {
+        float3 to = cLights[i * 3].xyz - v.xyz;
+        float d = max(length(to), 0.0001);
+        float3 fall = cLights[i * 3 + 2].xyz;
+        float on = step(i + 0.5, cSwellRoll.w);
+        light += on * saturate(dot(to / d, n)) * cLights[i * 3 + 1].rgb / max(fall.x + fall.y * d + fall.z * d * d, 0.0001);
+    }
+    oColor = float4(light, 1.0) * iColor;
+    float shine = pow(max(dot(-normalize(normalize(v.xyz) + cSunDir.xyz), n), 0.0), cSpecular.w);
+    oSpec = float4(shine * cSpecular.rgb, 1.0);
+    oUv1 = iUv0.x * cTex[0].xy + iUv0.y * cTex[1].xy + cTex[3].xy;
+    oUv0 = iUv1.x * cTex[4].xy + iUv1.y * cTex[5].xy + cTex[7].xy;
+#else
     oView = float4(v.xyz, 0.0);
+#endif
 }
 )HLSL";
 
@@ -1419,7 +1452,16 @@ float2 LakeSlope(float2 p, float t)
     return S;
 }
 
+#if HD_STOCK
+// Blizzard's look for Lumenveil: psLiquidWater.bls and its version without highlights (cRollAt.w = 0)
+sampler2D stockRamp : register(s0);
+sampler2D stockLake : register(s1);
+
+float4 main(float4 iColor : COLOR0, float4 iSpec : COLOR1, float2 iUv0 : TEXCOORD0, float2 iUv1 : TEXCOORD1,
+            float3 iWorld : TEXCOORD3, float iFog : FOG, float3 iSwell : TEXCOORD5) : COLOR0
+#else
 float4 main(float3 iWorld : TEXCOORD3, float4 iView : TEXCOORD7, float iFog : FOG, float3 iSwell : TEXCOORD5) : COLOR0
+#endif
 {
 )HLSL" R"HLSL(
     // Aetheria: no water inside a ship. Not while the ship stands clear of the water, or a hole would show under it.
@@ -1439,6 +1481,12 @@ float4 main(float3 iWorld : TEXCOORD3, float4 iView : TEXCOORD7, float iFog : FO
         }
     }
     clip(0.5 - inside);
+#if HD_STOCK
+    float4 ramp = tex2D(stockRamp, iUv0);
+    float4 lake = tex2D(stockLake, iUv1);
+    float3 water = iColor.rgb * ramp.rgb + lake.rgb + (0.25 + iSpec.rgb) * lake.a * cRollAt.w;
+    return float4(lerp(cFogColor.rgb, water, iFog), iColor.a * ramp.a);
+#else
     float2 uv = ScreenUv(iView.xyz);
     float2 vpos = uv / cScreen.xy - 0.5;
     gJitter = frac(52.9829189 * frac(dot(vpos, float2(0.06711056, 0.00583715))));
@@ -1569,6 +1617,7 @@ float4 main(float3 iWorld : TEXCOORD3, float4 iView : TEXCOORD7, float iFog : FO
         return float4(saturate(outG), 1.0);
     }
     return float4(lerp(cFogColor.rgb, outG, iFog), 1.0);
+#endif
 }
 
 #endif

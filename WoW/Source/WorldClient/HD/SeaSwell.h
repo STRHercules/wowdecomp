@@ -3,7 +3,7 @@
 // Aetheria: one swell field for the open sea, drawn only. The water's vertex shader lifts the surface by it (HdWater.cpp,
 // HdWaterShaders.h) and the ships ride it (ShipSwell.h), so both move together. Positions, collision, swimming and the
 // server stay at sea level.
-// Azeroth Remastered visuals with hdWater 1 only.
+// Azeroth Remastered visuals with hdWater 1, and Lumenveil (a moving copy of Blizzard's sea, relit by Lumenveil's water).
 //   seaSwell        1 = the water surface moves (default 0)
 //   shipSwell       1 = ships move (default 0)
 //   shipSwellScale  swell size for both, 0 to 3 (default 1)
@@ -23,6 +23,7 @@
 #include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
 #include "WoW/Source/Ui/Visuals.h"
 #include "WoW/Source/WorldClient/FrameTime.h"
+#include "WoW/Source/WorldClient/HD/HdWater.h"
 #include "WoW/Source/WorldClient/LivingWind.h"
 #include "WoW/Source/WorldClient/MapWeather.h"
 #include "WoW/Source/WorldClient/OceanAtlas.h"
@@ -108,8 +109,15 @@ inline void Register() {
     s.roller = CVar::Register("seaRoller", "Aetheria: height of the tall rolling wave, 0 = none to 2", 0, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
 }
 
-// Only Azeroth Remastered's own water (HdWater.cpp, hdWater 1) can move: ships would rock over Lumenveil's flat sea.
+// The player asked for waves or for ships that ride them.
+inline bool Wanted() {
+    Register();
+    return (Get().ships && Get().ships->m_intValue != 0) || (Get().water && Get().water->m_intValue != 0);
+}
+
+// Only water that HdWater.cpp draws can move: ships would rock over a flat sea.
 inline bool Moves() {
+    if (Visuals::Current() == Visuals::Lumenveil) return HD::WaterSwellReady();
     static CVar* s_hdWater = nullptr;
     if (!s_hdWater) s_hdWater = CVar::LookupRegistered("hdWater");
     return Visuals::Current() == Visuals::AzerothRemastered && s_hdWater && s_hdWater->m_intValue == 1;

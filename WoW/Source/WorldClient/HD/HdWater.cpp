@@ -23,6 +23,8 @@
 #include "Engine/Source/Gx/CGxDevice/CGxShader.h"
 #include "Engine/Source/Gx/GxEffects.h"
 #include "Engine/Source/Gx/Types.h"
+#include "Engine/Source/Lumenveil/Lumenveil.h"
+#include "Engine/Source/Lumenveil/Sea.h"
 #include "Engine/Source/Os/TimeManager.h"
 #include "WoW/Source/LiquidSystem/Liquid.h"
 #include "WoW/Source/Ui/OptionCVars.h"
@@ -47,9 +49,9 @@ namespace {
     const int32_t kConstCount = 26;
 
     enum { StateIdle, StateCompiling, StateReady, StateFailed };
-    enum { Sh_VS, Sh_PS, Sh_PS335, Sh_LakeVS, Sh_LakePS, Sh_PSFft, Sh_LakePSFft, Sh_Count };
-    const char* const kName[Sh_Count] = { "HdWater:VS", "HdWater:PS", "HdWater:PS335", "HdWater:LakeVS", "HdWater:LakePS", "HdWater:PSFft", "HdWater:LakePSFft" };
-    const char* const kFile[Sh_Count] = { "HdWater-VS", "HdWater-PS", "HdWater-PS335", "HdWater-LakeVS", "HdWater-LakePS", "HdWater-PSFft", "HdWater-LakePSFft" };
+    enum { Sh_VS, Sh_PS, Sh_PS335, Sh_LakeVS, Sh_LakePS, Sh_PSFft, Sh_LakePSFft, Sh_StockVS, Sh_StockPS, Sh_Count };
+    const char* const kName[Sh_Count] = { "HdWater:VS", "HdWater:PS", "HdWater:PS335", "HdWater:LakeVS", "HdWater:LakePS", "HdWater:PSFft", "HdWater:LakePSFft", "HdWater:StockVS", "HdWater:StockPS" };
+    const char* const kFile[Sh_Count] = { "HdWater-VS", "HdWater-PS", "HdWater-PS335", "HdWater-LakeVS", "HdWater-LakePS", "HdWater-PSFft", "HdWater-LakePSFft", "HdWater-StockVS", "HdWater-StockPS" };
 
     typedef HRESULT(WINAPI* D3DCompileFn)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob**, ID3DBlob**);
 
@@ -152,7 +154,7 @@ namespace {
         return v < lo ? lo : (v > hi ? hi : v);
     }
 
-    // Compile thread: the three shaders, all or nothing.
+    // Compile thread: the shaders, all or nothing.
     void CompileAll() {
         ULONGLONG start = GetTickCount64();
         HMODULE module = LoadLibraryA("d3dcompiler_47.dll");
@@ -162,7 +164,7 @@ namespace {
             s_state.store(StateFailed);
             return;
         }
-        struct Job { const char* source; const char* profile; const char* original; const char* fft; };
+        struct Job { const char* source; const char* profile; const char* original; const char* fft; const char* stock = nullptr; };
         const Job jobs[Sh_Count] = {
             { HdWaterShaders::kVertexShader, "vs_3_0", nullptr, nullptr },
             { HdWaterShaders::kPixelShader, "ps_3_0", "0", nullptr },
@@ -171,9 +173,11 @@ namespace {
             { HdWaterShaders::kLakePixelShader, "ps_3_0", "0", nullptr },
             { HdWaterShaders::kPixelShader, "ps_3_0", "0", "1" },      // FFT waves and ripples (hdWaterWaves 1)
             { HdWaterShaders::kLakePixelShader, "ps_3_0", "0", "1" },
+            { HdWaterShaders::kLakeVertexShader, "vs_3_0", "0", "0", "1" },   // Lumenveil's moving sea
+            { HdWaterShaders::kLakePixelShader, "ps_3_0", "0", "0", "1" },
         };
         for (int32_t i = 0; i < Sh_Count; i++) {
-            D3D_SHADER_MACRO macros[3] = {};
+            D3D_SHADER_MACRO macros[4] = {};
             if (jobs[i].original) {
                 macros[0].Name = "HD_ORIGINAL";
                 macros[0].Definition = jobs[i].original;
@@ -181,6 +185,10 @@ namespace {
             if (jobs[i].fft) {
                 macros[1].Name = "HD_FFT";
                 macros[1].Definition = jobs[i].fft;
+            }
+            if (jobs[i].stock) {
+                macros[2].Name = "HD_STOCK";
+                macros[2].Definition = jobs[i].stock;
             }
             ID3DBlob* code = nullptr;
             ID3DBlob* errors = nullptr;
@@ -254,7 +262,7 @@ namespace {
         }
         CGxShader* made[Sh_Count] = {};
         for (int32_t i = 0; i < Sh_Count; i++) {
-            EGxShTarget target = i == Sh_VS || i == Sh_LakeVS ? GxSh_Vertex : GxSh_Pixel;
+            EGxShTarget target = i == Sh_VS || i == Sh_LakeVS || i == Sh_StockVS ? GxSh_Vertex : GxSh_Pixel;
             CGxShader* shader = g_theGxDevicePtr->m_shaderList[target].Ptr(kName[i]);
             if (!shader) {
                 shader = g_theGxDevicePtr->m_shaderList[target].New(kName[i], 0, 0);
@@ -412,6 +420,107 @@ namespace {
     }
 }
 
+// c58 to c61 = the open-sea swell. Ocean only; rivers, lakes and indoor water stay flat.
+static void SetSwell(bool ocean, float beach, float lights = 0.0f) {
+    float c[16] = {};
+    c[11] = -1.0f;   // no beach run-up
+    if (ocean && beach > 0.0f) {
+        const float cycles = static_cast<float>(OsGetAsyncTimeMs() % kTimeWrapMs) * 0.0001f;   // the shader's t * 0.1
+        c[11] = (cycles - floorf(cycles)) * 6.2831853f;
+    }
+    SeaSwell::Update();
+    const SeaSwell::State& sea = SeaSwell::Get();
+    if (ocean && SeaSwell::WaterOn()) {
+        c[0] = sea.x; c[1] = sea.y; c[2] = sea.size; c[3] = 1.0f / (SeaSwell::kFadeEnd - SeaSwell::kFadeStart);
+        for (int32_t i = 0; i < SeaSwell::kWaves; i++) c[4 + i] = sea.phase[i];
+        c[7] = SeaSwell::kFadeStart;
+        c[12] = sea.rollPhase;
+        c[13] = sea.roll;
+        c[14] = sea.alongPhase;
+        c[10] = -1.0f; // no height cap by the camera: the camera is kept above the water instead (Camera.cpp)
+    }
+    c[15] = lights;
+    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 58, c, 4);
+}
+
+// The insides of the nearest eight ships, six rows each, where the sea is not drawn (a row of zeros: none).
+static void FillHulls(float* hulls) {
+    for (int32_t i = 0; i < SeaSwell::kHulls; i++) {
+        const SeaSwell::HullShape& shape = SeaSwell::Get().hulls[i];
+        if (!shape.frameMs || FrameTime::s_curTimeMs - shape.frameMs > 250) continue;
+        float* at = &hulls[i * 24];
+        memcpy(at, shape.place, sizeof(shape.place));
+        memcpy(at + 4, shape.span, sizeof(shape.span));
+        memcpy(at + 8, shape.plane, sizeof(shape.plane));
+        memcpy(at + 12, shape.half, sizeof(shape.half));
+    }
+}
+
+bool HD::WaterSwellReady() {
+    return s_shaders[Sh_Count - 1] != nullptr;
+}
+
+// The sea moves here, or ships ride it and need their insides dry and their wakes (also by a coast, where it lies flat).
+static bool SeaNeedsUs() {
+    return SeaSwell::ShipsOn() || (SeaSwell::WaterOn() && SeaSwell::Get().size > 0.0f);
+}
+
+// Lumenveil: Blizzard's sea drawn with our shaders, so that it can move. Lumenveil's own water passes then relight it,
+// and get the swell here for its slope and the white water.
+static void BeginLumenveil() {
+    if (!SeaSwell::Wanted()) { SetInfo("off"); return; }
+    StartCompile();
+    const int32_t state = s_state.load();
+    if (state == StateFailed) { SetInfo(s_threadInfo); return; }
+    if (state != StateReady) { SetInfo("compiling (flat sea until done)"); return; }
+    if (!EnsureShaders()) return;
+    SetInfo("Lumenveil: the sea can move");
+    SeaSwell::Update();
+    const SeaSwell::State& sea = SeaSwell::Get();
+    if (!SeaNeedsUs()) return;
+    const float moves = SeaSwell::WaterOn() ? 1.0f : 0.0f;
+    RenderWake(GxEffects::Get());
+    LumenveilSea out = {};
+    const bool wake = SeaSwell::ShipsOn() && s_wakeValid;
+    const float swell[4][4] = {
+        { sea.x, sea.y, sea.size * moves, 1.0f / (SeaSwell::kFadeEnd - SeaSwell::kFadeStart) },
+        { sea.phase[0], sea.phase[1], sea.phase[2], SeaSwell::kFadeStart },
+        { sea.rollPhase, sea.roll * moves, sea.alongPhase, static_cast<float>(OsGetAsyncTimeMs() % kTimeWrapMs) * 0.001f },
+        { -s_wake.originX, -s_wake.originY, 1.0f / (ShipWake::kSize * ShipWake::kTexel), wake ? 1.0f : 0.0f },
+    };
+    memcpy(out.swell, swell, sizeof(swell));
+    if (SeaSwell::ShipsOn()) FillHulls(&out.hulls[0][0]);
+    out.wake = wake ? s_wakeTex : nullptr;
+    Lumenveil::SetSea(out);
+}
+
+// Binds them for one draw of the sea. Any other water stays Blizzard's.
+static bool BindLumenveil(Liquid::CMaterialSettings* settings, CGxShader* clientVertex, CGxShader* clientPixel, bool lake) {
+    if (!settings || !SeaNeedsUs()) return false;
+    bool interior = false;
+    TypeFor(settings, &interior);
+    if (interior || (s_lastPbr != 1250 && s_lastPbr != 1296)) return false;
+    if (!lake) {
+        SetSwell(true, 0.0f);
+        g_theGxDevicePtr->RsSet(GxRs_VertexShader, s_shaders[Sh_VS]);
+        g_theGxDevicePtr->RsSet(GxRs_PixelShader, s_shaders[Sh_PS335]);
+        return true;
+    }
+    const bool shiny = clientPixel == Liquid::CMaterialWater::s_pixelShader;
+    CGxShader* const* permutations = shiny ? Liquid::CMaterialWater::s_vertexShaders : Liquid::CMaterialWaterNoSpec::s_vertexShaders;
+    int32_t lights = 0;
+    while (lights < 3 && permutations[lights] != clientVertex) lights++;
+    SetSwell(true, 0.0f, static_cast<float>(lights));
+    const float look[4] = { 0.0f, 0.0f, 0.0f, shiny ? 1.0f : 0.0f };
+    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 45, look, 1);
+    float hulls[SeaSwell::kHulls * 24] = {};
+    if (SeaSwell::ShipsOn()) FillHulls(hulls);
+    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 46, hulls, SeaSwell::kHulls * 6);
+    g_theGxDevicePtr->RsSet(GxRs_VertexShader, s_shaders[Sh_StockVS]);
+    g_theGxDevicePtr->RsSet(GxRs_PixelShader, s_shaders[Sh_StockPS]);
+    return true;
+}
+
 void HD::RegisterWaterCVars() {
     if (s_mode) return;
     SeaSwell::Register();         // seaSwell, shipSwell, shipSwellScale
@@ -435,6 +544,10 @@ void HD::WaterBeginLiquidPass(bool cameraInLiquid) {
     s_calls = 0;
     s_notModel3 = 0;
     memset(s_seen, 0, sizeof(s_seen));
+    if (Visuals::Current() == Visuals::Lumenveil) {
+        BeginLumenveil();
+        return;
+    }
     if (!s_mode || Mode() == 0 || Visuals::Current() != Visuals::AzerothRemastered) {
         SetInfo("off");
         return;
@@ -511,6 +624,7 @@ void HD::WaterEndLiquidPass() {
 static bool BindWater(Liquid::CMaterialSettings* settings, CGxShader* clientVertex, CGxShader* clientPixel, bool lake) {
     s_drawBound = false;
     s_calls++;
+    if (Visuals::Current() == Visuals::Lumenveil) return BindLumenveil(settings, clientVertex, clientPixel, lake);
     int32_t mode = s_mode ? Mode() : 0;
     if (mode == 0 || !settings || !s_shaders[Sh_VS] || Visuals::Current() != Visuals::AzerothRemastered) return false;
     // only over the shader model 3 code
@@ -521,33 +635,10 @@ static bool BindWater(Liquid::CMaterialSettings* settings, CGxShader* clientVert
         return false;
     }
 
-    // Aetheria: c58 to c60 = the open-sea swell. Ocean only; rivers, lakes and indoor water stay flat.
-    auto setSwell = [](bool ocean) {
-        float c[16] = {};   // c58..c61
-        c[11] = -1.0f;   // no beach run-up
-        float beach = s_beach ? Clamp(s_beach->m_floatValue, 0.0f, 1.0f) : 0.0f;
-        if (ocean && beach > 0.0f) {
-            const float cycles = static_cast<float>(OsGetAsyncTimeMs() % kTimeWrapMs) * 0.0001f;   // the shader's t * 0.1
-            c[11] = (cycles - floorf(cycles)) * 6.2831853f;
-        }
-        SeaSwell::Update();
-        const SeaSwell::State& sea = SeaSwell::Get();
-        if (ocean && SeaSwell::WaterOn()) {
-            c[0] = sea.x; c[1] = sea.y; c[2] = sea.size; c[3] = 1.0f / (SeaSwell::kFadeEnd - SeaSwell::kFadeStart);
-            for (int32_t i = 0; i < SeaSwell::kWaves; i++) c[4 + i] = sea.phase[i];
-            c[7] = SeaSwell::kFadeStart;
-            c[12] = sea.rollPhase;
-            c[13] = sea.roll;
-            c[14] = sea.alongPhase;
-            c[10] = -1.0f; // no height cap by the camera: the camera is kept above the water instead (Camera.cpp)
-        }
-        g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 58, c, 4);
-    };
-
     if (mode != 1) {
         if (lake) return false;  // hdWater 2 has no copy of the lake material's shaders
         // hdWater 2: our vertex shader and our copy of the 3.3.5 pixel shader, the client's constants and states
-        setSwell(false);
+        SetSwell(false, 0.0f);
         g_theGxDevicePtr->RsSet(GxRs_VertexShader, s_shaders[Sh_VS]);
         g_theGxDevicePtr->RsSet(GxRs_PixelShader, s_shaders[Sh_PS335]);
         return true;
@@ -556,7 +647,7 @@ static bool BindWater(Liquid::CMaterialSettings* settings, CGxShader* clientVert
 
     bool interior = false;
     const WaterType* type = TypeFor(settings, &interior);
-    setSwell(!interior && (s_lastPbr == 1250 || s_lastPbr == 1296));
+    SetSwell(!interior && (s_lastPbr == 1250 || s_lastPbr == 1296), s_beach ? Clamp(s_beach->m_floatValue, 0.0f, 1.0f) : 0.0f);
 
     // The donor's c12..c37 block (the pixel shader's header lists them)
     float c[kConstCount * 4];
@@ -636,15 +727,7 @@ static bool BindWater(Liquid::CMaterialSettings* settings, CGxShader* clientVert
     // c46..c93: the insides of the nearest eight ships, six rows each, where the sea is not drawn (a row of zeros: none)
     float hulls[SeaSwell::kHulls * 24] = {};
     if (!interior && (s_lastPbr == 1250 || s_lastPbr == 1296) && SeaSwell::ShipsOn()) {
-        for (int32_t i = 0; i < SeaSwell::kHulls; i++) {
-            const SeaSwell::HullShape& shape = SeaSwell::Get().hulls[i];
-            if (!shape.frameMs || FrameTime::s_curTimeMs - shape.frameMs > 250) continue;
-            float* at = &hulls[i * 24];
-            memcpy(at, shape.place, sizeof(shape.place));
-            memcpy(at + 4, shape.span, sizeof(shape.span));
-            memcpy(at + 8, shape.plane, sizeof(shape.plane));
-            memcpy(at + 12, shape.half, sizeof(shape.half));
-        }
+        FillHulls(hulls);
     }
     g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 46, hulls, SeaSwell::kHulls * 6);
     // c94, c95: where the wake map lies (uv = world * c94.x + c94.zw), and whether there is one

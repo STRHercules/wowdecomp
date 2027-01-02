@@ -1,6 +1,7 @@
 // Not in the original 3.3.5a binary. Lumenveil's controller: what the mod's hooks.cpp and dllmain.cpp did, called
 // from the client's world render instead of from patched call sites. See Lumenveil.h.
 #include "Engine/Source/Lumenveil/Lumenveil.h"
+#include "Engine/Source/Lumenveil/Sea.h"
 #include "Engine/Source/Lumenveil/OptionsPages.h"
 #include "Engine/Source/Lumenveil/Renderer.h"
 
@@ -85,6 +86,8 @@ namespace {
     };
 
     Passes s_passes;
+    LumenveilSea s_sea = {};
+    bool s_seaFresh = false;
     LumenveilRenderer s_renderer;
 
     bool Finite(const float* v, int count) {
@@ -473,9 +476,15 @@ void Lumenveil::OpaqueDone() {
     }
 }
 
+void Lumenveil::SetSea(const LumenveilSea& sea) {
+    s_sea = sea;
+    s_seaFresh = true;
+}
+
 // The client draws liquids without depth writes; with LiquidDepth the water surface writes its own, so the depth the
 // passes read after the liquids has the surface, and fog and the water see it at its own distance.
 void Lumenveil::LiquidBegin() {
+    s_seaFresh = false;
     s_passes.waterBeforeFresh = false;
     Config zoned;
     const Config& cfg = ZonedLook(GlobalConfig().Get(), GlobalZoneClimate().DensityFactor(), zoned);
@@ -517,7 +526,7 @@ void Lumenveil::LiquidEnd() {
                 in.fogStart = s_savedStockFog.start[engine::kFrameInputsFogGroup];
                 in.fogEnd = s_savedStockFog.end[engine::kFrameInputsFogGroup];
             }
-            s_renderer.DrawWater(device, s_passes.waterBefore, s_passes.occluder, in, look);
+            s_renderer.DrawWater(device, s_passes.waterBefore, s_passes.occluder, in, look, s_seaFresh ? &s_sea : nullptr, !s_stockFogPushed);
         }
     }
     s_passes.waterBeforeFresh = false;
