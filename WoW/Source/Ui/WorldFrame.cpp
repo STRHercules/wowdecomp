@@ -101,6 +101,7 @@
 #include "WoW/Source/WorldClient/HD/HdCamera.h"
 #include "WoW/Source/WorldClient/HD/HdContactShadow.h"
 #include "WoW/Source/WorldClient/HD/HdFireflies.h"
+#include "WoW/Source/WorldClient/HD/HdSpeedLines.h"
 #include "WoW/Source/WorldClient/HD/HdMist.h"
 #include "WoW/Source/WorldClient/HD/HdNature.h"
 #include "WoW/Source/WorldClient/HD/HdStorm.h"
@@ -1944,6 +1945,7 @@ void CGWorldFrame::OnWorldRender() {
     HD::Mist::World(Visuals::Lumenveil);
     HD::Nature::World(Visuals::Lumenveil);
     HD::Fireflies::World(Visuals::Lumenveil);
+    HD::SpeedLines::World(); // Aetheria: streaks in the air around a fast ship
     stage.Set(FrameBudget::Ffx);
     FFX::Finish();
     stage.Set(FrameBudget::Composite);

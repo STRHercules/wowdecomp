@@ -11,6 +11,7 @@
 #include "Engine/Source/Retail/Centaur.h"
 #include "Engine/Source/Retail/Ethereal.h"
 #include "Engine/Source/Retail/EtherealModel.h"
+#include "Engine/Source/Retail/ShipSailsPrepare.h"
 #include <CascLib.h>
 #include <algorithm>
 #include <atomic>
@@ -885,6 +886,7 @@ bool CascSource::Read(const char* name, std::vector<uint8_t>& bytes, std::string
             std::memset(&model->bytes[0x128], 0, 4);
         if (success && model->slimeGiant) success = SlimeGiant::PrepareModel(model->bytes, ref.id, error);
         if (success && model->centaur) success = Centaur::PrepareModel(model->bytes, ref.id, error);
+        if (success && s.kind == SourceKind::Retail) ShipSails::PrepareModel(model->bytes, ref.id); // Aetheria: furling sails
         if (success && model->ethereal && model->ethereal != Ethereal::Bodies[2])
             success = Ethereal::PrepareArmorModel(model->bytes, error);
         std::map<std::string, Reference> pending;
@@ -902,6 +904,7 @@ bool CascSource::Read(const char* name, std::vector<uint8_t>& bytes, std::string
             if (success && model->ethereal)
                 success = Ethereal::PrepareSkin(raw, model->ethereal == Ethereal::Bodies[2], error, &model->bytes);
             success = success && PrepareSkin(raw, model->bytes, error, model->character || model->files.skeleton != 0);
+            if (success) ShipSails::PrepareSkin(raw, model->bytes);
             char suffix[16];
             std::snprintf(suffix, sizeof(suffix), "%02u.skin", static_cast<unsigned>(i));
             pending.emplace(base + suffix, std::move(skin));
@@ -934,6 +937,7 @@ bool CascSource::Read(const char* name, std::vector<uint8_t>& bytes, std::string
         if (success && ref.owner->ethereal)
             success = Ethereal::PrepareSkin(bytes, ref.owner->ethereal == Ethereal::Bodies[2], error, &ref.owner->bytes);
         success = success && PrepareSkin(bytes, ref.owner->bytes, error, ref.owner->character || ref.owner->files.skeleton != 0);
+        if (success) ShipSails::PrepareSkin(bytes, ref.owner->bytes);
     } else if (ext == ".anim") {
         success = ref.owner ? (StripAnimationChunk(bytes, error) && ValidateAnimation(bytes, ref.owner->bytes, ref.animation, ref.variation, error)) :
             Failure(error, "Open the Retail model before its animation");

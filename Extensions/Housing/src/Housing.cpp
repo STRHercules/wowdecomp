@@ -34,6 +34,10 @@
 #include "Extensions/Foundation/src/ShipSurfaces.h"
 #include "WoW/Source/Object/ObjectClient/ShipArt.h"
 #include "WoW/Source/Object/ObjectClient/ShipShot.h"
+#include "WoW/Source/Object/ObjectClient/VehiclePassenger_C.h"
+#include "WoW/Source/DB/Rec/VehicleSeatRec.h"
+#include "WoW/Source/Object/ObjectClient/ShipWheel.h"
+#include "WoW/Source/Object/ObjectClient/ShipSails.h"
 #include "WoW/Source/Object/ObjectClient/Vehicle_C.h"
 #include "WoW/Source/Ui/GameUI.h"
 #include <algorithm>

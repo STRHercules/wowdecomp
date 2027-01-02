@@ -16,6 +16,8 @@
 #include "Engine/Source/Model2/WorldDoodads.h"
 #include "Engine/Source/Model2/ModelPreparation.h"
 #include "Engine/Source/Model2/M2Scene.h"
+#include "WoW/Source/Object/ObjectClient/ShipWheel.h"
+#include "WoW/Source/Object/ObjectClient/ShipSails.h"
 #include "Engine/Source/Retail/SourceContext.h"
 #include "Extensions/ASECM3/client/UnitWorldBinding.h"
 #include "Engine/Source/Base/ObjectAlloc.h"
@@ -2013,6 +2015,8 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
         }
     }
     stProfile.reset();
+    ShipWheel::ApplyBones(this->m_frameStamp); // Aetheria: helm wheels turn with their ships
+    ShipSails::ApplyBones(this->m_frameStamp); // Aetheria: furled and half sails
 
     // Not in the original: every root model animated this frame, on the main thread, before
     // lighting setup; skipped entirely when no ModelScript is registered.

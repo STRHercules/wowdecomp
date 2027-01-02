@@ -11,6 +11,7 @@
 #include "Extensions/Foundation/src/ShipSurfaces.h"
 #include "WoW/Source/Object/ObjectClient/ShipRig.h"
 #include "WoW/Source/WorldClient/HD/SeaSwell.h"
+#include "WoW/Source/WorldClient/HD/ShipWake.h"
 
 namespace ShipSwell {
 
@@ -18,7 +19,7 @@ struct Motion {
     uint32_t frameMs = 0;
     bool seen = false, moving = false;
     float lean = 0.0f, x = 0.0f, y = 0.0f, facing = 0.0f;
-    float speed = 0.0f, travel = 0.0f; // yards a second ahead, eased, and yards covered: for its white water
+    float speed = 0.0f; // yards a second ahead, eased: for its white water
     // The hull's own weight: where it is (height, pitch, roll) and how fast each is changing.
     float pose[3] = {}, rate[3] = {};
     float lift = 0.0f;  // extra height that keeps a crest from standing far over the hull
@@ -102,23 +103,53 @@ inline const SeaSwell::HullShape& Shape(uint32_t entry, const std::vector<DeckPo
         y0 = d.y < y0 ? d.y : y0;
         y1 = d.y > y1 ? d.y : y1;
     }
-    if (x1 - x0 < 1.0f || y1 < y0)
+    if (x1 - x0 < 1.0f)
         return shape;
+    if (y1 < y0) { // every deck rides too high to be washed: no cut-out, but the hull still makes white water
+        for (const DeckPoint& d : deck) {
+            y0 = d.y < y0 ? d.y : y0;
+            y1 = d.y > y1 ? d.y : y1;
+        }
+    }
     const float step = (x1 - x0) / (SeaSwell::kHullStations - 1);
+    const ShipSurfaceData mesh = ShipSurface(entry == kTestShip ? kLongboat : entry);
     for (int i = 0; i < SeaSwell::kHullStations; ++i) {
         float lo = 1e9f, hi = -1e9f;
+        // Exactly across the deck at this station: where the hull tapers, the points around it are too wide, and the sea
+        // would be cut away beside the hull.
+        const float x = x0 + step * i;
+        for (size_t n = 0; n < mesh.count; ++n) {
+            for (int a = 0; a < 3; ++a) {
+                const short* p = mesh.faces[n] + a * 3;
+                const short* q = mesh.faces[n] + (a + 1) % 3 * 3;
+                const float px = p[0] * 0.01f, qx = q[0] * 0.01f;
+                if ((px - x) * (qx - x) > 0.0f || px == qx)
+                    continue;
+                const float t = (x - px) / (qx - px);
+                if ((p[2] + (q[2] - p[2]) * t) * 0.01f > kWashed)
+                    continue;
+                const float y = (p[1] + (q[1] - p[1]) * t) * 0.01f;
+                lo = y < lo ? y : lo;
+                hi = y > hi ? y : hi;
+            }
+        }
+        const bool gap = hi - lo < 1.0f; // between two deck pieces: the points around it
         for (const DeckPoint& d : deck) {
-            if (d.z <= kWashed && std::fabs(d.x - (x0 + step * i)) <= step * 0.5f) {
+            if (gap && d.z <= kWashed && std::fabs(d.x - (x0 + step * i)) <= step * 0.5f) {
                 lo = d.y < lo ? d.y : lo;
                 hi = d.y > hi ? d.y : hi;
             }
         }
         shape.half[i] = hi > lo ? Clamp((hi - lo) * 0.5f - 0.3f, 0.0f, 20.0f) : 0.0f;
     }
+    for (int i : { 0, SeaSwell::kHullStations - 1 }) // bow and stern round off past the last deck piece
+        shape.half[i] *= 0.5f;
     shape.span[0] = x0;
     shape.span[1] = 1.0f / step;
     shape.span[2] = (y0 + y1) * 0.5f;
     shape.span[3] = 1.0f;
+    // The hull's half width at the water, for its white water: amidships, or the whole deck's where that rides high.
+    shape.plane[3] = shape.half[5] > 1.0f ? shape.half[5] : Clamp((y1 - y0) * 0.5f, 1.0f, 20.0f);
     return shape;
 }
 
@@ -146,7 +177,6 @@ inline bool Delta(CGUnit_C* ship, C44Matrix& out) {
             float ahead = ((p.x - m.x) * std::cos(facing) + (p.y - m.y) * std::sin(facing)) / dt;
             ahead = ahead > 60.0f || ahead < -60.0f ? m.speed : (ahead > 0.0f ? ahead : 0.0f); // a map crossing; astern
             m.speed += (ahead - m.speed) * Clamp(dt * 1.2f, 0.0f, 1.0f);
-            m.travel = std::fmod(m.travel + m.speed * dt, 1000.0f);
             float turn = std::remainder(facing - m.facing, 6.2831853f) / dt; // + = turning left
             float speed = std::sqrt((p.x - m.x) * (p.x - m.x) + (p.y - m.y) * (p.y - m.y)) / dt;
             // Positive roll raises the left side, so a left turn (lean left) is negative. About 6 degrees at most.
@@ -257,6 +287,24 @@ inline bool Delta(CGUnit_C* ship, C44Matrix& out) {
         tilt.RotateAroundY(pitch);
         tilt.d2 = heave;
 
+        // Where this ship is now, for the wake it leaves on the water (ShipWake.h).
+        if (m.moving && box.empty() && Shape(ship->m_obj->m_entryID, *deck).span[3] > 0.0f) {
+            const SeaSwell::HullShape& shape = Shape(ship->m_obj->m_entryID, *deck);
+            const float stern = shape.span[0] + 1.0f, bow = shape.span[0] + 9.0f / shape.span[1], mid = shape.span[2];
+            ShipWake::Point w{};
+            w.x = p.x + fx * stern - fy * mid;
+            w.y = p.y + fy * stern + fx * mid;
+            w.bx = p.x + fx * bow - fy * mid;
+            w.by = p.y + fy * bow + fx * mid;
+            w.nx = -fy;
+            w.ny = fx;
+            w.speed = m.speed;
+            w.power = Clamp((m.speed - 1.0f) / 9.0f, 0.0f, 1.0f);
+            w.beam = shape.plane[3];
+            w.born = now;
+            ShipWake::Record(ship->m_obj->m_guid.m_guid, w);
+        }
+
         // The nearest eight hulls tell the water where their insides are, so waves climb the sides without showing on
         // the decks.
         SeaSwell::State& sea = SeaSwell::Get();
@@ -291,7 +339,6 @@ inline bool Delta(CGUnit_C* ship, C44Matrix& out) {
                 h.plane[0] = heave; h.plane[1] = slopeAlong; h.plane[2] = slopeAcross;
                 // The white water follows the speed: none at rest, all of it from 24 yards a second.
                 h.span[3] = 1.0f + Clamp((m.speed - 1.0f) / 23.0f, 0.0f, 1.0f);
-                h.plane[3] = m.travel * 0.05f - std::floor(m.travel * 0.05f);
             }
         }
         m.delta = frame.AffineInverse() * tilt * frame;

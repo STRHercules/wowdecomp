@@ -1380,8 +1380,34 @@ float4 cRoll        : register(c44);  // Aetheria: x = roller height (yards), y 
 float4 cRollAt      : register(c45);  // Aetheria: xy = the player the swell fades around
 // Aetheria: the nearest eight ships (SeaSwell::HullShape), six rows each: place (xy = it, zw = heading), span (x = first
 // station, y = 1 / spacing, z = centre y, w = 1 + speed, 0 = none), plane (drawn height above sea level, slope along,
-// slope across, w = distance sailed), then the deck's half width at 12 stations
+// slope across, w = half width at the water), then the deck's half width at 12 stations
 float4 cHulls[48] : register(c46);
+// Aetheria: the wake map (ShipWake.h): red churned water, green bow waves
+float4 cWakeAt      : register(c94);  // uv = world * xy + zw
+float4 cWakeOn      : register(c95);  // x = 1 when there is a map
+sampler2D wakeMap   : register(s14);
+
+float WakeHash(float2 i)
+{
+    i = frac(i / 289.0) * 289.0;
+    return frac(sin(dot(i, float2(12.9898, 78.233))) * 43758.5453);
+}
+
+// soft value noise, then three sizes of it: the broken-up shape of foam
+float WakeValue(float2 p)
+{
+    float2 i = floor(p), f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    return lerp(lerp(WakeHash(i), WakeHash(i + float2(1, 0)), f.x),
+                lerp(WakeHash(i + float2(0, 1)), WakeHash(i + float2(1, 1)), f.x), f.y);
+}
+
+float WakeNoise(float2 p, float t)
+{
+    float2 w = p + float2(WakeValue(p * 0.23 + 7.0), WakeValue(p * 0.23 + 31.0)) * 2.4;
+    return WakeValue(w * 0.55 + t * 0.07) * 0.5 + WakeValue(w * 1.35 - t * 0.11) * 0.32
+        + WakeValue(w * 3.4 + t * 0.19) * 0.18;
+}
 
 float2 LakeSlope(float2 p, float t)
 {
@@ -1448,9 +1474,18 @@ float4 main(float3 iWorld : TEXCOORD3, float4 iView : TEXCOORD7, float iFog : FO
     float fn = saturate(0.5 + 0.9 * sin(iWorld.x * 0.9 + t * 0.6) * sin(iWorld.y * 1.1 - t * 0.5));
     float fw = saturate((FoamWeight(dz, cType[4]) + FoamWeight(dz, cType[5])) * fn + whitecap);
 )HLSL" R"HLSL(
-    // Aetheria: the ships' white water, by how fast each goes: a spreading wake, churn astern, splash at the bow and,
-    // when fast, streaks running past the hull.
+    // Aetheria: the ships' white water. Against each hull: the splash at the bow and the boil under the stern. Behind:
+    // the wake map, which lies where the ship has sailed (ShipWake.h).
     float made = 0.0;   // how white the ships have made the water here
+    float4 trail = float4(0.0, 0.0, 0.0, 0.0);
+    float2 wakeUv = iWorld.xy * cWakeAt.xy + cWakeAt.zw;
+    [branch] if (cWakeOn.x > 0.5 && all(saturate(wakeUv) == wakeUv)) {
+        trail = tex2Dlod(wakeMap, float4(wakeUv, 0.0, 0.0));
+    }
+    float froth = 0.5;
+    [branch] if (trail.r + trail.g > 0.01 || iSwell.z > -100.0) {
+        froth = WakeNoise(iWorld.xy, t);
+    }
     [unroll] for (int m = 0; m < 8; m++) {
         int n = m;
         float4 place = cHulls[n * 6], span = cHulls[n * 6 + 1];
@@ -1463,29 +1498,22 @@ float4 main(float3 iWorld : TEXCOORD3, float4 iView : TEXCOORD7, float iFog : FO
             float side = abs(ay);
             float len = 11.0 / span.y;
             float bow = span.x + len;
-            float beam = cHulls[n * 6 + 4].y + 0.6;
-            float grain = saturate(0.6 + 0.8 * sin(iWorld.x * 1.7 + 2.0 * sin(iWorld.y * 0.7 + t))
-                * sin(iWorld.y * 1.9 - 2.0 * sin(iWorld.x * 0.9 - t * 0.6)));
+            float beam = cHulls[n * 6 + 2].w + 0.6;
             float e = bow - ax;   // yards behind the bow
-            float arms = saturate(1.0 - abs(side - (1.0 + e * 0.36)) / (0.8 + e * 0.04))
-                * step(0.0, e) * exp(-e / (20.0 + 60.0 * speed));
             float d = span.x - ax;   // yards astern
-            float churn = saturate(1.6 - 1.6 * side / (beam * 0.7 + d * 0.07)) * saturate(d * 0.25 + 1.0)
-                * exp(-max(d, 0.0) / (10.0 + 45.0 * speed));
+            float boil = saturate(1.6 - 1.6 * side / (beam * 0.75 + max(d, 0.0) * 0.1)) * saturate(d * 0.25 + 1.0)
+                * exp(-max(d, 0.0) / 7.0);
             float taper = saturate(e / (0.35 * len));
-            float splash = saturate(1.0 - (side - beam * taper) / (0.8 + 3.0 * speed))
-                * saturate(e + 2.0) * saturate(1.0 - (e - 0.25 * len) / (0.35 * len));
-            float lane = floor(ay * 0.7);
-            float seed = frac(sin(lane * 12.9898) * 43758.5453);
-            float dash = saturate(1.0 - abs(frac(ax * 0.05 + cHulls[n * 6 + 2].w + seed) - 0.5) * 4.0);
-            float lines = dash * saturate(1.0 - abs(frac(ay * 0.7) - 0.5) * 5.0)
-                * saturate((side - beam - 0.5) * 0.7) * saturate((beam + 9.0 - side) * 0.3)
-                * saturate((bow + 4.0 - ax) * 0.2) * saturate((ax - span.x + 25.0) * 0.06)
-                * saturate(speed * 2.5 - 1.2);
-            float churned = max(max(arms, churn), splash) * grain * saturate(speed * 2.5);
-            made = max(made, saturate(churned + lines));
+            float splash = saturate(1.0 - (side - beam * taper) / (0.8 + 2.4 * speed))
+                * saturate(e + 2.0) * saturate(1.0 - (e - 0.3 * len) / (0.55 * len));
+            made = max(made, max(boil, splash) * saturate(speed * 2.5));
         }
     }
+    // foam breaks into patches as it thins: dense water is solid white, old water only a lace
+    made = saturate((made * 1.5 + froth - 1.05) * 2.2) * saturate(made * 3.0);
+    float churn = saturate((trail.r * 1.25 + froth - 1.02) * 2.0) * saturate(trail.r * 2.5);
+    float arms = saturate((trail.g * 1.1 + froth - 0.98) * 2.0) * saturate(trail.g * 2.5);
+    made = max(made, max(churn, arms * 0.85));
     fw = saturate(fw + made);
     float4 G2 = saturate(float4(fw * fw, fw * fw, fw * fw, fw));
     float4 G1 = float4(cScreen.z, waveH, whitecap, whitecap);
@@ -1525,7 +1553,7 @@ float4 main(float3 iWorld : TEXCOORD3, float4 iView : TEXCOORD7, float iFog : FO
     float cu = saturate((length(iWorld.xy - cRollAt.xy) - cRoll.z) * cRoll.w);
     float cap = saturate((crest - 0.62) * 3.0) * saturate(cRoll.x * 0.5 - 0.9) * (1.0 - cu);
     col = lerp(col, saturate(foamSky * 1.7 + cDiffuseLin.rgb * 0.4 + 0.015), cap * (0.3 + 0.7 * lace));
-    col = lerp(col, saturate(foamSky * 1.8 + cDiffuseLin.rgb * 0.5 + 0.05), made * (0.6 + 0.4 * lace));
+    col = lerp(col, saturate(foamSky * 1.8 + cDiffuseLin.rgb * 0.5 + 0.05), made * (0.55 + 0.45 * froth));
     float dbg = cSky[0].w;
     if (dbg > 0.5) {
         col = saturate(dbgD * 0.1).xxx;

@@ -21,6 +21,7 @@
 #include "WoW/Source/Magic/MagicClient/Spell_C.h"
 #include "WoW/Source/Object/CMoveSpline.h"
 #include "WoW/Source/Object/Movement.h"
+#include "WoW/Source/Object/ObjectClient/ShipRig.h"
 #include "WoW/Source/Object/ObjectClient/Movement_C.h"
 #include "WoW/Source/Object/ObjectClient/Player_C.h"
 #include "WoW/Source/Object/ObjectClient/Unit_C.h"
@@ -54,6 +55,70 @@ float s_vehicleAimNormPower;
 // OFFSET: 0x005F95D0
 CGInputControl* CGInputControl::GetActive() {
     return CGInputControl::s_inputControl;
+}
+
+// Aetheria: a ship under the player's hand gathers way and loses it gradually. The server's speed for it (the sail
+// setting, rigging) is the goal; the vehicle's run speed climbs to it while forward is held and falls away after.
+namespace {
+struct ShipDriveState {
+    WOWGUID guid;
+    float speed = 0.0f, goal = 0.0f, written = 0.0f;
+    uint32_t ms = 0;
+    bool moving = false;
+} s_shipDrive;
+
+constexpr float kShipCreep = 1.5f; // yards a second: how a ship starts, and below which it has stopped
+
+// Hands the ship its full speed back.
+void ShipDriveRest() {
+    if (!s_shipDrive.moving) return;
+    s_shipDrive.moving = false;
+    CGUnit_C* ship = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(s_shipDrive.guid, TYPEMASK_UNIT, __FILE__, __LINE__));
+    if (ship && ship->m_movement->m_runSpeed == s_shipDrive.written) ship->m_movement->ChangeRunSpeed(s_shipDrive.goal);
+}
+
+// Returns the direction to move in: forward for as long as a released ship still has way on her.
+int32_t ShipDrive(uint32_t time, CGUnit_C* unit, int32_t direction) {
+    ShipDriveState& s = s_shipDrive;
+    if (s.moving && !(unit->m_obj->m_guid == s.guid)) ShipDriveRest();
+    if (ShipIndex(unit->m_obj->m_entryID) < 0 || unit->m_movement->IsOnSpline()) {
+        ShipDriveRest();
+        return direction;
+    }
+    const float run = unit->m_movement->m_runSpeed;
+    if (!s.moving) {
+        if (direction <= 0) return direction;
+        s.guid = unit->m_obj->m_guid;
+        s.goal = run;
+        s.speed = run < kShipCreep ? run : kShipCreep;
+        s.ms = time;
+        s.moving = true;
+    } else if (run != s.written) {
+        s.goal = run; // the server changed it: another sail setting
+    }
+    float dt = static_cast<int32_t>(time - s.ms) * 0.001f;
+    if (dt > 0.0f) s.ms = time;
+    dt = dt < 0.0f ? 0.0f : (dt > 0.1f ? 0.1f : dt);
+
+    const float target = direction > 0 ? s.goal : 0.0f;
+    float full = s.goal > s.speed ? s.goal : s.speed;
+    full = full > 10.0f ? full : 10.0f;
+    if (target > s.speed) {
+        s.speed += full / 6.0f * dt;                                    // six seconds to full speed
+        if (s.speed > target) s.speed = target;
+    } else {
+        s.speed -= full / (direction < 0 ? 1.5f : 4.0f) * dt;           // four to coast to rest, less backing her
+        if (s.speed < target) s.speed = target;
+    }
+    if (direction <= 0 && s.speed <= kShipCreep) {
+        // Full speed goes back only once she has stopped, or she would surge for the frame before the stop lands.
+        if (direction < 0 || !(unit->m_movement->m_flags & 0x3)) ShipDriveRest();
+        return direction;
+    }
+    unit->m_movement->ChangeRunSpeed(s.speed);
+    s.written = unit->m_movement->m_runSpeed;
+    return 1;
+}
 }
 
 // VERIFY: b2b6f3af auto
@@ -611,6 +676,8 @@ void CGInputControl::OnPitchToAngleStop() {
 // VERIFY: b38d40e5 manual
 // OFFSET: 0x005FAB70
 void CGInputControl::OnUpdate(float elapsed) {
+    if (s_shipDrive.moving) this->UpdatePlayer(OsGetAsyncTimeMs(), 1); // Aetheria: ships gather and lose way
+
     CGUnit_C* mover = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(CGUnit_C::s_activeMover, TYPEMASK_UNIT, __FILE__, __LINE__));
 
     if (!mover) {
@@ -1063,6 +1130,8 @@ void CGInputControl::MovePlayer(uint32_t time, CGUnit_C* unit) {
             direction--;
         }
 
+        direction = ShipDrive(time, unit, direction);
+
         if (!direction) {
             if (flags & INPUT_MOVE_PLAYER_SENT) {
                 unit->OnMoveStopLocal(time);
@@ -1243,6 +1312,8 @@ void CGInputControl::UpdatePlayer(uint32_t time, int32_t a2) {
         this->StrafePlayer(time, mover);
         this->AscendDescendPlayer(time, mover);
     } else {
+        ShipDriveRest();
+
         if (!canTurn) {
             mover->ClearTrackingTarget(false, true);
         }

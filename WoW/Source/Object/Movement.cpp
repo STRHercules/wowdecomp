@@ -19,6 +19,7 @@
 #include "WoW/Source/DB/Rec/VehicleRec.h"
 #include "WoW/Source/Extension/ExtensionMgr.h"
 #include "WoW/Source/Net/Types.h"
+#include "WoW/Source/Object/ObjectClient/ShipPace.h"
 #include "WoW/Source/Object/CClientMoveUpdate.h"
 #include "WoW/Source/Object/CMovementGlobals.h"
 #include "WoW/Source/Object/CMovementStatus.h"
@@ -4608,6 +4609,16 @@ void CMovement_C::FinishSpline(int32_t force) {
     this->m_spline->m_flags |= SPLINEFLAG_DONE;
 }
 
+// Aetheria: another captain's ship was just placed by a movement message (ShipPace.h).
+static void PaceShip(CMovement_C* movement, CGUnit_C* unit, uint32_t time) {
+    if (unit->IsActiveMover() || ShipIndex(unit->m_obj->m_entryID) < 0) {
+        return;
+    }
+
+    movement->ChangeRunSpeed(ShipPace::Next(ShipPace::g_paces[unit->m_obj->m_guid.m_guid], movement->m_position.x, movement->m_position.y, time,
+        (movement->m_flags & MOVEMENTFLAG_FORWARD) != 0, movement->m_runSpeed));
+}
+
 // VERIFY: bbf210de auto
 // OFFSET: 0x006EA9B0
 int32_t CMovement_C::HeartBeat(const CPlayerMoveEvent* event) {
@@ -4622,6 +4633,7 @@ int32_t CMovement_C::HeartBeat(const CPlayerMoveEvent* event) {
     this->m_position = event->m_position;
     this->m_facing = event->m_facing;
     this->m_pitch = event->m_pitch;
+    PaceShip(this, this->m_unit, event->m_eventTime);
 
     if (falling) {
         uint32_t fallTime = event->m_fallTime;
@@ -5725,6 +5737,7 @@ int32_t CMovement_C::UpdateStatusInternal(uint32_t time, const CMovementStatus& 
 
     this->m_flags2 = status.m_moveExtraFlags;
     this->UpdateBaseStatus(status);
+    PaceShip(this, this->m_unit, this->m_statusTimeMs);
 
     if (this->m_unit->m_modelFlags & 0x40000) {
         this->UpdateTransportStatus(WOWGUID{ CMovementShared::UpdateTransportStatus(status) }, status.m_transportSeat);

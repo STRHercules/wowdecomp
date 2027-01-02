@@ -16,6 +16,8 @@
 #include "Engine/Source/Tempest/C44Matrix.h"
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
 #include "Engine/Source/ConsoleBase/Types.h"
+#include "WoW/Source/WorldClient/DayNight.h"
+#include "WoW/Source/WorldClient/DayNight__DNInfo.h"
 #include "WoW/Source/DB/DBClient/DBClient.h"
 #include "WoW/Source/DB/Rec/LiquidTypeRec.h"
 #include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
@@ -58,7 +60,7 @@ struct HullShape {
     float away = 0.0f;                  // squared yards from the player
     float place[4] = {};                // xy = the hull, zw = cos and sin of its heading
     float span[4] = {};                 // x = first station (hull x), y = 1 / station spacing, z = centre y, w = 1 = on
-    float plane[4] = {};                // drawn height above sea level at the origin, slope along, slope across
+    float plane[4] = {};                // drawn height above sea level at the origin, slope along, slope across, half width at the water
     float half[kHullStations] = {};     // half width of the deck at each station, yards
 };
 
@@ -89,6 +91,12 @@ inline State& Get() {
 }
 
 inline float Clamp(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+// How bright unlit white things should be drawn: full by day, dimmer through the night.
+inline float Daylight() {
+    const float day = DayNight::g_dnInfo.m_dayProgression; // 0..1, midnight to midnight
+    return 0.35f + 0.65f * Clamp((0.5f - std::fabs(day - 0.5f) - 0.2f) * 12.0f, 0.0f, 1.0f);
+}
 
 inline void Register() {
     State& s = Get();

@@ -23,12 +23,16 @@ PropKey s_deckAction{};
 // The two destroyers are Retail map objects. Their invisible vehicle owns the
 // transport GUID, scale and pose, including on clients observing another captain.
 std::map<uint64_t, CMapBaseObj*> s_shipObjects;
+void ClearWheels();
+void ClearSails();
 
 void ClearShipyard() {
     for (auto& item : s_shipObjects) CWorld::ObjectDestroy(item.second);
     s_shipObjects.clear();
     for (auto& item : s_props) item.second.Release();
     s_props.clear();
+    ClearWheels();
+    ClearSails();
     s_deckAction = {};
     for (auto& rig : g_shipRigs) rig = {};
 }
@@ -85,6 +89,126 @@ public:
     }
 };
 
+// The helm wheels: one per steered hull that carries one, kept with the deck pieces in slot 25.
+constexpr int WheelSlot = 25;
+struct WheelState {
+    float facing = 0.0f, angle = 0.0f;
+};
+std::map<uint64_t, WheelState> s_wheels;
+
+void ClearWheels() {
+    s_wheels.clear();
+    ShipWheel::g_spins.clear();
+}
+
+void TickWheels(float elapsed) {
+    ShipWheel::g_spins.clear();
+    auto* mgr = ClntObjMgrGetCurrent();
+    std::map<uint64_t, CGUnit_C*> helms; // ship -> the unit at its helm
+    for (auto* obj = mgr->m_visibleObjects.Head(); obj; obj = mgr->m_visibleObjects.Next(obj)) {
+        if (!(obj->m_obj->m_type & TYPEMASK_UNIT)) continue;
+        auto* unit = static_cast<CGUnit_C*>(obj);
+        auto* seat = unit->m_vehiclePassenger;
+        if (seat && ShipWheel::AtWheel(seat->m_transitionVehicleGuid.m_guid, seat->m_transitionSeat))
+            helms[seat->m_transitionVehicleGuid.m_guid] = unit;
+    }
+    for (auto it = s_wheels.begin(); it != s_wheels.end();) {
+        if (helms.count(it->first)) {
+            ++it;
+            continue;
+        }
+        auto prop = s_props.find({it->first, WheelSlot});
+        if (prop != s_props.end()) {
+            prop->second.Release();
+            s_props.erase(prop);
+        }
+        it = s_wheels.erase(it);
+    }
+    for (const auto& [id, helm] : helms) {
+        auto* ship = DeckUnit(id);
+        CM2Model* hull = ship ? ship->GetObjectModel() : nullptr;
+        const VehicleSeatRec* seatRec = helm->m_vehiclePassenger->m_seatRec;
+        const int index = ship ? ShipIndex(ship->m_obj->m_entryID) : -1;
+        if (!hull || !seatRec || index < 0 || !hull->IsLoaded(0, 0)) continue;
+        // The old gunship hulls seat their helmsman on a model point, which has no deck spot to put a wheel on.
+        if (seatRec->m_attachmentID >= 0 && !g_shipRigs[index].active) continue;
+
+        const bool first = !s_wheels.count(id);
+        WheelState& state = s_wheels[id];
+        const float facing = ship->GetRenderFacing();
+        const float turn = !first && elapsed > 0.001f ? std::remainder(facing - state.facing, 6.2831853f) / elapsed : 0.0f;
+        state.facing = facing;
+        // Looking forward from behind the wheel, a left turn (positive) spins it anticlockwise.
+        const float want = -std::clamp(turn / 1.2f, -1.0f, 1.0f) * 2.6f;
+        state.angle += (want - state.angle) * std::clamp(elapsed * 2.5f, 0.0f, 1.0f);
+
+        auto& p = s_props[{id, WheelSlot}];
+        if (p.file != ShipWheel::Model) {
+            p.Release();
+            p.file = ShipWheel::Model;
+            p.preview = false;
+        }
+        // Where the helmsman stands, in deck yards: the hull's own helm spot, or the seat the server puts them in.
+        const auto& rig = g_shipRigs[index];
+        p.local.Identity();
+        p.local.d0 = rig.active ? rig.x : seatRec->m_attachmentOffset[0];
+        p.local.d1 = rig.active ? rig.y : seatRec->m_attachmentOffset[1];
+        p.local.d2 = rig.active ? rig.z : seatRec->m_attachmentOffset[2];
+        // A quarter bigger than the art, grown about the hub and then lowered a little so it stays at hand height.
+        p.local.a0 = p.local.b1 = p.local.c2 = 1.25f;
+        p.local.d2 -= 0.2f;
+        if (p.model)
+            ShipWheel::g_spins.push_back({p.model, state.angle});
+    }
+}
+
+// Stop / Furl Sails (962001) and Half Sail (962002) are auras on the ship; the sails ease to match them.
+struct SailState {
+    float furl = 0.0f, half = 0.0f, still = 0.0f;
+};
+std::map<uint64_t, SailState> s_sails;
+
+// Each listed hull holds a reference, so a ship leaving view between this tick and the draw stays valid.
+void DropSails() {
+    for (const auto& set : ShipSails::g_sails) set.model->Release();
+    ShipSails::g_sails.clear();
+}
+
+void ClearSails() {
+    s_sails.clear();
+    DropSails();
+}
+
+void TickSails(float elapsed) {
+    DropSails();
+    auto* mgr = ClntObjMgrGetCurrent();
+    const float step = std::clamp(elapsed / 1.6f, 0.0f, 1.0f);
+    for (auto* obj = mgr->m_visibleObjects.Head(); obj; obj = mgr->m_visibleObjects.Next(obj)) {
+        if (!(obj->m_obj->m_type & TYPEMASK_UNIT) || ShipIndex(obj->m_obj->m_entryID) < 0) continue;
+        auto* ship = static_cast<CGUnit_C*>(obj);
+        CM2Model* hull = ship->GetObjectModel();
+        if (!hull) continue;
+        // A ship at rest has her sails furled; under way she shows the chosen setting.
+        const bool making = (ship->m_movement->m_flags & 0x3) != 0 || ship->m_movement->IsOnSpline();
+        const auto [it, first] = s_sails.try_emplace(obj->m_obj->m_guid.m_guid, SailState{});
+        SailState& state = it->second;
+        state.still = making ? 0.0f : state.still + elapsed;
+        const bool rest = !making && (first || state.still > 1.5f);
+        const float furl = rest || ship->HasAuraBySpellId(962001) ? 1.0f : 0.0f;
+        const float half = !rest && ship->HasAuraBySpellId(962002) ? 1.0f : 0.0f;
+        if (first) { // a ship coming into view is already set; only changes are eased
+            state.furl = furl;
+            state.half = half;
+            state.still = making ? 0.0f : 2.0f;
+        }
+        state.furl += std::clamp(furl - state.furl, -step, step);
+        state.half += std::clamp(half - state.half, -step, step);
+        if (state.furl <= 0.0f && state.half <= 0.0f) continue;
+        ++hull->m_refCount;
+        ShipSails::g_sails.push_back({hull, state.furl, state.half});
+    }
+}
+
 void TickShipyard(float elapsed) {
     if (!World::s_m2Scene || !ClntObjMgrGetCurrent() || LoadingScreenDrawing()) return;
     for (auto it = s_shipObjects.begin(); it != s_shipObjects.end();) {
@@ -110,8 +234,11 @@ void TickShipyard(float elapsed) {
             World::ObjectUpdate(reinterpret_cast<CMapEntity*>(body), ship->GetObjectModel()->m_worldTransform);
         }
     }
+    TickWheels(elapsed);
+    TickSails(elapsed);
     for (auto it = s_props.begin(); it != s_props.end();) {
         auto& p = it->second;
+        if (!p.file) { ++it; continue; } // a wheel still waiting for its helmsman to be placed
         auto* ship = DeckUnit(it->first.first);
         if (!ship) {
             if (p.entity) World::ObjectSetHidden(p.entity, true);
@@ -152,6 +279,7 @@ int32_t SetDeckProp(lua_State* L) {
     uint64_t id = ShipId(L);
     int slot = int(lua_tonumber(L, 3));
     if (slot == -1) {
+        ShipWheel::g_spins.clear();
         auto it = s_props.lower_bound({id, 1});
         while (it != s_props.end() && it->first.first == id) {
             it->second.Release();
@@ -300,7 +428,7 @@ bool DeckClick(uint64_t target) {
     if (!CursorSegment(start,end)) return target == id;
     float best = 1.0f;
     int slot = 0;
-    for (auto it=s_props.lower_bound({id,1}); it!=s_props.end() && it->first.first==id; ++it) {
+    for (auto it=s_props.lower_bound({id,1}); it!=s_props.end() && it->first.first==id && it->first.second < WheelSlot; ++it) {
         auto& p = it->second;
         if (!p.model || !p.model->IsLoaded(0,0)) continue;
         auto inverse = p.world.Inverse(); // placement scale may differ from one

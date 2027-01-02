@@ -42,6 +42,19 @@ local building         -- the state being received
 local swFrame, shipFrame
 local refreshShipwright, refreshShip, SetSailing
 
+-- Our windows are DIALOG strata and come to the front when clicked, which hid the confirm popups behind them.
+local function shipPopup(...)
+    local d = StaticPopup_Show(...)
+    if d then
+        if not d.shipLowers then
+            d.shipLowers = true
+            d:HookScript("OnHide", function(self) self:SetFrameStrata("DIALOG") end)
+        end
+        d:SetFrameStrata("FULLSCREEN_DIALOG")
+    end
+    return d
+end
+
 local function send(...) SendAddonMessage(PREFIX_OUT, table.concat({ ... }, "\t"), "WHISPER", UnitName("player")) end
 local function shown(region, on) if on then region:Show() else region:Hide() end end
 local function money(c) return GetCoinTextureString and GetCoinTextureString(c) or (math.floor(c / 10000) .. "g") end
@@ -273,120 +286,208 @@ end
 local function hullByEntry(entry) for _, h in ipairs(S.hulls or {}) do if h.entry == entry then return h end end end
 
 -- ------------------------------------------------------------------------------------------------ Shipwright
-local sw = { tier = 1, hull = nil, upTier = nil }
+-- Aetheria: the fleet window (dark iron and brass): the five ship sizes along the top, the chosen ship, its measure
+-- and its refits below. Every number comes from the server's state lines.
+local sw = { tier = nil, hull = nil, track = 1 }
+
+-- shortcut: stock game icons stand in for Shotboom's own drawings, which his repository leaves out; swap the paths when he shares them.
+local ART = { Anchor = "INV_Misc_Anchor", Plating = "INV_Chest_Plate16", Rigging = "INV_Fabric_Linen_01", Cargo = "INV_Crate_02",
+    Cannons = "Ability_Vehicle_SiegeEngineCannon", Powder = "INV_Misc_Dust_02" }
+local BRASS = { 0.91, 0.74, 0.36 }
+local IRON = { 0.33, 0.34, 0.38 }
+local TEAL = { 0.16, 0.80, 0.76 }
+local CRIMSON = { 0.42, 0.07, 0.06 }
+local NUMERALS = { "I", "II", "III", "IV", "V" }
+local SIZES = { "Rowboats", "Longboats", "Sloops", "Warships", "Flagships" }
+local TRACK_ART = { "Plating", "Rigging", "Cargo", "Cannons", "Powder" }
+
+local function picture(parent, name, w, h, layer)
+    local t = parent:CreateTexture(nil, layer or "ARTWORK")
+    t:SetTexture("Interface\\Icons\\" .. ART[name]); t:SetTexCoord(0.08, 0.92, 0.08, 0.92); t:SetSize(w, h or w)
+    return t
+end
+
+-- An iron plate: dark metal, a brass line inside a dark iron edge.
+local function plate(parent, w, h)
+    local f = CreateFrame("Frame", nil, parent)
+    if w then f:SetSize(w, h) end
+    ES.Solid(f, "BACKGROUND", { 0, 0, 0 }, 1):SetAllPoints()
+    local metal = f:CreateTexture(nil, "BORDER"); metal:SetTexture(0.11, 0.11, 0.13, 1)
+    metal:SetPoint("TOPLEFT", 3, -3); metal:SetPoint("BOTTOMRIGHT", -3, 3)
+    ES.Border(f, IRON)
+    local inner = CreateFrame("Frame", nil, f); inner:SetPoint("TOPLEFT", 3, -3); inner:SetPoint("BOTTOMRIGHT", -3, 3)
+    ES.Border(inner, ES.GOLD_DIM, 0.8)
+    return f
+end
+
+local function heading(parent, text, x, y, size)
+    local fs = ES.Text(parent, size or 17, BRASS); fs:SetPoint("TOPLEFT", x, y); fs:SetText(text)
+    return fs
+end
+
+-- The crimson call-to-action.
+local function action(parent, width, height)
+    local b = button(parent, width, "", true, height)
+    b.bg:SetVertexColor(CRIMSON[1], CRIMSON[2], CRIMSON[3], 0.98)
+    b.Active = function(self, on)
+        if on then self:Enable() else self:Disable(); self.glow:SetAlpha(0) end
+        self.label:SetAlpha(on and 1 or 0.4); self.bg:SetAlpha(on and 1 or 0.35)
+    end
+    return b
+end
+
+-- A ship's name in its size's column.
+local function chip(parent)
+    local c = CreateFrame("Button", nil, parent)
+    c.bg = ES.Solid(c, "BACKGROUND", { 0.17, 0.11, 0.07 }, 0.95); c.bg:SetAllPoints()
+    c.lines = ES.Border(c, IRON)
+    c.anchor = picture(c, "Anchor", 15); c.anchor:SetPoint("LEFT", 4, 0)
+    c.label = ES.Text(c, 11, ES.TEXT); c.label:SetPoint("CENTER", 5, 0)
+    c.Paint = function(self)
+        local chosen = sw.hull and self.hull and sw.hull.entry == self.hull.entry
+        local owned = self.hull and self.hull.owned == 1
+        self.bg:SetVertexColor(owned and 0.05 or 0.17, owned and 0.18 or 0.11, owned and 0.17 or 0.07, 0.95)
+        ES.Tint(self.lines, chosen and BRASS or IRON, 1)
+        self.label:SetTextColor(unpack(chosen and BRASS or owned and ES.TEXT or ES.MUTED))
+        shown(self.anchor, owned)
+    end
+    c:SetScript("OnClick", function(self)
+        PlaySound("igMainMenuOptionCheckBoxOn"); sw.hull, sw.tier = self.hull, self.hull.tier; refreshShipwright()
+    end)
+    c:SetScript("OnEnter", function(self)
+        ES.Tint(self.lines, BRASS, 1)
+        local h = self.hull
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetText(h.name, unpack(BRASS))
+        GameTooltip:AddLine((h.owned == 1 and "Owned" or "Locked") .. (S.me and S.me.chosen == h.entry and "  -  your current ship" or ""), 1, 1, 1)
+        GameTooltip:AddLine(h.shipyard == 1 and "Shipyard available" or "No Shipyard", 0.6, 0.59, 0.55)
+        GameTooltip:Show()
+    end)
+    c:SetScript("OnLeave", function(self) GameTooltip:Hide(); self:Paint() end)
+    return c
+end
 
 local function buildShipwright()
-    local f = window("EsteriaShipwrightFrame", 1000, 640, "Shipwright")
+    local f = window("EsteriaShipwrightFrame", 1040, 682, "Shipwright")
     swFrame = f
+    local metal = f:CreateTexture(nil, "BORDER"); metal:SetTexture(0.11, 0.11, 0.13, 1)
+    metal:SetPoint("TOPLEFT", 1, -43); metal:SetPoint("BOTTOMRIGHT", -1, 1); metal:SetAlpha(0.7)
+    f.title:ClearAllPoints(); f.title:SetPoint("TOPLEFT", 46, -11); f.title:SetFont(ES.FONT, 20)
+    picture(f, "Anchor", 28):SetPoint("TOPLEFT", 12, -7)
 
-    -- Hulls: tier list on the left, the selected tier's hulls, model and stats on the right.
-    local hulls = f:AddTab("hulls", "Hulls", 160)
-    local list = panel(hulls); list:SetPoint("TOPLEFT"); list:SetPoint("BOTTOMLEFT"); list:SetWidth(250)
-    f.tierCards = {}
+    local function tab(key, label, x, width)
+        local page = f:AddTab(key, label, x); f.tabs[key]:SetWidth(width)
+        return page
+    end
+    local fleet = tab("fleet", "Fleet", 180, 96)
+    local svc = tab("services", "Harbor Services", 280, 140)
+    local crew = tab("crew", "Crew", 424, 96)
+
+    -- Fleet progression: one column a size.
+    local top = plate(fleet, 1008, 290); top:SetPoint("TOPLEFT")
+    heading(top, "FLEET PROGRESSION", 16, -9, 14)
+    f.columns = {}
     for i = 1, 5 do
-        local c = CreateFrame("Button", nil, list)
-        c:SetSize(234, 104); c:SetPoint("TOPLEFT", 8, -8 - (i - 1) * 112)
-        c.bg = ES.Solid(c, "BACKGROUND", { 0.06, 0.07, 0.10 }, 1); c.bg:SetAllPoints()
-        c.lines = ES.Border(c, ES.GOLD_DIM, 0.7)
-        c.name = ES.Text(c, 15, ES.TEXT); c.name:SetPoint("TOPLEFT", 12, -12)
-        c.sub = ES.Text(c, 10, ES.MUTED); c.sub:SetPoint("TOPLEFT", c.name, "BOTTOMLEFT", 0, -4)
-        c.state = ES.Text(c, 11, ES.GOLD); c.state:SetPoint("BOTTOMLEFT", 12, 12); c.state:SetJustifyH("LEFT"); c.state:SetWidth(214)
-        c.pips = {}
-        for p = 1, i do
-            local pip = ES.Solid(c, "ARTWORK", ES.GOLD, 0.9); pip:SetSize(7, 7); pip:SetPoint("TOPRIGHT", -12 - (p - 1) * 10, -14)
+        local col = CreateFrame("Frame", nil, top); col:SetSize(196, 262); col:SetPoint("TOPLEFT", 10 + (i - 1) * 199, -24)
+        local badge = plate(col, 88, 46); badge:SetPoint("TOP", 0, 0)
+        local numeral = ES.Text(badge, 24, BRASS); numeral:SetPoint("CENTER"); numeral:SetText(NUMERALS[i])
+        if i < 5 then
+            local arrow = ES.Text(col, 18, ES.GOLD_DIM); arrow:SetPoint("TOPRIGHT", 7, -15); arrow:SetText("›")
         end
-        c:SetScript("OnClick", function() PlaySound("igMainMenuOptionCheckBoxOn"); sw.tier, sw.hull = i, nil; refreshShipwright() end)
-        c:SetScript("OnEnter", function(self) if sw.tier ~= i then ES.Tint(self.lines, ES.GOLD, 0.9) end end)
-        c:SetScript("OnLeave", function(self) if sw.tier ~= i then ES.Tint(self.lines, ES.GOLD_DIM, 0.7) end end)
-        f.tierCards[i] = c
+        col.name = ES.Text(col, 14, BRASS); col.name:SetPoint("TOP", 0, -50); col.name:SetText(SIZES[i])
+        col.level = ES.Text(col, 10, ES.MUTED); col.level:SetPoint("TOP", 0, -67)
+        col.chips = {}
+        f.columns[i] = col
     end
 
-    local detail = panel(hulls); detail:SetPoint("TOPLEFT", list, "TOPRIGHT", 12, 0); detail:SetPoint("BOTTOMRIGHT")
-    headerBand(detail, 56)
-    f.dName = ES.Text(detail, 22, ES.GOLD); f.dName:SetPoint("TOPLEFT", 20, -14)
-    f.dBlurb = ES.Text(detail, 11, ES.MUTED); f.dBlurb:SetPoint("TOPLEFT", f.dName, "BOTTOMLEFT", 0, -6); f.dBlurb:SetWidth(660); f.dBlurb:SetJustifyH("LEFT")
-    local stage = CreateFrame("Frame", nil, detail); stage:SetPoint("TOPLEFT", 14, -78); stage:SetSize(400, 253)
-    ES.Solid(stage, "BACKGROUND", { 0.02, 0.05, 0.08 }, 1):SetAllPoints(); ES.Border(stage, ES.GOLD, 0.6)
+    -- The chosen ship.
+    local ship = plate(fleet, 316, 310); ship:SetPoint("TOPLEFT", 0, -298)
+    f.dName = heading(ship, "", 14, -11, 18); f.dName:SetWidth(288); f.dName:SetHeight(20)
+    f.dClass = ES.Text(ship, 11, ES.MUTED); f.dClass:SetPoint("TOPLEFT", 14, -33)
+    local stage = CreateFrame("Frame", nil, ship); stage:SetPoint("TOPLEFT", 10, -50); stage:SetSize(296, 186)
+    ES.Solid(stage, "BACKGROUND", { 0.02, 0.05, 0.08 }, 1):SetAllPoints(); ES.Border(stage, ES.GOLD_DIM, 0.8)
     local sea = stage:CreateTexture(nil, "BORDER"); sea:SetTexture(ES.WHITE)
-    sea:SetGradientAlpha("VERTICAL", 0.05, 0.25, 0.35, 0.6, 0.05, 0.25, 0.35, 0); sea:SetPoint("BOTTOMLEFT", 1, 1); sea:SetPoint("BOTTOMRIGHT", -1, 1); sea:SetHeight(120)
+    sea:SetGradientAlpha("VERTICAL", 0.05, 0.25, 0.35, 0.7, 0.05, 0.25, 0.35, 0)
+    sea:SetPoint("BOTTOMLEFT", 1, 1); sea:SetPoint("BOTTOMRIGHT", -1, 1); sea:SetHeight(90)
     f.model = preview(stage); f.model:SetPoint("TOPLEFT", 2, -2); f.model:SetPoint("BOTTOMRIGHT", -2, 2)
-    f.variants = {}
-    for v = 1, 8 do
-        local b = button(detail, 196, "", false, 25)
-        b:SetPoint("TOPLEFT", stage, "BOTTOMLEFT", ((v - 1) % 2) * 204, -6 - math.floor((v - 1) / 2) * 28)
-        f.variants[v] = b
-    end
+    f.price = ES.Text(ship, 11, ES.TEXT); f.price:SetPoint("TOPLEFT", 14, -242); f.price:SetWidth(288); f.price:SetHeight(24)
+    f.buy = action(ship, 220, 32); f.buy:SetPoint("BOTTOM", 0, 10)
 
-    -- Stats column.
-    local stats = CreateFrame("Frame", nil, detail); stats:SetPoint("TOPLEFT", stage, "TOPRIGHT", 18, 0); stats:SetSize(280, 330)
+    -- The ship's measure.
+    local measure = plate(fleet, 320, 310); measure:SetPoint("TOPLEFT", 324, -298)
+    heading(measure, "Ship's measure", 16, -11)
     f.statRows = {}
-    for i, label in ipairs({ "Hull", "Speed", "Cargo hold", "Crew", "Cannons", "Aimed shot" }) do
-        local l = ES.Text(stats, 11, ES.MUTED); l:SetPoint("TOPLEFT", 0, -(i - 1) * 42); l:SetText(label)
-        local b = bar(stats, 270, i == 1 and ES.GOOD or ES.GOLD_DIM); b:SetPoint("TOPLEFT", l, "BOTTOMLEFT", 0, -4)
+    for i, label in ipairs({ "Hull", "Speed", "Cargo hold", "Crew aboard", "Cannons", "Aimed shot" }) do
+        local y = -44 - (i - 1) * 32
+        local l = ES.Text(measure, 12, ES.TEXT); l:SetPoint("TOPLEFT", 16, y); l:SetText(label)
+        local b = bar(measure, 130, TEAL); b:SetPoint("TOPLEFT", 98, y + 1)
+        b.value = ES.Text(measure, 11, ES.TEXT); b.value:SetPoint("TOPLEFT", 235, y); b.value:SetWidth(78); b.value:SetJustifyH("LEFT")
         f.statRows[i] = b
     end
-    f.price = ES.Text(detail, 13, ES.TEXT); f.price:SetPoint("BOTTOMLEFT", 20, 58); f.price:SetWidth(600); f.price:SetJustifyH("LEFT")
-    f.reason = ES.Text(detail, 11, ES.BAD); f.reason:SetPoint("BOTTOMLEFT", 20, 40)
-    f.buy = button(detail, 220, "Buy", true, 34); f.buy:SetPoint("BOTTOMRIGHT", -16, 16)
+    local note = ES.Text(measure, 10, ES.MUTED); note:SetPoint("TOPLEFT", 16, -240)
+    note:SetText("Bars compare against the best of all ships.")
+    f.reason = ES.Text(measure, 11, ES.BAD); f.reason:SetPoint("BOTTOMLEFT", 16, 18); f.reason:SetWidth(288); f.reason:SetJustifyH("LEFT")
 
-    -- Upgrades: a tier picker and one row per track.
-    local ups = f:AddTab("upgrades", "Upgrades", 258)
-    f.upTiers = {}
-    for i = 1, 5 do
-        local b = tabButton(ups, 120, ""); b:SetPoint("TOPLEFT", (i - 1) * 124, 0)
-        b:SetScript("OnClick", function() sw.upTier = i; refreshShipwright() end)
-        f.upTiers[i] = b
-    end
-    f.upNote = ES.Text(ups, 11, ES.MUTED); f.upNote:SetPoint("TOPLEFT", 0, -42)
-    f.upNote:SetText("Refits apply to every hull of that size on every character of your account, from the next time you call your ship.")
-    f.upRows = {}
+    -- Refits for this size of ship.
+    local refit = plate(fleet, 356, 310); refit:SetPoint("TOPLEFT", 652, -298)
+    heading(refit, "Refits", 14, -11)
+    f.refitNote = ES.Text(refit, 10, ES.MUTED); f.refitNote:SetPoint("TOPRIGHT", -14, -15)
+    f.refits = {}
     for t = 1, 5 do
-        local r = panel(ups); r:SetPoint("TOPLEFT", 0, -66 - (t - 1) * 92); r:SetPoint("RIGHT"); r:SetHeight(84)
-        r.name = ES.Text(r, 15, ES.TEXT); r.name:SetPoint("TOPLEFT", 16, -14)
-        r.effect = ES.Text(r, 11, ES.MUTED); r.effect:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -4)
+        local r = CreateFrame("Button", nil, refit); r:SetSize(340, 42); r:SetPoint("TOPLEFT", 8, -34 - (t - 1) * 43)
+        r.bg = ES.Solid(r, "BACKGROUND", { 0, 0, 0 }, 0.35); r.bg:SetAllPoints()
+        r.lines = ES.Border(r, IRON, 0.7)
+        picture(r, TRACK_ART[t], 34):SetPoint("LEFT", 6, 0)
+        r.name = ES.Text(r, 13, ES.TEXT); r.name:SetPoint("TOPLEFT", 48, -6)
+        r.effect = ES.Text(r, 10, ES.MUTED); r.effect:SetPoint("TOPLEFT", 48, -23)
+        r.count = ES.Text(r, 12, BRASS); r.count:SetPoint("TOPRIGHT", -10, -6)
         r.pips = {}
         for p = 1, 6 do
-            local pip = ES.Solid(r, "ARTWORK", ES.GOLD, 0.9); pip:SetSize(22, 8); pip:SetPoint("BOTTOMLEFT", 16 + (p - 1) * 26, 14)
+            local pip = ES.Solid(r, "ARTWORK", TEAL, 0.9); pip:SetSize(10, 9); pip:SetPoint("BOTTOMRIGHT", -10 - (p - 1) * 13, 7)
             r.pips[p] = pip
         end
-        r.cost = ES.Text(r, 12, ES.TEXT); r.cost:SetPoint("RIGHT", -200, 0)
-        r.buy = button(r, 170, "Fit", true, 30); r.buy:SetPoint("RIGHT", -16, 0)
-        f.upRows[t] = r
+        r:SetScript("OnClick", function() PlaySound("igMainMenuOptionCheckBoxOn"); sw.track = t; refreshShipwright() end)
+        f.refits[t] = r
     end
+    f.cost = ES.Text(refit, 11, ES.TEXT); f.cost:SetPoint("TOPLEFT", 14, -252); f.cost:SetWidth(330); f.cost:SetHeight(14)
+    f.fit = action(refit, 230, 30); f.fit:SetPoint("BOTTOM", 0, 9)
 
-    -- Services: repair, timber, whistle, colours.
-    local svc = f:AddTab("services", "Services", 356)
+    -- Harbor services: repair, timber, whistle, colours.
     local function card(x, y, w, h, title)
-        local c = panel(svc); c:SetPoint("TOPLEFT", x, y); c:SetSize(w, h)
-        c.title = ES.Text(c, 16, ES.GOLD); c.title:SetPoint("TOPLEFT", 16, -14); c.title:SetText(title)
+        local c = plate(svc, w, h); c:SetPoint("TOPLEFT", x, y)
+        c.title = heading(c, title, 16, -14, 16)
         c.body = ES.Text(c, 11, ES.MUTED); c.body:SetPoint("TOPLEFT", c.title, "BOTTOMLEFT", 0, -8); c.body:SetWidth(w - 32); c.body:SetJustifyH("LEFT")
         return c
     end
-    f.repair = card(0, 0, 476, 250, "Repairs")
-    f.repairBar = bar(f.repair, 444, ES.GOOD); f.repairBar:SetPoint("TOPLEFT", 16, -96)
-    f.repairBtn = button(f.repair, 220, "Repair", true, 34); f.repairBtn:SetPoint("BOTTOMLEFT", 16, 16)
+    f.repair = card(20, -20, 476, 250, "Repairs")
+    f.repairBar = bar(f.repair, 444, { 0.16, 0.42, 0.18 }); f.repairBar:SetPoint("TOPLEFT", 16, -96)
+    f.repairBtn = action(f.repair, 220, 34); f.repairBtn:SetPoint("BOTTOMLEFT", 16, 16)
     f.repairBtn:SetScript("OnClick", function() send("repair") end)
-    f.timber = card(492, 0, 476, 250, "Salvaged Timber")
+    f.timber = card(512, -20, 476, 250, "Salvaged Timber")
     f.timber.body:SetText("Patch your hull at sea from the Ship's Hold (a quarter of the hull per plank) and pay for refits. Pirates and sea kills drop it too.")
     f.timber5 = button(f.timber, 210, "Buy 5  (" .. money(5 * TIMBER_PRICE) .. ")", false, 30); f.timber5:SetPoint("BOTTOMLEFT", 16, 16)
     f.timber5:SetScript("OnClick", function() send("timber", 1) end)
     f.timber25 = button(f.timber, 210, "Buy 25  (" .. money(25 * TIMBER_PRICE) .. ")", false, 30); f.timber25:SetPoint("BOTTOMRIGHT", -16, 16)
     f.timber25:SetScript("OnClick", function() send("timber", 5) end)
-    f.whistle = card(0, -266, 476, 250, "Ship's Whistle & Ship Hearth")
+    f.whistle = card(20, -286, 476, 250, "Ship's Whistle & Ship Hearth")
     f.whistleBtn = button(f.whistle, 220, "Take a whistle", false, 30); f.whistleBtn:SetPoint("BOTTOMLEFT", 16, 16)
     f.whistleBtn:SetScript("OnClick", function() send("whistle") end)
     f.hearthInfo = ES.Text(f.whistle, 11, ES.MUTED)
     f.hearthInfo:SetPoint("TOPLEFT", 16, -104); f.hearthInfo:SetWidth(444); f.hearthInfo:SetJustifyH("LEFT")
     f.hearthInfo:SetText("|TInterface\\Icons\\INV_Misc_Rune_01:16|t Ship Hearth - Return to the deck of your summoned ship from anywhere. Reusable and soulbound.")
-    f.hearthBtn = button(f.whistle, 205, "Buy Ship Hearth (10g)", true, 30)
+    f.hearthBtn = action(f.whistle, 205, 30)
     f.hearthBtn:SetPoint("BOTTOMRIGHT", -16, 16)
     f.hearthBtn:SetScript("OnClick", function() send("hearth") end)
-    f.colours = card(492, -266, 476, 250, "Ship's Colours")
-    f.coloursBtn = button(f.colours, 260, "", true, 34); f.coloursBtn:SetPoint("BOTTOMLEFT", 16, 16)
+    f.colours = card(512, -286, 476, 250, "Ship's Colours")
+    f.coloursBtn = action(f.colours, 260, 34); f.coloursBtn:SetPoint("BOTTOMLEFT", 16, 16)
     f.coloursBtn:SetScript("OnClick", function() send("pvp", S.me and S.me.pvp == 1 and 0 or 1) end)
 
+    local soon = plate(crew, 560, 150); soon:SetPoint("TOP", 0, -150)
+    heading(soon, "Crew", 22, -20, 20)
+    local words = ES.Text(soon, 12, ES.MUTED); words:SetPoint("TOPLEFT", 22, -58); words:SetWidth(516); words:SetJustifyH("LEFT")
+    words:SetText("Hiring and outfitting your crew will live here. It is not built yet.")
+
     f:SetScript("OnShow", function() PlaySound("igCharacterInfoOpen"); send("state") end)
-    f:Tab("hulls")
+    f:Tab("fleet")
 end
 
 refreshShipwright = function()
@@ -394,58 +495,53 @@ refreshShipwright = function()
     if not f or not f:IsShown() or not S.tiers then return end
     local me = S.me or {}
     f.wallet:SetText(walletText())
-
-    -- Tier cards.
-    for i, c in ipairs(f.tierCards) do
-        local t = S.tiers[i]
-        if t then
-            c.name:SetText(t.name)
-            c.sub:SetText("Level " .. t.level .. "  ·  " .. TIER_INFO[i].speed .. " yd/s  ·  " .. TIER_INFO[i].crew .. " aboard")
-            local list, count = hullsOf(i), 0
-            for _, h in ipairs(list) do count = count + h.owned end
-            c.state:SetText(count .. " / " .. #list .. " owned")
-            ES.Tint(c.lines, sw.tier == i and ES.GOLD or ES.GOLD_DIM, sw.tier == i and 1 or 0.7)
-            c.bg:SetVertexColor(sw.tier == i and 0.12 or 0.06, sw.tier == i and 0.10 or 0.07, sw.tier == i and 0.06 or 0.10)
-        end
-    end
-
-    -- Detail.
-    local t = S.tiers[sw.tier]
-    local variants = hullsOf(sw.tier)
     local chosen = hullByEntry(me.chosen)
-    if not sw.hull or sw.hull.tier ~= sw.tier then sw.hull = (chosen and chosen.tier == sw.tier) and chosen or variants[1] end
-    f.dName:SetText(sw.hull and sw.hull.name or t.name)
-    local class = sw.hull and sw.hull.shipClass
-    f.dBlurb:SetText((class and ("|cfff1ce84" .. class .. "|r   ·   ") or "") .. TIER_INFO[sw.tier].blurb)
-    f.model:Show2(sw.hull and sw.hull.entry, sw.tier)
-    for v, b in ipairs(f.variants) do
-        local h = variants[v]
-        shown(b, h ~= nil)
-        if h then
-            b.label:SetFont(ES.FONT, #h.name > 19 and 10 or 11)
-            b.label:SetText((me.chosen == h.entry and "> " or "") .. (h.entry == 9610074 and "Zandalari Transport" or h.name))
-            b.tip = (h.owned == 1 and "Owned" or "Locked") .. (h.shipyard == 1 and "  -  Shipyard available" or "  -  No Shipyard")
-            b:SetAlpha((h.owned == 1 or sw.hull == h) and 1 or 0.72)
-            b.primary = sw.hull == h; ES.Tint(b.lines, b.primary and ES.GOLD or ES.GOLD_DIM, 1)
-            b:SetScript("OnClick", function() sw.hull = h; refreshShipwright() end)
+    if not sw.hull then sw.hull = chosen or (S.hulls and S.hulls[1]) end
+    if not sw.hull or not S.tiers[sw.hull.tier] then return end
+    sw.tier = sw.hull.tier
+
+    -- Fleet progression.
+    for i, col in ipairs(f.columns) do
+        local t = S.tiers[i]
+        col.level:SetText(t and ("Level " .. t.level) or "")
+        local list = hullsOf(i)
+        local step = math.min(21, math.floor(176 / math.max(1, #list)))
+        for v = 1, math.max(#list, #col.chips) do
+            local h, c = list[v], col.chips[v]
+            if h then
+                if not c then c = chip(col); col.chips[v] = c end
+                c:SetSize(192, step - 2); c:SetPoint("TOPLEFT", 2, -84 - (v - 1) * step)
+                c.hull = h
+                local name = h.entry == 9610074 and "Zandalari Transport" or h.name
+                c.label:SetFont(ES.FONT, #name > 22 and 10 or 11); c.label:SetText(name)
+                c:Paint(); c:Show()
+            elseif c then c:Hide() end
         end
     end
-    local maxHp, maxHold = 0, 0
+
+    -- The chosen ship and its measure.
+    local t, hull = S.tiers[sw.tier], sw.hull
+    local info = TIER_INFO[sw.tier]
+    f.dName:SetText(hull.name)
+    f.dClass:SetText("Size " .. sw.tier .. (hull.shipClass and ("  ·  " .. hull.shipClass) or ""))
+    f.model:Show2(hull.entry)
+    local maxHp, maxHold = 1, 1
     for _, x in pairs(S.tiers) do maxHp = math.max(maxHp, x.maxHealth); maxHold = math.max(maxHold, x.hold) end
-    f.statRows[1]:Set(t.maxHealth / maxHp, commas(t.maxHealth) .. " hull points")
-    f.statRows[2]:Set(TIER_INFO[sw.tier].speed / 28, TIER_INFO[sw.tier].speed .. " yards a second")
-    f.statRows[3]:Set(t.hold / maxHold, t.hold .. " slots")
-    f.statRows[4]:Set(TIER_INFO[sw.tier].crew / 15, TIER_INFO[sw.tier].crew .. " aboard")
-    f.statRows[5]:Set(t.cannons / 6, t.cannons > 0 and (t.cannons .. " mounts" .. (sw.hull and hullGuns[sw.hull.entry] and " + hull guns" or "")) or "None")
-    f.statRows[6]:Set(t.bow / 1400, t.bow > 0 and (commas(t.bow) .. " per shot") or "None")
+    local function stat(i, fraction, text) f.statRows[i]:Set(fraction, ""); f.statRows[i].value:SetText(text) end
+    stat(1, t.maxHealth / maxHp, commas(t.maxHealth))
+    stat(2, info.speed / 28, info.speed .. " yd/s")
+    stat(3, t.hold / maxHold, t.hold .. " slots")
+    stat(4, info.crew / 15, info.crew)
+    stat(5, t.cannons / 6, t.cannons > 0 and (t.cannons .. (hullGuns[hull.entry] and " + hull" or " mounts")) or "None")
+    stat(6, t.bow / 1400, t.bow > 0 and commas(t.bow) or "None")
 
     local reason
-    if sw.hull and sw.hull.owned == 1 then
+    if hull.owned == 1 then
         f.price:SetText("|cff8cd980Owned by your account.|r")
-        local isChosen = sw.hull and me.chosen == sw.hull.entry
+        local isChosen = me.chosen == hull.entry
         f.buy.label:SetText(isChosen and "Your current ship" or "Sail this ship")
         f.buy:Active(not isChosen and me.near == 1)
-        f.buy:SetScript("OnClick", function() send("choose", sw.hull.entry) end)
+        f.buy:SetScript("OnClick", function() send("choose", hull.entry) end)
     else
         f.price:SetText("Price: " .. costText(t.cost, t.timber, t.doubloons))
         if me.level and me.level < t.level then reason = "Requires level " .. t.level .. "."
@@ -453,49 +549,50 @@ refreshShipwright = function()
         f.buy.label:SetText(t.cost > 0 and "Buy this ship" or "Claim this ship")
         f.buy:Active(reason == nil and me.near == 1)
         f.buy:SetScript("OnClick", function()
-            StaticPopup_Show("ESTERIA_SHIPS_BUY", sw.hull.name, costText(t.cost, t.timber, t.doubloons), sw.hull.entry)
+            shipPopup("ESTERIA_SHIPS_BUY", hull.name, costText(t.cost, t.timber, t.doubloons), hull.entry)
         end)
     end
-    if me.near ~= 1 then reason = "Stand by a Shipwright to buy or switch hulls." end
+    if me.near ~= 1 then reason = "Stand by a Shipwright to buy, switch or refit." end
     f.reason:SetText(reason or "")
 
-    -- Upgrades.
-    if not sw.upTier or not S.tiers[sw.upTier] or S.tiers[sw.upTier].owned ~= 1 then
-        sw.upTier = nil
-        for i = 5, 1, -1 do if S.tiers[i] and S.tiers[i].owned == 1 then sw.upTier = sw.upTier or i end end
-        if chosen and S.tiers[chosen.tier] and S.tiers[chosen.tier].owned == 1 then sw.upTier = chosen.tier end
-    end
-    for i, b in ipairs(f.upTiers) do
-        local x = S.tiers[i]
-        b.label:SetText(x and x.name or "")
-        b:SetSelected(sw.upTier == i)
-        b:SetAlpha(x and x.owned == 1 and 1 or 0.35)
-        if x and x.owned == 1 then b:Enable() else b:Disable() end
-    end
-    for track, r in ipairs(f.upRows) do
-        local u = sw.upTier and S.ups[sw.upTier] and S.ups[sw.upTier][track - 1]
-        local info = S.tracks[track - 1] or {}
-        shown(r, u ~= nil and u.max > 0)
-        if u and u.max > 0 then
-            r.name:SetText(info.name or "")
-            r.effect:SetText((info.effect or "") .. "   ·   rank " .. u.rank .. " of " .. u.max)
-            for p, pip in ipairs(r.pips) do
-                shown(pip, p <= u.max); pip:SetVertexColor(unpack(p <= u.rank and ES.GOLD or { 0.25, 0.22, 0.15 }))
-            end
-            if u.rank >= u.max then
-                r.cost:SetText("|cff8cd980Complete|r"); r.buy.label:SetText("Fitted"); r.buy:Active(false)
-            else
-                r.cost:SetText(costText(u.money, u.timber, u.doubloons))
-                r.buy.label:SetText("Fit rank " .. (u.rank + 1))
-                r.buy:Active(me.near == 1 and affordable(u.money, u.timber, u.doubloons))
-                local tierId, trackId = sw.upTier, track - 1
-                r.buy:SetScript("OnClick", function() send("upgrade", tierId, trackId) end)
-            end
+    -- Refits.
+    local owned = t.owned == 1
+    f.refitNote:SetText("For every size " .. sw.tier .. " ship you own")
+    for track, r in ipairs(f.refits) do
+        local u = S.ups[sw.tier] and S.ups[sw.tier][track - 1]
+        local about = S.tracks[track - 1] or {}
+        -- The server sends ranks only for sizes you own; for the others say what this size can take.
+        local max = u and u.max or 0
+        local fits = max > 0 or (not owned and (track < 4 or (track == 4 and t.cannons > 0) or (track == 5 and t.bow > 0)))
+        r.name:SetText(about.name or TRACK_ART[track])
+        r.effect:SetText(fits and (about.effect or "") or "Not on this size of ship")
+        r.count:SetText(max > 0 and ((owned and u.rank or 0) .. "/" .. max) or "-")
+        for p, pip in ipairs(r.pips) do
+            shown(pip, p <= max)
+            -- Pips are laid from the right; fill them from the left.
+            pip:SetVertexColor(unpack(owned and max - p + 1 <= u.rank and TEAL or { 0.22, 0.23, 0.26 }))
         end
+        r:SetAlpha(fits and 1 or 0.45)
+        ES.Tint(r.lines, sw.track == track and BRASS or IRON, sw.track == track and 1 or 0.7)
     end
-    if not sw.upTier then f.upNote:SetText("Buy a hull in the Hulls tab first.") end
+    local u = S.ups[sw.tier] and S.ups[sw.tier][sw.track - 1]
+    local about = S.tracks[sw.track - 1] or {}
+    local what = about.name or TRACK_ART[sw.track]
+    local tierId, trackId = sw.tier, sw.track - 1
+    if not owned then
+        f.cost:SetText("Buy a ship of this size to refit it."); f.fit.label:SetText("Fit " .. what); f.fit:Active(false)
+    elseif not u or u.max == 0 then
+        f.cost:SetText(""); f.fit.label:SetText("Not available"); f.fit:Active(false)
+    elseif u.rank >= u.max then
+        f.cost:SetText("|cff8cd980Complete|r"); f.fit.label:SetText(what .. " fitted"); f.fit:Active(false)
+    else
+        f.cost:SetText("Cost: " .. costText(u.money, u.timber, u.doubloons))
+        f.fit.label:SetText("Fit " .. what .. " rank " .. (u.rank + 1))
+        f.fit:Active(me.near == 1 and affordable(u.money, u.timber, u.doubloons))
+        f.fit:SetScript("OnClick", function() send("upgrade", tierId, trackId) end)
+    end
 
-    -- Services.
+    -- Harbor services.
     local chosenTier = chosen and S.tiers[chosen.tier]
     if chosenTier then
         local hp = chosenTier.maxHealth - chosenTier.damage
@@ -516,6 +613,80 @@ refreshShipwright = function()
     f.colours.body:SetText(me.pvp == 1 and "|cfff26b5cYour colours fly.|r Other captains flying theirs may fire on your ship, sink it and salvage unbound cargo from its hold."
         or "Your colours are struck: no other player can fire on your ship. Fly them to join ship combat anywhere on the ocean.")
     f.coloursBtn.label:SetText(me.pvp == 1 and "Strike your colours" or "Fly your colours")
+end
+
+-- ------------------------------------------------------------------------------------------------ At the helm
+-- Stop, Half and Full on a brass strip while you steer, the sail in use lit. The buttons press the ship's own
+-- vehicle-bar actions (121 Full, 122 Half, 123 Furl: the hull's creature_template_spell order).
+local helm
+local SAILS = { { "Stop", "Furl Sails", "Furl", 123, 962001 }, { "Half", "Half Sail", "Half", 122, 962002 },
+    { "Full", "Full Sail", "Full", 121, 962003 } }
+
+local function litSail()
+    if not helm then return end
+    local set = 3
+    for i = 1, 2 do
+        local name = GetSpellInfo(SAILS[i][5])
+        if name and (UnitBuff("vehicle", name) or UnitDebuff("vehicle", name)) then set = i end
+    end
+    for i, b in ipairs(helm.sails) do
+        ES.Tint(b.lines, i == set and BRASS or IRON, 1)
+        b.glow:SetAlpha(i == set and 0.22 or 0)
+        b.title:SetTextColor(unpack(i == set and BRASS or ES.TEXT))
+    end
+end
+
+local function buildHelm()
+    helm = CreateFrame("Frame", "EsteriaHelmBar", UIParent, "SecureHandlerStateTemplate")
+    helm:SetSize(420, 62); helm:SetFrameStrata("MEDIUM"); helm:SetClampedToScreen(true); helm:Hide()
+    local back = plate(helm); back:SetAllPoints(); back:SetFrameLevel(helm:GetFrameLevel())
+    helm:SetMovable(true); helm:EnableMouse(true); helm:RegisterForDrag("LeftButton")
+    helm:SetScript("OnDragStart", function(self) if not InCombatLockdown() then self:StartMoving() end end)
+    helm:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        EsteriaShipsDB = EsteriaShipsDB or {}
+        EsteriaShipsDB.helm = { self:GetLeft(), self:GetBottom() }
+    end)
+    local pos = EsteriaShipsDB and EsteriaShipsDB.helm
+    if pos then helm:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", pos[1], pos[2]) else helm:SetPoint("BOTTOM", 0, 180) end
+    helm.sails = {}
+    for i, s in ipairs(SAILS) do
+        local b = CreateFrame("Button", "EsteriaHelmSail" .. i, helm, "SecureActionButtonTemplate")
+        b:SetSize(132, 50); b:SetPoint("LEFT", 8 + (i - 1) * 136, 0); b:SetFrameLevel(helm:GetFrameLevel() + 2)
+        b:SetAttribute("type", "action"); b:SetAttribute("action", s[4])
+        ES.Solid(b, "BACKGROUND", { 0.08, 0.06, 0.05 }, 0.95):SetAllPoints()
+        b.lines = ES.Border(b, IRON)
+        b.glow = ES.Solid(b, "BORDER", BRASS, 0); b.glow:SetAllPoints()
+        local icon = b:CreateTexture(nil, "ARTWORK"); icon:SetSize(40, 40); icon:SetPoint("LEFT", 5, 0)
+        icon:SetTexture((select(3, GetSpellInfo(s[5]))) or "Interface\\Icons\\INV_Fabric_Linen_01")
+        b.title = ES.Text(b, 14, ES.TEXT); b.title:SetPoint("TOPLEFT", 52, -10); b.title:SetText(s[1])
+        local sub = ES.Text(b, 10, ES.MUTED); sub:SetPoint("TOPLEFT", 52, -28); sub:SetText(s[2])
+        helm.sails[i] = b
+    end
+    helm:RegisterEvent("UNIT_AURA")
+    helm:SetScript("OnEvent", function(_, _, unit) if unit == "vehicle" then litSail() end end)
+    helm:SetScript("OnShow", litSail)
+end
+
+-- The strip is secure, so it is only set up or taken down out of combat; the game's vehicle state hides it when
+-- you leave the helm, even in a fight.
+local helmWanted, helmOn = false, false
+local function applyHelm()
+    if helmWanted == helmOn or InCombatLockdown() then return end
+    if helmWanted then
+        if not helm then buildHelm() end
+        RegisterStateDriver(helm, "visibility", "[bonusbar:5] show; hide")
+    else
+        UnregisterStateDriver(helm, "visibility"); helm:Hide()
+    end
+    helmOn = helmWanted
+end
+local helmWatch = CreateFrame("Frame")
+helmWatch:RegisterEvent("PLAYER_REGEN_ENABLED")
+helmWatch:SetScript("OnEvent", applyHelm)
+local function refreshHelm()
+    helmWanted = S.ship ~= nil and S.ship.driving == 1
+    applyHelm(); litSail()
 end
 
 StaticPopupDialogs.ESTERIA_SHIPS_BUY = {
@@ -564,7 +735,7 @@ local function buildShip()
     f.rename = button(info, 86, "Rename", false, 26)
     f.rename:SetPoint("TOPRIGHT", 0, 0)
     f.rename:SetScript("OnClick", function()
-        if S.ship then StaticPopup_Show("ESTERIA_RENAME_VESSEL", nil, nil, S.ship.entry) end
+        if S.ship then shipPopup("ESTERIA_RENAME_VESSEL", nil, nil, S.ship.entry) end
     end)
     f.tierText = ES.Text(info, 11, ES.MUTED); f.tierText:SetPoint("TOPLEFT", f.name, "BOTTOMLEFT", 0, -4)
     f.rows = {}
@@ -588,7 +759,7 @@ local function buildShip()
     f.salvage.tip = "Haul aboard what floats in a wreck within 40 yards."
     f.colours = button(main, 190, "", false, 34); f.colours:SetPoint("TOPLEFT", f.call, "BOTTOMLEFT", 0, -10)
     f.colours:SetScript("OnClick", function()
-        if S.me and S.me.pvp == 1 then send("pvp", 0) else StaticPopup_Show("ESTERIA_SHIPS_COLOURS") end
+        if S.me and S.me.pvp == 1 then send("pvp", 0) else shipPopup("ESTERIA_SHIPS_COLOURS") end
     end)
     f.helm = button(main, 190, "", false, 34)
     f.helm:SetPoint("LEFT", f.colours, "RIGHT", 10, 0)
@@ -1271,14 +1442,14 @@ local function buildYard()
     f.remove = action(180, 363, 152, "", function()
         if yard.mode == "gun" then send("yard","unmount",yard.entry,yard.gun)
         elseif yard.mode == "decor" then send("yard","remove",yard.entry,yard.slot)
-        else StaticPopup_Show("ESTERIA_RESET_RIG",nil,nil,yard.entry) end
+        else shipPopup("ESTERIA_RESET_RIG",nil,nil,yard.entry) end
     end)
     f.hint = ES.Text(f, 12, ES.MUTED); f.hint:SetPoint("TOPLEFT", 18, -404); f.hint:SetWidth(312); f.hint:SetJustifyH("LEFT")
     f.reposition = action(180, 455, 152, "Move cannons", function() selectDraft("gun", 1) end)
     f.mount = action(16, 455, 152, "", function()
         local g = yard.mounts
         if g and g.rank < g.max then
-            StaticPopup_Show("ESTERIA_FIT_CANNON", g.tier, g.price, g)
+            shipPopup("ESTERIA_FIT_CANNON", g.tier, g.price, g)
         end
     end, true)
     f:HookScript("OnHide", clearDraft)
@@ -1514,7 +1685,7 @@ local function onLine(line)
     if k == "dend" then Digital, digitalBuilding = digitalBuilding or {}, nil; if refreshShip then refreshShip() end; return end
     if k == "open" then
         if GossipFrame and GossipFrame:IsShown() then CloseGossip() end
-        if a[2] == "shipwright" then if not swFrame then buildShipwright() end; swFrame:Show(); swFrame:Tab(swFrame.current or "hulls")
+        if a[2] == "shipwright" then if not swFrame then buildShipwright() end; swFrame:Show(); swFrame:Tab(swFrame.current or "fleet")
         elseif a[2] == "ship" then if not shipFrame then buildShip() end; shipFrame:Show() end
         if refreshShipwright then refreshShipwright() end; if refreshShip then refreshShip() end
         return
@@ -1545,6 +1716,7 @@ local function onLine(line)
         -- A purchase or state refresh replaces every hull table. Retain the preview by entry.
         if sw.hull then sw.hull = hullByEntry(sw.hull.entry) end
         refreshPilot()
+        refreshHelm()
         if refreshShipwright then refreshShipwright() end
         if refreshShip then refreshShip() end
     end
@@ -1554,6 +1726,7 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("CHAT_MSG_ADDON")
 events:RegisterEvent("PLAYER_MONEY")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
+events:RegisterEvent("UNIT_ENTERED_VEHICLE")
 events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
     if event == "PLAYER_ENTERING_WORLD" then
         beacon, pendingPiece = nil,nil; placeBeacon()
@@ -1562,6 +1735,8 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
         -- Ask once the world is up, so a /reload at sea brings the Ship button back.
         local t = 0
         events:SetScript("OnUpdate", function(self, e) t = t + e; if t > 3 then self:SetScript("OnUpdate", nil); send("state") end end)
+    elseif event == "UNIT_ENTERED_VEHICLE" then
+        if prefix == "player" then send("state") end
     elseif event == "PLAYER_MONEY" then
         if refreshShipwright then refreshShipwright() end; if refreshShip then refreshShip() end
     elseif prefix == PREFIX_IN and sender == UnitName("player") then

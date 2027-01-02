@@ -10836,6 +10836,7 @@ void CGUnit_C::UpdateWorldTransform(float elapsed) {
     }
 
     // Not in the original: ground normal smoothed and the model placed for this frame.
+    ShipSwell::Apply(this); // Aetheria: before deck pieces read the hull's placement
     sExtensionMgr->OnUnitWorldTransformUpdated(this, elapsed);
     if (this->m_obj->m_guid == ClntObjMgrGetActivePlayer()) SpeedFlying::OnLocalTransform(this);
 }

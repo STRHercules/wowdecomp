@@ -1,4 +1,5 @@
 #include "ShipRig.h"
+#include "ShipWheel.h"
 #include "ShipShot.h"
 #include "VehiclePassenger_C.h"
 #include "Engine/Source/Base/CDataStore.h"
@@ -415,11 +416,19 @@ int32_t CVehiclePassenger_C::ChooseSeatExitAnim(uint32_t flags, uint32_t* anim) 
     return 0;
 }
 
+// Aetheria: the old gunship hulls have no deck spot for a wheel (TickWheels in Shipyard.inl), so no hands on one.
+static bool WheelDrawn(const VehicleSeatRec* seat, uint64_t vehicle, uint8_t index) {
+    return ShipWheel::AtWheel(vehicle, index) && ((seat && seat->m_attachmentID < 0) || HelmRig(vehicle, index));
+}
+
 // VERIFY: f673db8c auto
 // OFFSET: 0x00747B20
 int32_t CVehiclePassenger_C::GetLowerAnim(const VehicleSeatRec* seat) const {
     if (auto* rig = HelmRig(m_transitionVehicleGuid.m_guid, m_transitionSeat); m_state == 3 && rig && rig->stance >= 0)
         return rig->stance;
+    // Aetheria: hands on the wheel.
+    if (m_state == 3 && WheelDrawn(seat, m_transitionVehicleGuid.m_guid, m_transitionSeat))
+        return ShipWheel::HandsAnim;
 
     if (!seat) {
         return 506;
@@ -775,6 +784,8 @@ void CVehiclePassenger_C::StartAddingPendingRescueTransitions() {
 // OFFSET: 0x00747BD0
 int32_t CVehiclePassenger_C::GetUpperAnim(const VehicleSeatRec* seat) const {
     if (auto* rig = HelmRig(m_transitionVehicleGuid.m_guid, m_transitionSeat); m_state == 3 && rig && rig->stance >= 0)
+        return ANIM_COUNT;
+    if (m_state == 3 && WheelDrawn(seat, m_transitionVehicleGuid.m_guid, m_transitionSeat))
         return ANIM_COUNT;
 
     if (!seat || this->m_state != 3 || !(seat->m_flags & 0x4)) {
@@ -1929,6 +1940,20 @@ void CVehiclePassenger_C::UpdateModel() {
         m_unit->GetTransportGUID() == vehicle->m_obj->m_guid.m_guid && ShipIndex(vehicle->m_obj->m_entryID) >= 0) {
         position = m_unit->m_movementData.m_position * vehicle->GetMatrix();
         facing = vehicle->GetFacing() + m_unit->m_movementData.m_facing;
+        scale = m_unit->GetTrueScale();
+        up = C3Vector(0, 0, 1);
+        attachment = 0;
+        parent = nullptr;
+        useMatrix = 0;
+    }
+
+    // Aetheria: at a hull's wheel the captain stands on the same deck spot the wheel is drawn from (Shipyard.inl).
+    // The stock seat placement scales and turns with the hull art, which left them away from it.
+    if (vehicle && m_state == 3 && seatRec->m_attachmentID < 0 &&
+        ShipWheel::AtWheel(m_transitionVehicleGuid.m_guid, m_transitionSeat)) {
+        const float* spot = seatRec->m_attachmentOffset;
+        position = C3Vector(spot[0], spot[1], spot[2]) * vehicle->GetMatrix();
+        facing = vehicle->GetFacing();
         scale = m_unit->GetTrueScale();
         up = C3Vector(0, 0, 1);
         attachment = 0;

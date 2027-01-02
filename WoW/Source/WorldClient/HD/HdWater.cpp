@@ -33,6 +33,7 @@
 #include "WoW/Source/WorldClient/HD/HdShaderSwap.h"
 #include "WoW/Source/WorldClient/HD/HdWaterRipples.h"
 #include "WoW/Source/WorldClient/HD/HdWaterShaders.h"
+#include "WoW/Source/WorldClient/HD/ShipWake.h"
 #include "WoW/Source/WorldClient/HD/HdWaterWaves.h"
 #include "WoW/Source/WorldClient/HD/SeaSwell.h"
 
@@ -198,6 +199,40 @@ namespace {
         }
         snprintf(s_threadInfo, sizeof(s_threadInfo), "shaders compiled in %u ms", static_cast<uint32_t>(GetTickCount64() - start));
         s_state.store(StateReady);
+    }
+
+    // Aetheria: the ships' wake map (ShipWake.h), painted on the CPU at most 20 times a second.
+    ShipWake::Map s_wake;
+    GxEffects::Device* s_wakeDevice = nullptr;
+    GxEffects::Texture* s_wakeTex = nullptr;
+    uint32_t s_wakeMs = 0;
+    uint32_t s_wakeFrame = 0;
+    ShipWake::Map s_wakeBase;
+    bool s_wakeValid = false;
+
+    void RenderWake(GxEffects::Device* device) {
+        if (device != s_wakeDevice) {
+            s_wakeDevice = device;
+            s_wakeTex = nullptr;
+            s_wakeValid = false;
+        }
+        const uint32_t now = FrameTime::s_curTimeMs;
+        if (!device || now == s_wakeFrame) return;
+        s_wakeFrame = now;
+        // Old foam is repainted 20 times a second; the foam at each ship's stern every frame, so it keeps up with her.
+        if (!s_wakeMs || now - s_wakeMs >= 50) {
+            s_wakeMs = now;
+            ShipWake::Forget(now);
+            if (!ShipWake::Trails().empty())
+                ShipWake::Paint(s_wakeBase, CWorldScene::s_activeWorldView.x, CWorldScene::s_activeWorldView.y, now, false);
+        }
+        s_wakeValid = false;
+        if (ShipWake::Trails().empty() || s_wakeBase.texels.empty()) return;
+        if (!s_wakeTex) s_wakeTex = device->CreateTexture(ShipWake::kSize, ShipWake::kSize, GxEffects::Format::BGRA8, false);
+        if (!s_wakeTex) return;
+        s_wake = s_wakeBase;
+        ShipWake::Paint(s_wake, 0.0f, 0.0f, now, true);
+        s_wakeValid = s_wake.any && device->Upload(s_wakeTex, s_wake.texels.data());
     }
 
     void StartCompile() {
@@ -461,6 +496,7 @@ void HD::WaterBeginLiquidPass(bool cameraInLiquid) {
     s_invWidth = 1.0f / width;
     s_invHeight = 1.0f / height;
     HD::WaterRipplesRender(device);  // this frame's ripples around the camera (only for the FFT variant)
+    RenderWake(device);              // Aetheria: the ships' wakes around the camera
     s_passNote = "Forever PBR water";
     s_passActive = true;
 }
@@ -611,6 +647,12 @@ static bool BindWater(Liquid::CMaterialSettings* settings, CGxShader* clientVert
         }
     }
     g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 46, hulls, SeaSwell::kHulls * 6);
+    // c94, c95: where the wake map lies (uv = world * c94.x + c94.zw), and whether there is one
+    const bool wake = s_wakeValid && !interior && (s_lastPbr == 1250 || s_lastPbr == 1296) && SeaSwell::ShipsOn();
+    const float wakeScale = 1.0f / (ShipWake::kSize * ShipWake::kTexel);
+    const float wakeAt[8] = { wakeScale, wakeScale, -s_wake.originX * wakeScale, -s_wake.originY * wakeScale,
+                              wake ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
+    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 94, wakeAt, 2);
     g_theGxDevicePtr->RsSet(GxRs_VertexShader, s_shaders[lake ? Sh_LakeVS : Sh_VS]);
     g_theGxDevicePtr->RsSet(GxRs_PixelShader, s_shaders[lake ? (fft ? Sh_LakePSFft : Sh_LakePS) : (fft ? Sh_PSFft : Sh_PS)]);
     // the shader mixes the world behind the water itself and writes alpha 1: keep the target's alpha (glow);
@@ -621,6 +663,8 @@ static bool BindWater(Liquid::CMaterialSettings* settings, CGxShader* clientVert
     g_theGxDevicePtr->RsSet(GxRs_Texture7, static_cast<void*>(nullptr));
     GxEffects::SetDrawTexture(6, s_targets.linear, false, false);
     GxEffects::SetDrawTexture(7, s_targets.scene, false, false);
+    g_theGxDevicePtr->RsSet(GxRs_Texture14, static_cast<void*>(nullptr));
+    GxEffects::SetDrawTexture(14, wake ? s_wakeTex : nullptr, true, false, false);
     s_fftBound = fft;
     if (fft) {
         // s8..s11 the wave cascades (trilinear, repeating tiles), s12 the ripples (linear, clamped)
@@ -650,6 +694,7 @@ void HD::WaterAfterDraw() {
     s_drawBound = false;
     GxEffects::SetDrawTexture(6, nullptr);
     GxEffects::SetDrawTexture(7, nullptr);
+    GxEffects::SetDrawTexture(14, nullptr);
     if (s_fftBound) {
         for (int32_t i = 8; i <= 12; i++) GxEffects::SetDrawTexture(i, nullptr);
     }
